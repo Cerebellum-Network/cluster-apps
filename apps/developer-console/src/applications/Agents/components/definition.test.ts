@@ -54,12 +54,14 @@ describe('secretPurpose', () => {
   });
 
   it('knows no source for a host it has no rule for', () => {
-    const npm = { ...def, egress: { allow: [{ host: 'registry.npmjs.org', methods: ['GET'], credential: 'npm' }] } };
+    const npm = { ...def, egress: { allow: [{ host: 'registry.npmjs.org', methods: ['GET' as const], credential: 'npm' }] } };
     expect(secretPurpose(npm, 'npm', DEVNET_IG)).toMatchObject({ kind: 'rule', source: null });
   });
 
   it('lists only the secrets the bucket lacks', () => {
-    const have = [{ name: 'github-readonly', type: 'header', header: 'Authorization', created_at: '', updated_at: '' }];
+    const have = [
+      { name: 'github-readonly', type: 'header' as const, header: 'Authorization', hosts: [], created_at: '', updated_at: '' },
+    ];
     expect(missingSecrets(def, have)).toEqual(['ddc-inference']);
   });
 });

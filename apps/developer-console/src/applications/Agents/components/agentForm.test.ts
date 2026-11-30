@@ -25,7 +25,7 @@ const secret = (name: string, hosts?: string[]): SecretSummary => ({
   name,
   type: 'header',
   header: 'Authorization',
-  ...(hosts ? { hosts } : {}),
+  hosts: hosts ?? [],
   created_at: '2026-11-25T00:00:00Z',
   updated_at: '2026-11-25T00:00:00Z',
 });
