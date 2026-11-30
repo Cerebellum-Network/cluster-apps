@@ -30,12 +30,17 @@ export async function signIn(
   signer: ChallengeSigner,
   onSigned?: () => void,
 ): Promise<SessionInfo> {
+  const scheme = signer.type;
+  if (scheme !== 'sr25519' && scheme !== 'ed25519') {
+    throw new Error(
+      `The wallet signs with an unsupported key type (${scheme}). Sign in with an ed25519 or sr25519 account.`,
+    );
+  }
   const challenge = await api.challenge(account);
   const signature = await signer.sign(new TextEncoder().encode(challenge.message), 'data', {
     humanReadable: challenge.message,
   });
   onSigned?.();
-  const scheme = signer.type === 'sr25519' ? 'sr25519' : 'ed25519';
   return api.verify({ challenge_id: challenge.challenge_id, account, signature: toHex(signature), scheme });
 }
 

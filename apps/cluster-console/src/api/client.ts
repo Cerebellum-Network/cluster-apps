@@ -79,9 +79,12 @@ export class ConsoleApi {
   }
 
   async post<T>(path: string, body: unknown): Promise<T> {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json', Accept: 'application/json' };
+    const t = this.token();
+    if (t) headers.Authorization = `Bearer ${t}`;
     const res = await this.fetchImpl(`${this.baseUrl}/api/v1${path}`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      headers,
       body: JSON.stringify(body),
     });
     return parse<T>(res);

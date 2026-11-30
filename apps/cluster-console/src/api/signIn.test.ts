@@ -144,3 +144,40 @@ describe('signIn in one step', () => {
     expect(walletMessage(new Error('x'))).toBeNull();
   });
 });
+
+describe('signIn key types and bearer', () => {
+  const ok = { session: 'tok', account: 'aa', roles: [], expires_at: '', cluster: { id: 'c', name: '' } };
+  it('rejects an unknown signer type before asking the wallet to sign', async () => {
+    const fetchImpl = vi.fn();
+    const api = new ConsoleApi('https://backend', () => null, fetchImpl as unknown as typeof fetch);
+    const sign = vi.fn();
+    await expect(signIn(api, 'aa', { type: 'ecdsa', sign })).rejects.toThrow(/unsupported key type \(ecdsa\)/);
+    expect(sign).not.toHaveBeenCalled();
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+  it('sends sr25519 as sr25519', async () => {
+    const bodies: unknown[] = [];
+    const fetchImpl = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      bodies.push(JSON.parse(init?.body as string));
+      return String(url).endsWith('/auth/challenge')
+        ? json(200, { challenge_id: 'c', message: 'm', expires_at: '' })
+        : json(200, ok);
+    });
+    const api = new ConsoleApi('https://backend', () => null, fetchImpl as unknown as typeof fetch);
+    await signIn(api, 'aa', { type: 'sr25519', sign: async () => new Uint8Array([1]) });
+    expect((bodies[1] as { scheme: string }).scheme).toBe('sr25519');
+  });
+  it('post sends the bearer when a session exists and none otherwise', async () => {
+    const seen: (string | undefined)[] = [];
+    const fetchImpl = vi.fn(async (_u: RequestInfo | URL, init?: RequestInit) => {
+      seen.push((init?.headers as Record<string, string>).Authorization);
+      return json(200, {});
+    });
+    let token: string | null = null;
+    const api = new ConsoleApi('https://backend', () => token, fetchImpl as unknown as typeof fetch);
+    await api.post('/x', {});
+    token = 'tok';
+    await api.post('/x', {});
+    expect(seen).toEqual([undefined, 'Bearer tok']);
+  });
+});

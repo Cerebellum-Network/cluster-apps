@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { DACEra } from '~/api/types';
 
-import { byDay, ZERO } from './dac';
+import { byDay, eraLengthMs, ZERO } from './dac';
 
 const era = (id: number, start: string, status: string, gets: number | null): DACEra => ({
   id,
@@ -32,5 +32,21 @@ describe('byDay', () => {
 
   it('leaves a day with no era read as null, not zero', () => {
     expect(byDay([era(1, '2026-11-24T00:00:00Z', 'ERA_PAID', null)])[0].consumed).toBeNull();
+  });
+});
+
+describe('eraLengthMs', () => {
+  const span = (start: string, end: string): DACEra => ({ ...era(1, start, 'ERA_PAID', null), end });
+  it('is the median of the eras own lengths', () => {
+    const eras = [
+      span('2026-01-01T00:00:00Z', '2026-01-01T00:20:00Z'),
+      span('2026-01-01T00:20:00Z', '2026-01-01T00:40:00Z'),
+      span('2026-01-01T00:40:00Z', '2026-01-01T02:40:00Z'),
+    ];
+    expect(eraLengthMs(eras, 1)).toBe(20 * 60_000);
+  });
+  it('falls back when no era has a length', () => {
+    expect(eraLengthMs([], 7)).toBe(7);
+    expect(eraLengthMs([era(1, '2026-01-01T00:00:00Z', 'ERA_PAID', null)], 7)).toBe(7);
   });
 });

@@ -123,7 +123,7 @@ export function SandboxDrawer({ id, onClose }: { id: string | null; onClose: () 
 }
 
 function DrawerSubtitle({ id }: { id: string }) {
-  const v = useView<Sandbox>(`/sandboxes/${id}`, undefined, 5_000);
+  const v = useView<Sandbox>(`/sandboxes/${encodeURIComponent(id)}`, undefined, 5_000);
   if (!v.data) return null;
   return (
     <Stack direction="row" spacing={1} alignItems="center" component="span">
@@ -137,9 +137,9 @@ function DrawerSubtitle({ id }: { id: string }) {
 
 function DrawerBody({ id }: { id: string }) {
   const name = useNodeNames();
-  const v = useView<Sandbox>(`/sandboxes/${id}`, undefined, 5_000);
+  const v = useView<Sandbox>(`/sandboxes/${encodeURIComponent(id)}`, undefined, 5_000);
   const live = v.data?.status === 'running' || v.data?.status === 'starting';
-  const m = useView<SandboxMetrics>(`/sandboxes/${id}/metrics`, { minutes: 60 }, live ? 15_000 : 0);
+  const m = useView<SandboxMetrics>(`/sandboxes/${encodeURIComponent(id)}/metrics`, { minutes: 60 }, live ? 15_000 : 0);
   if (v.error && !v.data) return <CouldNotRead error={v.error} what="this sandbox" />;
   if (!v.data) return <Loading />;
   const s = v.data;

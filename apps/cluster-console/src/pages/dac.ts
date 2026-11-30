@@ -47,6 +47,15 @@ export interface Day {
   withUsage: number;
 }
 
+/** An era's length: the median of the eras' own lengths, `fallbackMs` when none has one. */
+export function eraLengthMs(eras: DACEra[], fallbackMs: number): number {
+  const lens = eras
+    .map((e) => Date.parse(e.end) - Date.parse(e.start))
+    .filter((n) => n > 0)
+    .sort((a, b) => a - b);
+  return lens.length ? lens[Math.floor(lens.length / 2)] : fallbackMs;
+}
+
 /** Eras (newest first) grouped by the UTC day they started, newest day first. */
 export function byDay(eras: DACEra[]): Day[] {
   const days = new Map<string, Day>();
