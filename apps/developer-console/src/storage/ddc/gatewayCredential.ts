@@ -124,10 +124,7 @@ const delay = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
  * message, no consent popup). On mainnet the gas rides in with the card top-up
  * through the bridge, and this call goes away.
  */
-export async function ensureWalletFundedForProxy(
-  getSigner: () => CefSigner,
-  gateway: GatewayClient,
-): Promise<void> {
+export async function ensureWalletFundedForProxy(getSigner: () => CefSigner, gateway: GatewayClient): Promise<void> {
   const signer = createDdcSigner(getSigner);
   const signature = bytesToHex(await signer.sign(new Uint8Array(0), 'data'));
   const auth = { publicKey: hexWithPrefix(signer.publicKey), signature, signatureType: signer.type };

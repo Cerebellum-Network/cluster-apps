@@ -64,7 +64,11 @@ export function stepString(ms: number): string {
 
 /** A step in words: "minute", "15 minutes", "hour", "6 hours", "day". */
 export function stepPhrase(ms: number): string {
-  const units: Array<[number, string]> = [[DAY, 'day'], [HOUR, 'hour'], [MINUTE, 'minute']];
+  const units: Array<[number, string]> = [
+    [DAY, 'day'],
+    [HOUR, 'hour'],
+    [MINUTE, 'minute'],
+  ];
   for (const [size, word] of units) {
     if (ms % size === 0) {
       const k = ms / size;
@@ -149,7 +153,12 @@ export interface InstantReads {
 }
 
 /** The same reads over the previous window, `sum by (model)`. */
-export interface PrevReads { gpu: ByModel; requests: ByModel; refused: ByModel; peak: ByModel }
+export interface PrevReads {
+  gpu: ByModel;
+  requests: ByModel;
+  refused: ByModel;
+  peak: ByModel;
+}
 
 export interface UsageRow {
   /** The bare model name, as the gateway labels its series. */
@@ -209,11 +218,7 @@ export function usageRows(r: InstantReads, fallbackLimits: ByModel = new Map()):
 }
 
 /** A total against the previous period. */
-export type Change =
-  | { kind: 'none' }
-  | { kind: 'new' }
-  | { kind: 'flat' }
-  | { kind: 'up' | 'down'; ratio: number };
+export type Change = { kind: 'none' } | { kind: 'new' } | { kind: 'flat' } | { kind: 'up' | 'down'; ratio: number };
 
 /** Below this, a change reads as none: rounding, not a trend. */
 const FLAT = 0.0005;
@@ -228,10 +233,14 @@ export function change(current: number, previous: number): Change {
 /** "↑ 18.4% vs the previous 7 days". */
 export function changeText(c: Change, prevLabel: string): string {
   switch (c.kind) {
-    case 'none': return `None in the ${prevLabel} either`;
-    case 'new': return `None in the ${prevLabel}`;
-    case 'flat': return `No change vs the ${prevLabel}`;
-    default: return `${c.kind === 'up' ? '↑' : '↓'} ${(c.ratio * 100).toFixed(1)}% vs the ${prevLabel}`;
+    case 'none':
+      return `None in the ${prevLabel} either`;
+    case 'new':
+      return `None in the ${prevLabel}`;
+    case 'flat':
+      return `No change vs the ${prevLabel}`;
+    default:
+      return `${c.kind === 'up' ? '↑' : '↓'} ${(c.ratio * 100).toFixed(1)}% vs the ${prevLabel}`;
   }
 }
 
@@ -239,11 +248,18 @@ const fullNumber = new Intl.NumberFormat('en-US');
 export const fmtCount = (v: number): string => fullNumber.format(Math.round(v));
 
 /** A count against the previous period, in requests, not percent: "↑ 65 vs the previous 7 days". */
-export function countChangeText(current: number, previous: number, prevLabel: string): { text: string; tone: 'neutral' | 'bad' | 'good' } {
+export function countChangeText(
+  current: number,
+  previous: number,
+  prevLabel: string,
+): { text: string; tone: 'neutral' | 'bad' | 'good' } {
   if (current === 0 && previous === 0) return { text: `None in the ${prevLabel} either`, tone: 'neutral' };
   const diff = current - previous;
   if (diff === 0) return { text: `Same as the ${prevLabel}`, tone: 'neutral' };
-  return { text: `${diff > 0 ? '↑' : '↓'} ${fmtCount(Math.abs(diff))} vs the ${prevLabel}`, tone: diff > 0 ? 'bad' : 'good' };
+  return {
+    text: `${diff > 0 ? '↑' : '↓'} ${fmtCount(Math.abs(diff))} vs the ${prevLabel}`,
+    tone: diff > 0 ? 'bad' : 'good',
+  };
 }
 
 export interface Closest {
@@ -283,11 +299,18 @@ export function usageTiles(rows: UsageRow[], prev: PrevReads, shown: (model: str
   const pool = limited.length > 0 ? limited : busy;
   const ratio = (r: UsageRow) => (r.limit ? r.peak / r.limit : r.peak);
   const refusedOf = (r: UsageRow) => r.refusedLimit + r.refusedFull;
-  const best = [...pool].sort((a, b) => ratio(b) - ratio(a) || refusedOf(b) - refusedOf(a) || a.model.localeCompare(b.model))[0];
+  const best = [...pool].sort(
+    (a, b) => ratio(b) - ratio(a) || refusedOf(b) - refusedOf(a) || a.model.localeCompare(b.model),
+  )[0];
   return {
     gpu: { total: gpu, change: change(gpu, prevSum(prev.gpu)) },
     requests: { total: requests, change: change(requests, prevSum(prev.requests, true)) },
-    refused: { total: sum(refusedOf), limit: sum((r) => r.refusedLimit), full: sum((r) => r.refusedFull), prevTotal: prevSum(prev.refused, true) },
+    refused: {
+      total: sum(refusedOf),
+      limit: sum((r) => r.refusedLimit),
+      full: sum((r) => r.refusedFull),
+      prevTotal: prevSum(prev.refused, true),
+    },
     closest: best
       ? {
           model: best.model,
@@ -310,11 +333,14 @@ export const NO_FILTER: UsageFilter = { models: [], kinds: [] };
 
 /** Whether a model is in view under `f`; `kindOf` names its kind ("Chat", "Embeddings", …). */
 export function inView(model: string, f: UsageFilter, kindOf: (model: string) => string): boolean {
-  return (f.models.length === 0 || f.models.includes(model)) && (f.kinds.length === 0 || f.kinds.includes(kindOf(model)));
+  return (
+    (f.models.length === 0 || f.models.includes(model)) && (f.kinds.length === 0 || f.kinds.includes(kindOf(model)))
+  );
 }
 
 /** `list` with `item` added, or removed when already there. */
-export const toggle = (list: string[], item: string): string[] => (list.includes(item) ? list.filter((x) => x !== item) : [...list, item]);
+export const toggle = (list: string[], item: string): string[] =>
+  list.includes(item) ? list.filter((x) => x !== item) : [...list, item];
 
 export interface ThrottleNotice {
   /** Requests refused at the account's own limit in the window. */
@@ -344,7 +370,10 @@ export function throttleNotice(rows: UsageRow[]): ThrottleNotice | null {
  * (fromMs, toMs]: an idle bar reads as zero; the sample at `fromMs` — the
  * bar ending there, which belongs to the previous period — is left out.
  */
-export function stepsByModel(series: Series[], w: Pick<UsageWindow, 'fromMs' | 'toMs' | 'barMs'>): { startsMs: number[]; byModel: Map<string, number[]> } {
+export function stepsByModel(
+  series: Series[],
+  w: Pick<UsageWindow, 'fromMs' | 'toMs' | 'barMs'>,
+): { startsMs: number[]; byModel: Map<string, number[]> } {
   const startsMs: number[] = [];
   for (let t = w.fromMs + w.barMs; t <= w.toMs; t += w.barMs) startsMs.push(t);
   const index = new Map(startsMs.map((t, i) => [t, i]));
@@ -387,7 +416,12 @@ export const TOP_SERIES = 6;
  * (the instant read), so the legend says what the tiles say; summing per-bar
  * increases drifts from the one increase over the window.
  */
-export function stackSeries(byModel: Map<string, number[]>, totals: ByModel, colorOf: (model: string) => string, length: number): StackSeries[] {
+export function stackSeries(
+  byModel: Map<string, number[]>,
+  totals: ByModel,
+  colorOf: (model: string) => string,
+  length: number,
+): StackSeries[] {
   const ranked = [...byModel.entries()]
     .map(([model, data]) => ({ model, data, sum: data.reduce((a, b) => a + b, 0) }))
     .filter((s) => s.sum > 0 || (totals.get(s.model) ?? 0) > 0)
@@ -412,7 +446,11 @@ export function stackSeries(byModel: Map<string, number[]>, totals: ByModel, col
   ];
 }
 
-const COMPACT: Array<[number, string]> = [[1e9, 'B'], [1e6, 'M'], [1e3, 'k']];
+const COMPACT: Array<[number, string]> = [
+  [1e9, 'B'],
+  [1e6, 'M'],
+  [1e3, 'k'],
+];
 
 /** A compact count with fixed suffixes: "8.3k", "140M". */
 export function compactWords(v: number): string {
@@ -441,7 +479,9 @@ export function refusedCell(row: UsageRow): { text: string; tone: 'none' | 'limi
   const { refusedLimit: l, refusedFull: f } = row;
   if (l + f === 0) return { text: '—', tone: 'none' };
   if (l && f) return { text: `${fmtCount(l)} your limit · ${fmtCount(f)} model full`, tone: 'limit' };
-  return l ? { text: `${fmtCount(l)} · your limit`, tone: 'limit' } : { text: `${fmtCount(f)} · model full`, tone: 'full' };
+  return l
+    ? { text: `${fmtCount(l)} · your limit`, tone: 'limit' }
+    : { text: `${fmtCount(f)} · model full`, tone: 'full' };
 }
 
 export interface DetailStep {
@@ -453,9 +493,14 @@ export interface DetailStep {
 }
 
 /** An opened row's chart: the in-flight peak and the 429s by reason per bar, on the page's axis. */
-export function detailSteps(peak: Series[], refused: Series[], w: Pick<UsageWindow, 'fromMs' | 'toMs' | 'barMs'>): DetailStep[] {
+export function detailSteps(
+  peak: Series[],
+  refused: Series[],
+  w: Pick<UsageWindow, 'fromMs' | 'toMs' | 'barMs'>,
+): DetailStep[] {
   const steps: DetailStep[] = [];
-  for (let t = w.fromMs + w.barMs; t <= w.toMs; t += w.barMs) steps.push({ t, peak: null, refusedLimit: 0, refusedFull: 0 });
+  for (let t = w.fromMs + w.barMs; t <= w.toMs; t += w.barMs)
+    steps.push({ t, peak: null, refusedLimit: 0, refusedFull: 0 });
   const index = new Map(steps.map((s, i) => [s.t, i]));
   for (const s of peak) {
     for (const [t, v] of s.points) {
@@ -464,7 +509,8 @@ export function detailSteps(peak: Series[], refused: Series[], w: Pick<UsageWind
     }
   }
   for (const s of refused) {
-    const field = s.labels.reason === 'rate_limited' ? 'refusedLimit' : s.labels.reason === 'saturated' ? 'refusedFull' : null;
+    const field =
+      s.labels.reason === 'rate_limited' ? 'refusedLimit' : s.labels.reason === 'saturated' ? 'refusedFull' : null;
     if (!field) continue;
     for (const [t, v] of s.points) {
       const i = index.get(t);

@@ -43,7 +43,12 @@ const USAGE_TOKEN_MESSAGES = { mintFailed: MINT_FAILED, rejected: USAGE_DOWN };
  * with: under another token (another account or bucket) it is dropped, not
  * shown as "refreshing".
  */
-export function useUsageData(key: string | null, preset: UsagePreset, reload: number, onAuthError: () => void): UsageState {
+export function useUsageData(
+  key: string | null,
+  preset: UsagePreset,
+  reload: number,
+  onAuthError: () => void,
+): UsageState {
   const tag = `${key}|${preset}`;
   const [state, setState] = useState<{ tag: string; value: UsageState } | null>(null);
   const authRef = useRef(onAuthError);
@@ -58,11 +63,21 @@ export function useUsageData(key: string | null, preset: UsagePreset, reload: nu
         : { tag, value: { kind: 'loading' } },
     );
     loadUsage(key, preset, Date.now(), ctl.signal).then(
-      (data) => { if (!ctl.signal.aborted) setState({ tag, value: { kind: 'ready', data, refreshing: false } }); },
+      (data) => {
+        if (!ctl.signal.aborted) setState({ tag, value: { kind: 'ready', data, refreshing: false } });
+      },
       (e: unknown) => {
         if (ctl.signal.aborted) return;
-        if (isAuthError(e)) { authRef.current(); return; }
-        setState({ tag, value: metricsNotConfigured(e) ? { kind: 'unavailable' } : { kind: 'error', message: USAGE_DOWN, detail: messageOf(e) } });
+        if (isAuthError(e)) {
+          authRef.current();
+          return;
+        }
+        setState({
+          tag,
+          value: metricsNotConfigured(e)
+            ? { kind: 'unavailable' }
+            : { kind: 'error', message: USAGE_DOWN, detail: messageOf(e) },
+        });
       },
     );
     return () => ctl.abort();
@@ -98,15 +113,22 @@ export function useModelDetail(key: string, model: string, w: UsageWindow, onAut
   useEffect(() => {
     const ctl = new AbortController();
     // A refresh (auto or manual) keeps the last chart on screen until the new one lands.
-    setState((s) => (s?.value.kind === 'ready' && s.model === model ? s : { for: tag, model, value: { kind: 'loading' } }));
+    setState((s) =>
+      s?.value.kind === 'ready' && s.model === model ? s : { for: tag, model, value: { kind: 'loading' } },
+    );
     Promise.all([
       readBars(key, { ...PEAK, labels: { ...PEAK.labels, model } }, w, ctl.signal),
       readBars(key, { metric: LIMITED, groupBy: 'reason', stat: 'increase', labels: { model } }, w, ctl.signal),
     ]).then(
-      ([peak, refused]) => { if (!ctl.signal.aborted) setState({ for: tag, model, value: { kind: 'ready', data: { peak, refused } } }); },
+      ([peak, refused]) => {
+        if (!ctl.signal.aborted) setState({ for: tag, model, value: { kind: 'ready', data: { peak, refused } } });
+      },
       (e: unknown) => {
         if (ctl.signal.aborted) return;
-        if (isAuthError(e)) { authRef.current(); return; }
+        if (isAuthError(e)) {
+          authRef.current();
+          return;
+        }
         setState({ for: tag, model, value: { kind: 'error', message: USAGE_DOWN, detail: messageOf(e) } });
       },
     );

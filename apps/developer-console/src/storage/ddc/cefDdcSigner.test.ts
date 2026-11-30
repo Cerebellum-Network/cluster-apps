@@ -36,7 +36,9 @@ describe('CefDdcSigner.sign intent map', () => {
 
   it('refuses an extrinsic with no description, without calling the wallet', async () => {
     const cef = fakeCef();
-    await expect(new CefDdcSigner(() => cef).sign(bytes, 'extrinsic')).rejects.toThrow(/refusing to sign an extrinsic/i);
+    await expect(new CefDdcSigner(() => cef).sign(bytes, 'extrinsic')).rejects.toThrow(
+      /refusing to sign an extrinsic/i,
+    );
     expect(cef.sign).not.toHaveBeenCalled();
   });
 

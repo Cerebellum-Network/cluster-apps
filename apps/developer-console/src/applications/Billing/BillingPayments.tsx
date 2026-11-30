@@ -183,7 +183,9 @@ export function BillingPayments({
     <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} alignItems="stretch">
       {/* Top up */}
       <Panel flex={1}>
-        <Typography component="h3" sx={text.title}>Top up</Typography>
+        <Typography component="h3" sx={text.title}>
+          Top up
+        </Typography>
         <Typography sx={{ ...text.secondary, marginTop: '4px' }}>
           One balance pays for both storage and inference.
         </Typography>
@@ -201,7 +203,11 @@ export function BillingPayments({
                 color={selected ? 'primary' : 'secondary'}
                 aria-pressed={selected}
                 onClick={() => edit(p.toFixed(2))}
-                sx={selected ? { backgroundColor: color.primaryTint, '&:hover': { backgroundColor: color.primaryTint } } : { borderColor: color.border }}
+                sx={
+                  selected
+                    ? { backgroundColor: color.primaryTint, '&:hover': { backgroundColor: color.primaryTint } }
+                    : { borderColor: color.border }
+                }
               >
                 ${p}
               </Button>
@@ -234,12 +240,7 @@ export function BillingPayments({
               <Button variant="outlined" color="secondary" onClick={onCancel}>
                 Cancel
               </Button>
-              <LoadingButton
-                variant="contained"
-                loading={redirecting}
-                disabled={!valid}
-                onClick={topUp}
-              >
+              <LoadingButton variant="contained" loading={redirecting} disabled={!valid} onClick={topUp}>
                 {useCheckout ? 'Continue to payment' : `Add ${valid ? usd(amount) : ''}`.trim()}
               </LoadingButton>
             </Stack>
@@ -252,7 +253,13 @@ export function BillingPayments({
             </Typography>
             <Stack spacing={0.5} marginTop="12px">
               {card && (
-                <Link component="button" type="button" variant="caption" onClick={() => setNewCard(!newCard)} sx={{ alignSelf: 'flex-start' }}>
+                <Link
+                  component="button"
+                  type="button"
+                  variant="caption"
+                  onClick={() => setNewCard(!newCard)}
+                  sx={{ alignSelf: 'flex-start' }}
+                >
                   {newCard ? `Pay with ${cardLabel} instead` : 'Pay with a different card on Stripe'}
                 </Link>
               )}
@@ -302,8 +309,12 @@ export function BillingPayments({
       {/* Auto top-up */}
       <Panel flex={1}>
         <Stack direction="row" alignItems="center" justifyContent="space-between">
-          <Typography component="h3" sx={text.title}>Auto top-up</Typography>
-          <Pill tone={paused ? 'warning' : autoOn ? 'success' : 'neutral'}>{paused ? 'Paused' : autoOn ? 'On' : 'Off'}</Pill>
+          <Typography component="h3" sx={text.title}>
+            Auto top-up
+          </Typography>
+          <Pill tone={paused ? 'warning' : autoOn ? 'success' : 'neutral'}>
+            {paused ? 'Paused' : autoOn ? 'On' : 'Off'}
+          </Pill>
         </Stack>
 
         {!hasCard ? (
