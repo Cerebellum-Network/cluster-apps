@@ -423,7 +423,8 @@ const SandboxDetail = () => {
   const [awaitFinal, setAwaitFinal] = useState(false);
   const records = useUsageRecords({ sandbox_id: id }, undefined, awaitFinal ? POLL.detail : POLL.records);
   const ended = !!sb && !isLive(sb.status);
-  const hasFinal = (records.data?.items ?? []).some((r) => r.final);
+  // Past the read's cap the final record may be one it left out: waiting for it would poll for ever.
+  const hasFinal = (records.data?.items ?? []).some((r) => r.final) || !!records.data?.truncated;
   const reloadRecords = records.reload;
   useEffect(() => {
     setAwaitFinal(ended && !hasFinal);
@@ -571,6 +572,11 @@ const SandboxDetail = () => {
                 {live ? 'So far: ' : hasFinal ? 'In all: ' : 'So far (the last minute is on its way): '}
                 {recordSumsLine(totals)}. One row per minute it ran.
               </Typography>
+              {records.data?.truncated && (
+                <Typography sx={{ ...text.secondary, color: color.danger, marginBottom: '10px' }} role="status">
+                  Only the first {recs.length} minutes are read: the totals above and the rows below are partial.
+                </Typography>
+              )}
               {records.error && !records.data ? (
                 <ReadError what="its usage" error={records.error} />
               ) : (

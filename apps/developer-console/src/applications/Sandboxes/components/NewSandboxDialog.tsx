@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Alert,
   Box,
@@ -60,7 +60,7 @@ const IDLE = [
  * egress allow list, each rule with a credential picked from the bucket or
  * stored here, bound to the rule's host.
  */
-const NewSandboxBody = ({ onClose }: { onClose: () => void }) => {
+const NewSandboxBody = ({ onClose, onBusy }: { onClose: () => void; onBusy: (busy: boolean) => void }) => {
   const client = useComputeClient();
   const secrets = useSecrets();
   const navigate = useNavigate();
@@ -77,6 +77,19 @@ const NewSandboxBody = ({ onClose }: { onClose: () => void }) => {
   const [own, setOwn] = useState<OwnSecretForm[]>([]);
   const [attempted, setAttempted] = useState(false);
   const [busy, setBusy] = useState(false);
+  // The dialog's own dismiss is blocked while a create is in flight (`onBusy`); this is for the page going away under
+  // it (a route change). The request is not aborted then: a create the gateway has accepted but we never read back
+  // would be a sandbox nobody can see, billing. It runs to its end, and the sandbox is terminated if nobody is left.
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    onBusy(busy);
+  }, [busy, onBusy]);
   const [error, setError] = useState<string | null>(null);
 
   const resources = parseResources(resourceFields);
@@ -128,14 +141,21 @@ const NewSandboxBody = ({ onClose }: { onClose: () => void }) => {
     setError(null);
     try {
       const sb = await client.createSandbox(request());
+      if (!mounted.current) {
+        // Cancelled while it was being created: nobody will open this sandbox, so it must not run (or bill) on.
+        client
+          .terminate(sb.id, { reason: 'the new sandbox form was closed before it was created' })
+          .catch(() => undefined);
+        return;
+      }
       // The values were only ever in this form: drop them now that the egress proxy holds them.
       setOwn([]);
       onClose();
       navigate(`/sandboxes/list/${sb.id}`);
     } catch (e) {
-      setError(errorMessage(e));
+      if (mounted.current) setError(errorMessage(e));
     } finally {
-      setBusy(false);
+      if (mounted.current) setBusy(false);
     }
   };
 
@@ -304,7 +324,7 @@ const NewSandboxBody = ({ onClose }: { onClose: () => void }) => {
         </Typography>
         <Stack direction="row" spacing={1.5} alignItems="center">
           {attempted && formError && <Typography sx={{ ...text.caption, color: color.danger }}>{formError}</Typography>}
-          <Button variant="outlined" color="secondary" onClick={onClose}>
+          <Button variant="outlined" color="secondary" onClick={onClose} disabled={busy}>
             Cancel
           </Button>
           <LoadingButton variant="contained" loading={busy} disabled={!!formError && attempted} onClick={create}>
@@ -316,14 +336,21 @@ const NewSandboxBody = ({ onClose }: { onClose: () => void }) => {
   );
 };
 
-export const NewSandboxDialog = ({ open, onClose }: { open: boolean; onClose: () => void }) => (
-  <Dialog open={open} onClose={onClose} maxWidth="md" fullWidth scroll="paper">
-    <DialogTitle sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-      New sandbox
-      <IconButton aria-label="Close" onClick={onClose} size="small">
-        <CloseIcon fontSize="small" />
-      </IconButton>
-    </DialogTitle>
-    {open && <NewSandboxBody onClose={onClose} />}
-  </Dialog>
-);
+export const NewSandboxDialog = ({ open, onClose }: { open: boolean; onClose: () => void }) => {
+  // While the create is in flight the dialog stays: closing it would leave a sandbox being made that nobody sees.
+  const [busy, setBusy] = useState(false);
+  const close = () => {
+    if (!busy) onClose();
+  };
+  return (
+    <Dialog open={open} onClose={close} maxWidth="md" fullWidth scroll="paper">
+      <DialogTitle sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+        New sandbox
+        <IconButton aria-label="Close" onClick={close} size="small" disabled={busy}>
+          <CloseIcon fontSize="small" />
+        </IconButton>
+      </DialogTitle>
+      {open && <NewSandboxBody onClose={onClose} onBusy={setBusy} />}
+    </Dialog>
+  );
+};

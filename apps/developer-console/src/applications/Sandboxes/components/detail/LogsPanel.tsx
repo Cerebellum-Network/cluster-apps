@@ -20,7 +20,7 @@ type Line = { stream: 'stdout' | 'stderr'; text: string };
 const LogsPanel = ({ id, status }: { id: string; status: SandboxStatus }) => {
   const client = useComputeClient();
   const [lines, setLines] = useState<Line[]>([]);
-  const [state, setState] = useState<'open' | 'ended' | 'error'>('open');
+  const [state, setState] = useState<'open' | 'ended' | 'dropped' | 'error'>('open');
   const [error, setError] = useState<string | null>(null);
   const [follow, setFollow] = useState(true);
   const [attempt, setAttempt] = useState(0);
@@ -32,6 +32,7 @@ const LogsPanel = ({ id, status }: { id: string; status: SandboxStatus }) => {
     const add = (stream: Line['stream'], ls: string[]) => {
       if (ls.length) setLines((cur) => [...cur, ...ls.map((t) => ({ stream, text: t }))].slice(-MAX_LINES));
     };
+    let sawEnd = false;
     setLines([]);
     setState('open');
     setError(null);
@@ -39,7 +40,10 @@ const LogsPanel = ({ id, status }: { id: string; status: SandboxStatus }) => {
       .logs(
         id,
         (e) => {
-          if (e.type === 'end') return;
+          if (e.type === 'end') {
+            sawEnd = true;
+            return;
+          }
           add(e.type, split[e.type].push(e.data));
         },
         ctl.signal,
@@ -47,7 +51,8 @@ const LogsPanel = ({ id, status }: { id: string; status: SandboxStatus }) => {
       .then(() => {
         add('stdout', split.stdout.flush());
         add('stderr', split.stderr.flush());
-        if (!ctl.signal.aborted) setState('ended');
+        // Only the gateway's `end` is the end of the output; a close without it is a dropped connection.
+        if (!ctl.signal.aborted) setState(sawEnd ? 'ended' : 'dropped');
       })
       .catch((e: unknown) => {
         if (ctl.signal.aborted) return;
@@ -107,6 +112,12 @@ const LogsPanel = ({ id, status }: { id: string; status: SandboxStatus }) => {
         {state === 'ended' && (
           <Box component="div" sx={{ color: sbColor.termDim, marginTop: lines.length ? '6px' : 0 }}>
             {lines.length ? '— end of output —' : 'No output.'}
+          </Box>
+        )}
+        {state === 'dropped' && (
+          <Box component="div" sx={{ color: sbColor.termWarn, marginTop: lines.length ? '6px' : 0 }}>
+            The log stream closed before the output ended{live ? ' and the sandbox is still running' : ''}. Read again
+            to continue.
           </Box>
         )}
         {state === 'error' && (

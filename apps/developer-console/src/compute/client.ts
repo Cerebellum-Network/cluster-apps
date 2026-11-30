@@ -352,7 +352,8 @@ export async function collect<T>(
   for (;;) {
     const p = await fetchPage(cursor);
     items.push(...p.items);
-    if (!p.next_cursor) return { items, truncated: false };
+    // No cursor, or a page with nothing in it (a gateway that kept answering one would loop for ever): the end.
+    if (!p.next_cursor || p.items.length === 0) return { items, truncated: false };
     if (items.length >= max) return { items: items.slice(0, max), truncated: true };
     cursor = p.next_cursor;
   }

@@ -9,8 +9,10 @@ import {
   allowRule,
   denials,
   formFromRule,
+  rebaseRules,
   requestedMethod,
   ruleHostMatches,
+  ruleFromForm,
   rulesFromForms,
   sameRules,
   type Denial,
@@ -109,10 +111,12 @@ const SandboxEgress = ({
   const live = isLive(sb.status);
   const entries = useMemo(() => egress.data?.items ?? [], [egress.data]);
   const server = sb.egress.allow;
-  const [draft, setDraft] = useState<RuleForm[] | null>(null);
-  const forms = draft ?? server.map(formFromRule);
+  // An edit in progress, with the allow-list it started from: the list polled meanwhile may have gained rules from
+  // elsewhere, and neither "is it changed" nor Save may treat those as the edit's.
+  const [edit, setEdit] = useState<{ base: EgressRule[]; forms: RuleForm[] } | null>(null);
+  const forms = edit?.forms ?? server.map(formFromRule);
   const parsed = rulesFromForms(forms);
-  const dirty = !!draft && !sameRules(parsed.allow, server);
+  const dirty = !!edit && !sameRules(parsed.allow, edit.base);
   // A name resolves in the sandbox's own credentials, then its agent's, then the bucket's.
   const creds = useMemo(() => credentialsOfSandbox(secrets.data, sb), [secrets.data, sb]);
   const credBlocks = rulesBlocked(parsed.allow, creds);
@@ -138,10 +142,20 @@ const SandboxEgress = ({
     setSaving(true);
     setSaveError(null);
     try {
-      await apply(parsed.allow);
-      setDraft(null);
+      // Rebase on the sandbox as it is now, so a rule added meanwhile is kept, not overwritten.
+      const now = edit ? (await client.getSandbox(sb.id)).egress.allow : server;
+      const merged = edit ? rebaseRules(edit.base, parsed.allow, now) : parsed.allow;
+      const kept = merged.length - parsed.allow.length;
+      await apply(merged);
+      setEdit(null);
       setAttempted(false);
-      setNotice('Saved. The egress proxy applies these rules from the next request.');
+      setNotice(
+        `Saved. The egress proxy applies these rules from the next request.${
+          kept > 0
+            ? ` ${plural(kept, 'rule')} added since you started editing ${kept === 1 ? 'was' : 'were'} kept.`
+            : ''
+        }`,
+      );
     } catch (e) {
       setSaveError(egressChangeError(e));
     } finally {
@@ -168,7 +182,7 @@ const SandboxEgress = ({
             <RulesEditor
               rules={forms}
               onChange={(rs) => {
-                setDraft(rs);
+                setEdit((e) => ({ base: e?.base ?? server, forms: rs }));
                 setNotice(null);
               }}
               secrets={creds}
@@ -186,7 +200,7 @@ const SandboxEgress = ({
                   variant="outlined"
                   color="secondary"
                   onClick={() => {
-                    setDraft(null);
+                    setEdit(null);
                     setSaveError(null);
                     setAttempted(false);
                   }}
@@ -282,7 +296,16 @@ const SandboxEgress = ({
           }
           onAllow={async (rule) => {
             try {
-              await apply(allowRule(server, rule));
+              const next = await apply(allowRule(server, rule));
+              // Unsaved edits stay: they are carried onto the list as it is now, which is what they start from.
+              setEdit((e) =>
+                e
+                  ? {
+                      base: next.egress.allow,
+                      forms: rebaseRules(e.base, e.forms.map(ruleFromForm), next.egress.allow).map(formFromRule),
+                    }
+                  : e,
+              );
             } catch (e) {
               throw new Error(egressChangeError(e));
             }
@@ -290,7 +313,6 @@ const SandboxEgress = ({
           onClose={(rule) => {
             setAllowing(null);
             if (rule) {
-              setDraft(null);
               setNotice(
                 `Allowed ${rule.methods.join(', ')} ${rule.host}${rule.path_prefix ?? ''}. The next request goes through.`,
               );

@@ -302,5 +302,7 @@ describe('collect', () => {
     };
     expect(await collect(async (cur) => pages[cur ?? ''])).toEqual({ items: [1, 2, 3, 4, 5], truncated: false });
     expect(await collect(async (cur) => pages[cur ?? ''], 3)).toEqual({ items: [1, 2, 3], truncated: true });
+    // A gateway that keeps answering empty pages with a cursor does not hold the read for ever.
+    expect(await collect(async () => ({ items: [], next_cursor: 'c' }))).toEqual({ items: [], truncated: false });
   });
 });

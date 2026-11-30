@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  rebaseRules,
   ANY_METHOD,
   allowedNow,
   emptyRule,
@@ -219,5 +220,25 @@ describe('placeholder rules', () => {
     const out = allowRule([slack], { host: 'mcp.slack.com', methods: ['GET'] });
     expect(out).toHaveLength(2);
     expect(out[1]).toEqual(slack);
+  });
+});
+
+describe('rebaseRules', () => {
+  const r = (host: string, methods: EgressRule['methods'] = ['GET']): EgressRule => ({ host, methods });
+  it('keeps a rule added on the server meanwhile, after mine', () => {
+    expect(rebaseRules([r('a.com')], [r('a.com'), r('b.com')], [r('a.com'), r('cli.com')])).toEqual([
+      r('a.com'),
+      r('b.com'),
+      r('cli.com'),
+    ]);
+  });
+  it('keeps a removal made on the server of a rule I did not touch, and my change of one', () => {
+    expect(rebaseRules([r('a.com'), r('b.com')], [r('a.com'), r('b.com')], [r('b.com')])).toEqual([r('b.com')]);
+    expect(rebaseRules([r('a.com')], [r('a.com', ['GET', 'POST'])], [r('a.com')])).toEqual([
+      r('a.com', ['GET', 'POST']),
+    ]);
+  });
+  it('does not duplicate a rule both sides added', () => {
+    expect(rebaseRules([], [r('x.com')], [r('x.com')])).toEqual([r('x.com')]);
   });
 });

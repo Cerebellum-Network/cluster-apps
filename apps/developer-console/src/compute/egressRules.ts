@@ -223,3 +223,18 @@ export const sameRules = (a: EgressRule[], b: EgressRule[]): boolean => {
   const canon = (rs: EgressRule[]) => JSON.stringify(rs.map((r) => ruleFromForm(formFromRule(r))));
   return canon(a) === canon(b);
 };
+
+/**
+ * Three-way merge of a sandbox's allow-list: `mine` is the list being saved, edited from `base`; `server` is what the
+ * sandbox has now. A rule added there since (from the CLI, an agent, another tab) is kept after mine; a rule removed
+ * there that I left as it was stays removed; everything I changed is mine.
+ */
+export function rebaseRules(base: EgressRule[], mine: EgressRule[], server: EgressRule[]): EgressRule[] {
+  const key = (r: EgressRule) => JSON.stringify(ruleFromForm(formFromRule(r)));
+  const inBase = new Set(base.map(key));
+  const inServer = new Set(server.map(key));
+  const inMine = new Set(mine.map(key));
+  const kept = mine.filter((r) => !inBase.has(key(r)) || inServer.has(key(r)));
+  const added = server.filter((r) => !inBase.has(key(r)) && !inMine.has(key(r)));
+  return [...kept, ...added];
+}

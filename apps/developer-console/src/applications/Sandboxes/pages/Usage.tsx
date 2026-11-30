@@ -112,7 +112,7 @@ function bars(records: UsageRecord[], fromMs: number, toMs: number, barMs: numbe
   }));
   for (const r of records) {
     const i = Math.floor((Date.parse(r.period_end) - start) / barMs);
-    if (i < 0 || i >= n) continue;
+    if (!(i >= 0 && i < n)) continue; // also a period_end that is not a date (NaN)
     const p = recordParts(r);
     for (const [q, parts, used] of [
       ['cpu', p.cpu, r.cpu_s],
@@ -333,14 +333,24 @@ const Usage = () => {
         )}
         {data && records.length > 0 && (
           <Typography sx={{ ...text.secondary, color: refused ? color.danger : color.textSecondary }}>
-            {refused
-              ? `${refused} minute${refused === 1 ? '' : 's'} not counted for billing`
-              : waiting
-                ? `${waiting} minute${waiting === 1 ? '' : 's'} waiting to be counted`
-                : 'All counted for billing'}
+            {data.truncated
+              ? 'Partial: not every record is read'
+              : refused
+                ? `${refused} minute${refused === 1 ? '' : 's'} not counted for billing`
+                : waiting
+                  ? `${waiting} minute${waiting === 1 ? '' : 's'} waiting to be counted`
+                  : 'All counted for billing'}
           </Typography>
         )}
       </Stack>
+
+      {data?.truncated && (
+        <Typography sx={{ ...text.secondary, color: color.danger, marginBottom: '12px' }} role="status">
+          This window has more than {records.length} usage records (one per sandbox-minute), and only the first{' '}
+          {records.length} are read. The totals, the chart and the per-sandbox rows below are partial; choose a shorter
+          window for complete figures.
+        </Typography>
+      )}
 
       {error && !data ? (
         <ReadError what="your usage" error={error} />

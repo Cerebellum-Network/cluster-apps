@@ -102,19 +102,38 @@ const FilesPanel = ({ sb, refreshKey }: { sb: Sandbox; refreshKey?: number }) =>
   const [notice, setNotice] = useState<{ kind: 'success' | 'error' | 'balance'; text: string } | null>(null);
   const picker = useRef<HTMLInputElement>(null);
 
-  const load = useCallback(() => {
-    if (!live) {
-      setFiles(sb.retained.map((f) => ({ path: f.path, size: f.size, mtime: null })));
-      return;
-    }
-    setListError(null);
-    client
-      .exec(sb.id, { command: listCommand(dir), timeout_s: 20 })
-      .then((r) => setFiles(parseFileList(r.stdout)))
-      .catch((e) => setListError(errorMessage(e)));
-  }, [client, sb.id, sb.retained, live, dir]);
+  // `sb` is a new object (and `sb.retained` a new array) on every poll: the listing, which is an exec and so counts
+  // as activity for the idle timeout, depends on what it lists (the sandbox, whether it runs, the directory) only.
+  const listLive = useCallback(
+    (signal?: AbortSignal) => {
+      setListError(null);
+      client
+        .exec(sb.id, { command: listCommand(dir), timeout_s: 20 }, signal)
+        .then((r) => {
+          if (!signal?.aborted) setFiles(parseFileList(r.stdout));
+        })
+        .catch((e) => {
+          if (!signal?.aborted) setListError(errorMessage(e));
+        });
+    },
+    [client, sb.id, dir],
+  );
+  const reload = useCallback(() => {
+    if (live) listLive();
+  }, [live, listLive]);
 
-  useEffect(load, [load, refreshKey]);
+  // Ended: what it kept, read from the sandbox, no call.
+  useEffect(() => {
+    if (!live) setFiles(sb.retained.map((f) => ({ path: f.path, size: f.size, mtime: null })));
+  }, [live, sb.retained]);
+
+  // Running: list it once, and again on an upload, `refreshKey` or Refresh; a slow listing is cut when it is replaced.
+  useEffect(() => {
+    if (!live) return undefined;
+    const ctl = new AbortController();
+    listLive(ctl.signal);
+    return () => ctl.abort();
+  }, [live, listLive, refreshKey]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -173,7 +192,7 @@ const FilesPanel = ({ sb, refreshKey }: { sb: Sandbox; refreshKey?: number }) =>
     try {
       await client.putFile(sb.id, target, file);
       setNotice({ kind: 'success', text: `Uploaded ${file.name} to ${target} (${fmtBytes(file.size)}).` });
-      load();
+      reload();
       setOpen(target);
     } catch (err) {
       setNotice(
@@ -257,7 +276,7 @@ const FilesPanel = ({ sb, refreshKey }: { sb: Sandbox; refreshKey?: number }) =>
               )}
             </Typography>
             {live && (
-              <Button size="small" variant="text" onClick={load}>
+              <Button size="small" variant="text" onClick={reload}>
                 Refresh
               </Button>
             )}

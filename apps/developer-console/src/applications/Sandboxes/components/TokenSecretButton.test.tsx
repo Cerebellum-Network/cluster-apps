@@ -65,6 +65,7 @@ describe('TokenSecretButton', () => {
       name: 'ddc-inference',
       type: 'header' as const,
       header: 'Authorization',
+      hosts: [],
       created_at: '',
       updated_at: '',
     };
