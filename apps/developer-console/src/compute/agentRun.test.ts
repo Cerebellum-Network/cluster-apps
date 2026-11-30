@@ -7,6 +7,7 @@ import {
   LineSplitter,
   modelRule,
   parseEventLine,
+  parseRunOutput,
   REFUSED_FOR_BALANCE,
   RETAINED_FILES,
   runAgent,
@@ -78,6 +79,8 @@ function fakeClient(opts: {
   startStatus?: Sandbox['status'];
   /** The node ended the sandbox under the run with this reason: terminate answers it as it is (idempotent). */
   endedWith?: string;
+  /** A call that fails with a network error once the sandbox exists. */
+  failAt?: 'putFile' | 'execStream' | 'getOutput' | 'getTranscript';
 }) {
   const log: {
     created?: CreateSandboxRequest;
@@ -101,10 +104,12 @@ function fakeClient(opts: {
       });
     },
     putFile: async (_id: string, path: string, body: string) => {
+      if (opts.failAt === 'putFile') throw new TypeError('Failed to fetch');
       log.files[path] = body;
     },
     execStream: async (_id: string, req: ExecRequest, on: (e: ExecEvent) => void) => {
       log.exec = req;
+      if (opts.failAt === 'execStream') throw new TypeError('Failed to fetch');
       // Split lines across chunks the way a stream does.
       const all = opts.stdout.join('\n') + '\n';
       on({ type: 'stdout', data: all.slice(0, 7) });
@@ -115,6 +120,9 @@ function fakeClient(opts: {
       return exit;
     },
     getFile: async (_id: string, path: string) => {
+      if (opts.failAt === 'getOutput' && path === '/workspace/output.json') throw new TypeError('Failed to fetch');
+      if (opts.failAt === 'getTranscript' && path === '/workspace/transcript.jsonl')
+        throw new TypeError('Failed to fetch');
       if (path === '/workspace/output.json' && opts.output != null) return new Blob([opts.output]);
       if (path === '/workspace/transcript.jsonl') return new Blob(['{"kind":"input"}\n']);
       throw new ComputeError(404, 'no such file', 'file_not_found');
@@ -238,6 +246,25 @@ describe('parseEventLine and LineSplitter', () => {
     expect(parseEventLine('{"event":"text","ts":1,"text":"hi"}')).toEqual({ event: 'text', ts: 1, text: 'hi' });
     expect(parseEventLine('plain')).toEqual({ event: 'raw', stream: 'stdout', text: 'plain' });
     expect(parseEventLine('{"no":"event"}')).toEqual({ event: 'raw', stream: 'stdout', text: '{"no":"event"}' });
+  });
+  it('keeps a line whose fields are not the type the event is read by as a raw line', () => {
+    for (const line of [
+      '{"event":"text","text":{"answer":"x"}}',
+      '{"event":"log","message":5}',
+      '{"event":"tool_call","tool":"Bash","input":{},"id":7}',
+      '{"event":"tool_result","id":"t","output":{"a":1},"is_error":false}',
+      '{"event":"tool_result","id":"t","output":"x"}',
+      '{"event":"denied","tool":"Bash","reason":null}',
+      '{"event":"output","output":["x"]}',
+      '{"event":"done","turns":"3","tool_calls":2,"error":null,"model_usage":{}}',
+      '{"event":"text","text":"hi","ts":"now"}',
+      '{"event":"raw","stream":"stdout","text":"spoofed"}',
+      '["event"]',
+    ])
+      expect(parseEventLine(line), line).toEqual({ event: 'raw', stream: 'stdout', text: line });
+  });
+  it('lets an event type it does not know through', () => {
+    expect(parseEventLine('{"event":"progress","pct":3}')).toEqual({ event: 'progress', pct: 3 });
   });
   it('splits chunks into whole lines', () => {
     const s = new LineSplitter();
@@ -371,5 +398,73 @@ describe('runAgent', () => {
     expect(res.error).toBe('The sandbox failed before the run: Failed to start: Image pull x.');
     expect(log.exec).toBeUndefined();
     expect(log.terminated).toBeDefined();
+  });
+
+  it('normalises output.json: an object error is its message, odd fields are dropped, and the run is still terminated', async () => {
+    const { client, log } = fakeClient({
+      stdout: [],
+      output: '{"output":{"x":1},"turns":"3","error":{"message":"model refused"},"model_usage":[1]}',
+      exitCode: 1,
+    });
+    const res = await runAgent({ client, def: SRE, input: 'q', sleep: async () => undefined });
+    expect(res.output).toEqual({ output: '', error: 'model refused' });
+    expect(res.error).toBe('model refused');
+    expect(log.terminated?.reason).toBe('agent run failed: model refused');
+  });
+
+  it('turns an error of any other shape into text, and none into no error', () => {
+    expect(parseRunOutput('{"output":"a","error":{"code":5}}')?.error).toBe('{"code":5}');
+    expect(parseRunOutput('{"output":"a","error":null}')?.error).toBeNull();
+    expect(parseRunOutput('{"output":"a","error":false}')?.error).toBeNull();
+    expect(parseRunOutput('[1]')).toBeNull();
+  });
+
+  it.each(['putFile', 'execStream', 'getOutput'] as const)(
+    'terminates the sandbox and says why when %s fails after it exists',
+    async (failAt) => {
+      const { client, log } = fakeClient({ stdout: [], output: '{"output":"x"}', failAt });
+      const steps: RunStep[] = [];
+      const res = await runAgent({
+        client,
+        def: SRE,
+        input: 'q',
+        sleep: async () => undefined,
+        progress: { step: (s) => steps.push(s) },
+      });
+      expect(res.error).toMatch(/Failed to fetch/);
+      expect(log.terminated?.retain).toEqual(RETAINED_FILES);
+      expect(log.terminated?.reason).toMatch(/^agent run failed: /);
+      expect(steps.at(-1)).toBe('done');
+    },
+  );
+
+  it('does not fail a finished run because the copy to the bucket failed', async () => {
+    const events: RunEvent[] = [];
+    const failedRead = fakeClient({ stdout: [], output: '{"output":"fine"}', failAt: 'getTranscript' });
+    const a = await runAgent({
+      client: failedRead.client,
+      def: SRE,
+      input: 'q',
+      sleep: async () => undefined,
+      save: async () => ['k'],
+      progress: { event: (e) => events.push(e) },
+    });
+    expect(a.error).toBeNull();
+    expect(a.output?.output).toBe('fine');
+    expect(failedRead.log.terminated?.reason).toBe('agent run succeeded');
+    expect(events.some((e) => e.event === 'raw' && /copy the run to the bucket/.test(e.text))).toBe(true);
+
+    const failedSave = fakeClient({ stdout: [], output: '{"output":"fine"}' });
+    const b = await runAgent({
+      client: failedSave.client,
+      def: SRE,
+      input: 'q',
+      sleep: async () => undefined,
+      save: async () => {
+        throw new Error('bucket full');
+      },
+    });
+    expect(b.error).toBeNull();
+    expect(failedSave.log.terminated?.reason).toBe('agent run succeeded');
   });
 });

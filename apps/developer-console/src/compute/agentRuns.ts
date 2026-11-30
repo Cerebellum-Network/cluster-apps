@@ -91,15 +91,33 @@ export class AgentRunsStore {
             evs.push(e);
           }),
       },
-    }).then((result) =>
-      runInAction(() => {
-        const r = run();
-        r.result = result;
-        r.sandbox = result.sandbox ?? r.sandbox;
-        r.endedAt = Date.now();
-        this.controllers.delete(runId);
-      }),
-    );
+    })
+      .then((result) =>
+        runInAction(() => {
+          const r = run();
+          r.result = result;
+          r.sandbox = result.sandbox ?? r.sandbox;
+          r.endedAt = Date.now();
+          this.controllers.delete(runId);
+        }),
+      )
+      .catch((e: unknown) =>
+        // runAgent reports its failures in its result; this is a bug or a throw from a progress callback. The run is
+        // over either way: it must not stay "running" with a Stop that nothing listens to.
+        runInAction(() => {
+          const r = run();
+          r.result ??= {
+            runId,
+            sandbox: r.sandbox,
+            output: null,
+            exit: null,
+            error: e instanceof Error ? e.message : String(e),
+            saved: [],
+          };
+          r.endedAt = Date.now();
+          this.controllers.delete(runId);
+        }),
+      );
     return runId;
   }
 

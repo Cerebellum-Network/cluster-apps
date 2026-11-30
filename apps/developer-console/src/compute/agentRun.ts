@@ -198,13 +198,53 @@ export function runFiles(def: AgentDefinition, input: string): { path: string; b
   return files;
 }
 
-/** One stdout line → an event: a JSON object with `event`, else the raw line. */
+const isStr = (v: unknown): v is string => typeof v === 'string';
+
+/**
+ * Whether `o` has the fields its event type is read by (the run page folds them
+ * into rows and calls string methods on them). Types this console does not know
+ * pass through; the page ignores them.
+ */
+function wellFormed(o: Record<string, unknown>): boolean {
+  if (o.ts !== undefined && typeof o.ts !== 'number') return false;
+  switch (o.event) {
+    case 'log':
+      return isStr(o.message) && (o.stream === undefined || isStr(o.stream));
+    case 'text':
+      return isStr(o.text);
+    case 'tool_call':
+      return isStr(o.tool) && isStr(o.id);
+    case 'tool_result':
+      return isStr(o.id) && isStr(o.output) && typeof o.is_error === 'boolean';
+    case 'denied':
+      return isStr(o.tool) && isStr(o.reason) && (o.id === undefined || isStr(o.id));
+    case 'output':
+      return isStr(o.output);
+    case 'done':
+      return (
+        typeof o.turns === 'number' &&
+        typeof o.tool_calls === 'number' &&
+        (o.error === null || isStr(o.error)) &&
+        !!o.model_usage &&
+        typeof o.model_usage === 'object'
+      );
+    case 'raw':
+      return false; // the console's own type: never taken from the agent's output
+    default:
+      return true;
+  }
+}
+
+/** One stdout line → an event: a JSON object with a well-formed `event`, else the raw line. */
 export function parseEventLine(line: string): RunEvent {
   const t = line.trim();
   if (t.startsWith('{')) {
     try {
-      const o = JSON.parse(t) as { event?: unknown };
-      if (o && typeof o.event === 'string' && o.event) return o as RunEvent;
+      const o = JSON.parse(t) as unknown;
+      if (o && typeof o === 'object' && !Array.isArray(o)) {
+        const r = o as Record<string, unknown>;
+        if (isStr(r.event) && r.event && wellFormed(r)) return r as unknown as RunEvent;
+      }
     } catch {
       /* not JSON: a plain line */
     }
@@ -318,46 +358,52 @@ export async function runAgent(opts: RunOptions): Promise<RunResult> {
     else if (result.exit.exit_code !== 0)
       result.error = `The agent exited with code ${result.exit.exit_code}. ${stderrTail.slice(-3).join(' | ')}`.trim();
 
-    // 6 (read before 5, while the sandbox runs): copy to the bucket.
+    // 6 (read before 5, while the sandbox runs): copy to the bucket. The run
+    // has its result by now: a failed read or copy is a notice, not its failure.
     if (save) {
       step('save');
-      const files: { name: string; body: string }[] = [];
-      for (const name of ['output.json', 'transcript.jsonl']) {
-        const body = await readText(client, sb.id, `/workspace/${name}`, signal);
-        if (body !== null) files.push({ name, body });
-      }
-      if (files.length) {
-        try {
-          result.saved = await save(sb.id, files);
-        } catch (e) {
-          progress.event?.({
-            event: 'raw',
-            stream: 'stderr',
-            text: `Couldn’t copy the run to the bucket: ${errorMessage(e)}`,
-          });
+      try {
+        const files: { name: string; body: string }[] = [];
+        for (const name of ['output.json', 'transcript.jsonl']) {
+          const body = await readText(client, sb.id, `/workspace/${name}`, signal);
+          if (body !== null) files.push({ name, body });
         }
+        if (files.length) result.saved = await save(sb.id, files);
+      } catch (e) {
+        if (e instanceof DOMException && e.name === 'AbortError') throw e;
+        progress.event?.({
+          event: 'raw',
+          stream: 'stderr',
+          text: `Couldn’t copy the run to the bucket: ${errorMessage(e)}`,
+        });
       }
     }
   } catch (e) {
     stopped = e instanceof DOMException && e.name === 'AbortError';
     result.error = stopped ? 'Stopped.' : isNoBalance(e) ? REFUSED_FOR_BALANCE : errorMessage(e);
+  } finally {
+    // 5. Terminate, keeping the run's files. Always, unless asked to keep it:
+    // a run never leaves a sandbox behind because something above failed. The
+    // reason records the run's result, where every client reads it.
+    // A throw here must not leave the run unfinished: it becomes the run's error.
+    try {
+      if (created && !keep) {
+        step('terminate');
+        const final = await terminateRetaining(client, created.id, terminateReason({ stopped, error: result.error }));
+        if (final) setSandbox(final);
+        else if (!result.error) result.error = 'Couldn’t terminate the sandbox; it stops at its timeout.';
+        // The node ended the sandbox under the run (out of memory, memory reclaimed): that is the run's failure, whatever
+        // the exec or the output said after it, and it says what to raise.
+        if (final && !stopped && memoryKind(final.exit_kind))
+          result.error = `The sandbox ended: ${exitReasonSentence(final.exit_reason ?? '', final)}`;
+        // The node stopped it because the bucket ran out of balance: a top-up, not a fix, is what the run needs.
+        if (final && !stopped && final.exit_kind === 'insufficient_balance') result.error = OUT_OF_BALANCE;
+      }
+    } catch (e) {
+      if (!result.error) result.error = errorMessage(e);
+    }
   }
 
-  // 5. Terminate, keeping the run's files. Always, unless asked to keep it:
-  // a run never leaves a sandbox behind because something above failed. The
-  // reason records the run's result, where every client reads it.
-  if (created && !keep) {
-    step('terminate');
-    const final = await terminateRetaining(client, created.id, terminateReason({ stopped, error: result.error }));
-    if (final) setSandbox(final);
-    else if (!result.error) result.error = 'Couldn’t terminate the sandbox; it stops at its timeout.';
-    // The node ended the sandbox under the run (out of memory, memory reclaimed): that is the run's failure, whatever
-    // the exec or the output said after it, and it says what to raise.
-    if (final && !stopped && memoryKind(final.exit_kind))
-      result.error = `The sandbox ended: ${exitReasonSentence(final.exit_reason ?? '', final)}`;
-    // The node stopped it because the bucket ran out of balance: a top-up, not a fix, is what the run needs.
-    if (final && !stopped && final.exit_kind === 'insufficient_balance') result.error = OUT_OF_BALANCE;
-  }
   step('done');
   return result;
 }
@@ -392,11 +438,32 @@ export async function readOutput(client: ComputeClient, id: string, signal?: Abo
   return text === null ? null : parseRunOutput(text);
 }
 
+/** An agent's `error`: a string, else its `message`, else the value as text; none for null, empty or false. */
+function errorText(v: unknown): string | null {
+  if (v === null || v === undefined || v === false || v === '') return null;
+  if (typeof v === 'string') return v;
+  if (typeof v === 'object' && typeof (v as { message?: unknown }).message === 'string')
+    return (v as { message: string }).message;
+  try {
+    return JSON.stringify(v);
+  } catch {
+    return String(v);
+  }
+}
+
+/** output.json is the agent's file: each field is taken only in its own type. */
 export function parseRunOutput(text: string): RunOutput | null {
   try {
-    const o = JSON.parse(text) as Partial<RunOutput>;
-    if (!o || typeof o !== 'object') return null;
-    return { ...o, output: typeof o.output === 'string' ? o.output : '' };
+    const o = JSON.parse(text) as Record<string, unknown> | null;
+    if (!o || typeof o !== 'object' || Array.isArray(o)) return null;
+    const out: RunOutput = { output: typeof o.output === 'string' ? o.output : '' };
+    for (const k of ['turns', 'tool_calls', 'denied', 'duration_s'] as const)
+      if (typeof o[k] === 'number' && Number.isFinite(o[k])) out[k] = o[k] as number;
+    if (o.model_usage && typeof o.model_usage === 'object' && !Array.isArray(o.model_usage))
+      out.model_usage = o.model_usage as Record<string, unknown>;
+    if ('error' in o) out.error = errorText(o.error);
+    for (const k of ['harness', 'harness_version'] as const) if (typeof o[k] === 'string') out[k] = o[k] as string;
+    return out;
   } catch {
     return null;
   }

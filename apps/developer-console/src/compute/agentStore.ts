@@ -112,8 +112,9 @@ export async function saveAgent(storage: Store, bucket: string, def: AgentDefini
   return key;
 }
 
-export async function deleteAgent(storage: Store, bucket: string, name: string): Promise<void> {
-  await storage.deleteObject(bucket, agentKey(name));
+/** Delete the file a listing found, by its `key`: it need not be `agentKey(name)` (see `readStored`). */
+export async function deleteAgent(storage: Store, bucket: string, key: string): Promise<void> {
+  await storage.deleteObject(bucket, key);
 }
 
 /** Run step 6: copy a run's files to `cere/runs/<sandbox-id>/`. */

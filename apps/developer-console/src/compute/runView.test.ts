@@ -145,3 +145,23 @@ describe('summariseInput', () => {
     expect(summariseInput({ a: 1 })).toBe('{"a":1}');
   });
 });
+
+describe('transcriptItems on malformed content', () => {
+  it('skips content entries that are not objects, and data that is not an object', () => {
+    const lines = [
+      JSON.stringify({
+        kind: 'AssistantMessage',
+        data: { content: [null, 'x', 7, { text: 'hello' }, { name: 'Bash', id: 'a', input: {} }] },
+      }),
+      JSON.stringify({ kind: 'UserMessage', data: { content: [null, 4, { tool_use_id: 'a', content: 'ok' }] } }),
+      JSON.stringify({ kind: 'AssistantMessage', data: 'oops' }),
+      JSON.stringify({ kind: 'AssistantMessage', data: null }),
+      JSON.stringify({ kind: 'input', data: ['x'] }),
+    ].join('\n');
+    const { items } = transcriptItems(lines);
+    expect(items).toEqual([
+      { kind: 'text', text: 'hello' },
+      { kind: 'tool', id: 'a', tool: 'Bash', input: '{}', status: 'ok', output: 'ok' },
+    ]);
+  });
+});

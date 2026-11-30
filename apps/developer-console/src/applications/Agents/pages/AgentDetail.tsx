@@ -241,7 +241,7 @@ const AgentDetail = () => {
     setDeleting(true);
     setError(null);
     try {
-      await deleteAgent(account.storage, bucket, name);
+      await deleteAgent(account.storage, bucket, stored.key);
       navigate(AGENTS_PATH);
     } catch (e) {
       setError(errorMessage(e));

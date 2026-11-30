@@ -95,6 +95,10 @@ type Block = {
   is_error?: unknown;
 };
 
+/** The object entries of a `content` list: the agent's file may hold anything else. */
+const blocks = (c: unknown): Block[] =>
+  Array.isArray(c) ? (c.filter((b) => b && typeof b === 'object' && !Array.isArray(b)) as Block[]) : [];
+
 const contentText = (c: unknown): string => {
   if (typeof c === 'string') return c;
   if (Array.isArray(c))
@@ -196,19 +200,20 @@ export function transcriptItems(jsonl: string): {
       items.push({ kind: 'log', text: line.length > RAW_MAX ? `${line.slice(0, RAW_MAX)}…` : line });
       continue;
     }
-    const data = rec.data ?? {};
+    const data: Record<string, unknown> =
+      rec.data && typeof rec.data === 'object' && !Array.isArray(rec.data) ? rec.data : {};
     switch (rec.kind) {
       case 'input':
         prompt = typeof data.prompt === 'string' ? data.prompt : null;
         break;
       case 'AssistantMessage':
-        for (const b of (Array.isArray(data.content) ? data.content : []) as Block[]) {
+        for (const b of blocks(data.content)) {
           if (typeof b.text === 'string' && b.text.trim()) items.push({ kind: 'text', text: b.text });
           else if (typeof b.name === 'string') pushTool(String(b.id ?? `t${items.length}`), b.name, b.input);
         }
         break;
       case 'UserMessage':
-        for (const b of (Array.isArray(data.content) ? data.content : []) as Block[]) {
+        for (const b of blocks(data.content)) {
           if (b.tool_use_id === undefined) continue;
           settleTool(String(b.tool_use_id), b.is_error ? 'error' : 'ok', contentText(b.content));
         }
