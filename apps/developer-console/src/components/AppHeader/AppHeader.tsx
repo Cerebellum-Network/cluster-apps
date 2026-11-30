@@ -1,9 +1,31 @@
 import { ReactNode } from 'react';
+import { NavLink } from 'react-router-dom';
 import { Box, Stack, Typography, Logo } from '@cluster-apps/ui';
 
 import { DDC_CLUSTER_NAME } from '~/constants';
 import { color } from '~/theme/tokens';
 import { AccountDropdown } from '../AccountDropdown';
+import { Pill } from '../Pill';
+import { usePlans, useProfile } from '~/billing/useBilling';
+
+/** The account's plan as a badge (mockup: next to the account); it opens Change plan. */
+const PlanBadge = () => {
+  const profile = useProfile();
+  const plans = usePlans();
+  const id = profile.data?.plan;
+  if (!id) return null;
+  const name = plans.data?.find((p) => p.id === id)?.name ?? id;
+  return (
+    <Box
+      component={NavLink}
+      to="/billing?plan=1"
+      aria-label={`Plan: ${name}. Change plan`}
+      sx={{ textDecoration: 'none' }}
+    >
+      <Pill tone="primary">{name}</Pill>
+    </Box>
+  );
+};
 
 export type AppHeaderProps = {
   /** Controls left of the account menu (Docs / Discord). */
@@ -37,6 +59,7 @@ const AppHeader = ({ right }: AppHeaderProps) => (
     </Logo>
     <Stack direction="row" spacing={1.5} alignItems="center">
       {right}
+      <PlanBadge />
       <AccountDropdown />
     </Stack>
   </Box>

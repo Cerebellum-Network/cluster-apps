@@ -6,9 +6,9 @@ import { useState, useEffect, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 
 import { useAccount } from '~/hooks';
-import { PageHeader, Section, ComingSoon } from '~/components';
+import { PageHeader, Section } from '~/components';
 import { text } from '~/theme/tokens';
-import { useStatements, useProfile, usePayments, usePrices, useEnsureRegistered } from '~/billing/useBilling';
+import { useStatements, useProfile, usePayments, usePrices, useEnsureRegistered, usePlans } from '~/billing/useBilling';
 import { money, num, usdExact, brandName, runway } from '~/billing/format';
 import { balanceUsd, normalizeAccount, newIdempotencyKey, toCents } from '~/billing/api';
 import { cereOf } from '~/billing/model';
@@ -16,6 +16,7 @@ import {
   cardReturnStatus,
   readCardBefore,
   readCheckoutAmount,
+  readPlanCheckout,
   topUpProgress,
   TOPUP_POLL_MS,
   TOPUP_GIVE_UP_MS,
@@ -24,12 +25,14 @@ import {
   topUpAdding,
   topUpBanner,
 } from '~/billing/checkout';
+import { planState } from '~/billing/plans';
 import { isBillingConfigured } from '~/billing/billingConfig';
 import { ComputeProvider } from '~/compute/ComputeProvider';
 import { BillingPayments } from './BillingPayments';
 import { BillingMonths } from './BillingMonths';
 import { BillingTransactions } from './BillingTransactions';
 import { ReplaceCardDialog } from './ReplaceCardDialog';
+import { ChangePlanDialog } from './ChangePlanDialog';
 
 /**
  * Billing — one page (mockup board dv_13_bill): balance, plan and payment method
@@ -45,10 +48,13 @@ const Billing = () => {
   const profile = useProfile();
   const payments = usePayments();
   const prices = usePrices();
+  const plans = usePlans();
   // Register the account on first visit so a top-up doesn't fail with
   // not_registered (#190 follow-up); the account reads again once it is registered.
   useEnsureRegistered(profile);
   const [addOpen, setAddOpen] = useState(false);
+  const [planOpen, setPlanOpen] = useState(false);
+  const [planNote, setPlanNote] = useState<string | null>(null);
 
   // The account menu and the low-balance alert deep-link to `/billing?add=1` to
   // open the Add funds dialog directly (#190 review: one dialog, opened from
@@ -56,7 +62,16 @@ const Billing = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   useEffect(() => {
     if (searchParams.get('add') === '1') setAddOpen(true);
+    // The plan badge, the account menu and the Inference plan line open Change plan (?plan=1).
+    if (searchParams.get('plan') === '1') setPlanOpen(true);
   }, [searchParams]);
+  const closePlan = () => {
+    setPlanOpen(false);
+    if (searchParams.has('plan')) {
+      searchParams.delete('plan');
+      setSearchParams(searchParams, { replace: true });
+    }
+  };
   const closeAdd = () => {
     setAddOpen(false);
     if (searchParams.has('add')) {
@@ -134,6 +149,8 @@ const Billing = () => {
   // the Add funds dialog closed, so the page — not the dialog, which is
   // unmounted — shows the confirmation and polls the reload while the webhook
   // lands (#190 review).
+  // Back from a plan's first fee: the plan starts once Stripe reports it paid.
+  const [planPaid, setPlanPaid] = useState<string | null>(null);
   // Back from Replace card: the card on file before Stripe (see checkout.ts), until dismissed.
   const [cardReturn, setCardReturn] = useState<{ before: string | null } | null>(null);
   const [pollDone, setPollDone] = useState(false);
@@ -143,8 +160,10 @@ const Billing = () => {
     const result = q.get('checkout');
     if (!result) return;
     if (result === 'card') setCardReturn({ before: readCardBefore() });
-    const paid = result === 'card' ? null : readCheckoutAmount();
-    if (result === 'success') startTopUp(paid != null ? toCents(paid) : 0, null);
+    const planName = result === 'success' ? readPlanCheckout() : null;
+    const paid = result === 'card' || planName ? null : readCheckoutAmount();
+    if (planName) setPlanPaid(planName);
+    else if (result === 'success') startTopUp(paid != null ? toCents(paid) : 0, null);
     q.delete('checkout');
     const rest = q.toString();
     window.history.replaceState(null, '', window.location.pathname + (rest ? `?${rest}` : '') + window.location.hash);
@@ -192,6 +211,7 @@ const Billing = () => {
       : null;
 
   const card = profile.data?.card ?? null;
+  const plan = planState(profile.data ?? null, plans.data, card, new Date());
   // The new card shows only once the PSP webhook lands: "saving" until the profile has it.
   const cardStatus = cardReturn && cardReturnStatus(cardReturn.before, profile.data ? card : undefined, pollDone);
   const auto = card ? (profile.data?.auto_topup ?? null) : null;
@@ -234,6 +254,19 @@ const Billing = () => {
         </Alert>
       )}
 
+      {planPaid && (
+        <Alert severity="success" onClose={() => setPlanPaid(null)}>
+          {profile.data?.plan && plans.data?.find((p) => p.id === profile.data?.plan)?.name === planPaid
+            ? `You are on ${planPaid}. Its included use reaches your balance in a minute or two.`
+            : `${planPaid} fee paid. Your plan changes in a moment.`}
+        </Alert>
+      )}
+      {planNote && (
+        <Alert severity="success" onClose={() => setPlanNote(null)}>
+          {planNote}
+        </Alert>
+      )}
+
       {topUp && (
         <Alert
           severity={topUp.phase === 'added' ? 'success' : topUp.phase === 'slow' ? 'warning' : 'info'}
@@ -270,10 +303,24 @@ const Billing = () => {
             {runwayText && <Typography sx={text.secondary}>{autoStatus}</Typography>}
           </Stack>
         </Section>
-        <Section title="Plan" actions={<ComingSoon />} fill>
-          <Typography sx={text.value}>Pay as you go</Typography>
+        <Section title="Plan" fill>
+          <Typography sx={text.value}>{plan ? plan.name : profile.loading ? 'Loading…' : '—'}</Typography>
+          {plan?.fee && <Typography sx={{ ...text.secondary, marginTop: '4px' }}>{plan.fee}</Typography>}
+          {plan?.detail && (
+            <Typography
+              sx={{ ...text.secondary, marginTop: '4px', color: plan.tone === 'warning' ? 'warning.main' : undefined }}
+            >
+              {plan.detail}
+            </Typography>
+          )}
           <Box sx={{ marginTop: 'auto', paddingTop: '16px' }}>
-            <Button variant="outlined" color="secondary" size="small" disabled>
+            <Button
+              variant="outlined"
+              color="secondary"
+              size="small"
+              disabled={!pubkey || !profile.data}
+              onClick={() => setPlanOpen(true)}
+            >
               Change plan
             </Button>
           </Box>
@@ -333,6 +380,21 @@ const Billing = () => {
           )}
         </DialogContent>
       </Dialog>
+
+      {pubkey && (
+        <ChangePlanDialog
+          open={planOpen && !!profile.data}
+          account={pubkey}
+          profile={profile.data ?? null}
+          plans={plans.data}
+          onClose={closePlan}
+          onChanged={(msg) => {
+            closePlan();
+            setPlanNote(msg);
+            profile.reload();
+          }}
+        />
+      )}
 
       {pubkey && <ReplaceCardDialog open={cardOpen} account={pubkey} card={card} onClose={() => setCardOpen(false)} />}
 

@@ -3,6 +3,7 @@
 // token, following ddc-node's cluster/payment-service/openapi.yaml. What was
 // used live comes from the gateways (billing/usage.ts), not from here.
 import { billingConfig as config } from './billingConfig';
+import type { Plan, PlanChange } from './plans';
 
 // ── Shapes ────────────────────────────────────────────────────────────────
 // payment-service (ddc-node cluster/payment-service, openapi.yaml). Money is
@@ -29,6 +30,11 @@ export interface Account {
   auto_topup: AutoTopup | null;
   spend_alert_cents: number | null;
   plan: string;
+  /** The plan fee's state: past_due while Stripe retries a failed fee. */
+  plan_status?: 'active' | 'past_due' | 'canceled';
+  /** Set with next_plan when a move at the period's end is scheduled. */
+  plan_ends_at?: string;
+  next_plan?: string;
   /**
    * The active on-chain deposit, read live; omitted when the chain read fails.
    * `usd_*` is what is left of the service's top-ups at the price paid;
@@ -406,6 +412,17 @@ export function paymentApi(auth: BillingAuth | null, base = config.paymentUrl) {
         auth,
       ),
     disableAutoTopUp: (a: string) => call<Account>(acct(a), { method: 'PATCH', ...json({ auto_topup: null }) }, auth),
+    /** The public plans, cheapest first. No token: the catalogue is public. */
+    plans: () => call<{ plans: Plan[] }>(`${base}/v1/plans`).then((r) => r.plans),
+    /**
+     * Move to `plan`. A paid plan from a free one answers with a `checkout_url`
+     * for its first fee (the plan starts once paid); a free plan from a paid one
+     * is scheduled for the period's end (`next_plan`, `next_at`); choosing the
+     * plan the account is on takes a scheduled move back. The key is the caller's,
+     * held across retries.
+     */
+    changePlan: (a: string, plan: string, idempotencyKey: string) =>
+      call<PlanChange>(`${acct(a)}/plan`, { method: 'PUT', ...json({ plan }, idempotencyKey) }, auth),
   };
 }
 

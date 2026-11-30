@@ -18,6 +18,7 @@ import {
   type Statement,
   type TransactionType,
 } from './api';
+import type { Plan } from './plans';
 import { billingConfig } from './billingConfig';
 import { shouldRegister } from './register';
 import { resourceState } from './resourceState';
@@ -207,4 +208,42 @@ export function useTransactions(type: TransactionType | null) {
     next: () => next && setCursors({ type, stack: [...stack, next] }),
     previous: () => stack.length > 1 && setCursors({ type, stack: stack.slice(0, -1) }),
   };
+}
+
+/**
+ * The public plan catalogue. Not tied to the account (the catalogue is public),
+ * so it loads once per wallet client and on `reload()`.
+ */
+export function usePlans(): Loadable<Plan[]> {
+  const api = usePaymentApi();
+  const [data, setData] = useState<Plan[] | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [settled, setSettled] = useState(false);
+  const [tick, setTick] = useState(0);
+  const reload = useCallback(() => setTick((t) => t + 1), []);
+  useEffect(() => {
+    if (!billingConfig.paymentUrl) return;
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    api
+      .plans()
+      .then((ps) => {
+        if (!cancelled) setData(ps);
+      })
+      .catch((e: unknown) => {
+        if (!cancelled) setError(e instanceof Error ? e.message : 'Something went wrong.');
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoading(false);
+          setSettled(true);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [api, tick]);
+  return { data, loading, error, settled, reload };
 }

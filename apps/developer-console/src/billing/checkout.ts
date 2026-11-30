@@ -31,6 +31,34 @@ export function readCheckoutAmount(): number | null {
   }
 }
 
+// ── Plan ─────────────────────────────────────────────────────────────────────
+
+/**
+ * The plan whose first fee was handed to Stripe Checkout. The plan fee returns
+ * to the same `/billing?checkout=success` as a top-up, so the page tells them
+ * apart by this mark: the plan starts once Stripe reports it paid.
+ */
+const PLAN_KEY = 'dc-billing:checkout-plan';
+
+export function savePlanCheckout(planName: string): void {
+  try {
+    sessionStorage.setItem(PLAN_KEY, planName);
+  } catch {
+    /* ignore: the return then reads as a plain payment */
+  }
+}
+
+/** Reads and clears the plan mark; null when absent or storage is blocked. */
+export function readPlanCheckout(): string | null {
+  try {
+    const v = sessionStorage.getItem(PLAN_KEY);
+    sessionStorage.removeItem(PLAN_KEY);
+    return v;
+  } catch {
+    return null;
+  }
+}
+
 // ── Replace card ─────────────────────────────────────────────────────────────
 
 const CARD_KEY = 'dc-billing:card-before';
