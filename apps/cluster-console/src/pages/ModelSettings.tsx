@@ -4,8 +4,9 @@ import { Box, Stack, Typography } from '@cluster-apps/ui';
 import { Button, IconButton, Tooltip } from '@mui/material';
 import { ArrowBack } from '@mui/icons-material';
 
+import type { NodesView } from '~/api/types';
 import { reloadModel, settingsPath, type ModelSettings as Settings, type ModelTask } from '~/api/modelControl';
-import { ago } from '~/format';
+import { ago, nodeLabel } from '~/format';
 import { color, CouldNotRead, Loading, Mono, PageHeader, Panel, Pill, Status, text, type Tone } from '~/components/ui';
 import { useView } from '~/hooks/useView';
 import { useSession } from '~/session/SessionProvider';
@@ -19,6 +20,7 @@ import {
   fieldsFromOverrides,
   formatDevices,
   isVllm,
+  runningValues,
   parseAdvanced,
   planReload,
   showValue,
@@ -43,16 +45,16 @@ const STATE_WORD: Record<string, string> = { pending: 'Unloaded' };
 const word = (s: string) => STATE_WORD[s] ?? s.charAt(0).toUpperCase() + s.slice(1);
 
 /** `Inference / node / model`, both first crumbs links, and a back arrow to the node's row. */
-function Crumbs({ nodeId, model }: { nodeId: string; model: string }) {
+function Crumbs({ nodeId, nodeName, model }: { nodeId: string; nodeName: string; model: string }) {
   const link = { color: color.primaryDark, textDecoration: 'none', '&:hover': { textDecoration: 'underline' } };
   return (
     <Stack direction="row" alignItems="center" spacing={1} sx={{ marginBottom: 1.5 }}>
-      <Tooltip title={`Back to ${nodeId}`}>
+      <Tooltip title={`Back to ${nodeName}`}>
         <IconButton
           component={Link}
           to={inferenceNodeUrl(nodeId)}
           size="small"
-          aria-label={`Back to ${nodeId} on Inference`}
+          aria-label={`Back to ${nodeName} on Inference`}
         >
           <ArrowBack sx={{ fontSize: 18 }} />
         </IconButton>
@@ -62,8 +64,8 @@ function Crumbs({ nodeId, model }: { nodeId: string; model: string }) {
           Inference
         </Box>
         {' / '}
-        <Box component={Link} to={inferenceNodeUrl(nodeId)} sx={link}>
-          {nodeId}
+        <Box component={Link} to={inferenceNodeUrl(nodeId)} sx={link} title={nodeId}>
+          {nodeName}
         </Box>
         {' / '}
         <span aria-current="page">{model}</span>
@@ -75,12 +77,14 @@ function Crumbs({ nodeId, model }: { nodeId: string; model: string }) {
 /** The editable form of one instance. Remounted (by `key`) when what runs changes. */
 function Editor({
   nodeId,
+  nodeName,
   s,
   locked,
   onApplied,
   editorRef,
 }: {
   nodeId: string;
+  nodeName: string;
   s: Settings;
   /** Why nothing can be edited now, or null. */
   locked: string | null;
@@ -112,6 +116,7 @@ function Editor({
         currentOverrides: s.overrides_reported ? s.overrides : null,
         devices,
         overrides: next,
+        effective: runningValues(s),
       })
     : null;
   const edits = plan ? plan.changes.length + (plan.gpuChange ? 1 : 0) : 0;
@@ -158,7 +163,7 @@ function Editor({
             selected={devices}
             onChange={setDevices}
             disabled={!!locked}
-            label={`GPUs for ${s.model.name} on ${nodeId}`}
+            label={`GPUs for ${s.model.name} on ${nodeName}`}
             current={s.device_ids}
           />
         </Box>
@@ -207,7 +212,7 @@ function Editor({
                 <b>
                   {edits} change{edits === 1 ? '' : 's'}
                 </b>{' '}
-                to {s.model.name} on {nodeId}. Calls fail while it reloads.
+                to {s.model.name} on {nodeName}. Calls fail while it reloads.
               </>
             ) : (
               'No changes.'
@@ -297,6 +302,9 @@ export function ModelSettings() {
   const navigate = useNavigate();
   const sv = useView<Settings>(settingsPath(nodeId, ref), undefined, 0);
   const s = sv.data;
+  // The settings carry only the node id; its host is in the nodes view.
+  const nodes = useView<NodesView>('/nodes', undefined, 0);
+  const nodeName = nodeLabel(nodeId, nodes.data?.items.find((n) => n.id === nodeId)?.host);
 
   const [seed, setSeed] = useState<ModelTask | null>(null);
   const state = useTask(seed);
@@ -353,7 +361,7 @@ export function ModelSettings() {
 
   return (
     <Box>
-      <Crumbs nodeId={nodeId} model={name} />
+      <Crumbs nodeId={nodeId} nodeName={nodeName} model={name} />
       <PageHeader
         title={name}
         subtitle={
@@ -362,7 +370,7 @@ export function ModelSettings() {
               {bucket} / {name} / {version}
             </Mono>
             {' · '}
-            {nodeId}
+            <span title={nodeId}>{nodeName}</span>
             {s?.device_ids && s.device_ids.length > 0 ? ` · GPU ${formatDevices(s.device_ids)}` : ''}
             {s?.max_model_len ? ` · ${s.max_model_len.toLocaleString('en-US')} tokens of context` : ''}
           </>
@@ -396,7 +404,7 @@ export function ModelSettings() {
         <Stack spacing={2}>
           <CouldNotRead what="this model’s settings" error={sv.error} />
           <Typography sx={text.secondary}>
-            The node may not report this model. <Link to={inferenceNodeUrl(nodeId)}>Back to {nodeId}</Link>
+            The node may not report this model. <Link to={inferenceNodeUrl(nodeId)}>Back to {nodeName}</Link>
           </Typography>
         </Stack>
       )}
@@ -421,7 +429,15 @@ export function ModelSettings() {
             />
           )}
           {sv.error && <ErrorNote error={describeError(sv.error, false)} />}
-          <Editor key={editorKey} nodeId={nodeId} s={s} locked={locked} editorRef={editorRef} onApplied={setSeed} />
+          <Editor
+            key={editorKey}
+            nodeId={nodeId}
+            nodeName={nodeName}
+            s={s}
+            locked={locked}
+            editorRef={editorRef}
+            onApplied={setSeed}
+          />
         </Stack>
       )}
     </Box>

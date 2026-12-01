@@ -331,17 +331,29 @@ export function labelOf(path: string): string {
   return f ? f.label : path;
 }
 
-/** Every leaf that differs between two overrides objects, in path order. */
-export function diffOverrides(current: Overrides | null, next: Overrides): Change[] {
+/** Every leaf that differs between two overrides objects, in path order; a leaf with no override shows what runs (`effective`) as its "from". */
+export function diffOverrides(
+  current: Overrides | null,
+  next: Overrides,
+  /** What runs for a path with no override set, by dotted path (the reported `max_model_len`). */
+  effective: Readonly<Record<string, unknown>> = {},
+): Change[] {
   const a = flatten(current ?? {});
   const b = flatten(next);
   const paths = Array.from(new Set([...Object.keys(a), ...Object.keys(b)])).sort();
   const out: Change[] = [];
   for (const path of paths) {
     if (JSON.stringify(a[path]) === JSON.stringify(b[path])) continue;
-    out.push({ path, label: labelOf(path), from: a[path], to: b[path] });
+    out.push({ path, label: labelOf(path), from: a[path] ?? effective[path], to: b[path] });
   }
   return out;
+}
+
+/** The values the node reports as running where no override is set, by dotted override path. */
+export function runningValues(s: { max_model_len: number | null }): Record<string, unknown> {
+  return s.max_model_len
+    ? { [FIELDS.find((f) => f.id === 'max_model_len')?.path.join('.') as string]: s.max_model_len }
+    : {};
 }
 
 /** `0–3`, `0, 2, 5–6`: numbers in runs. */
@@ -398,9 +410,11 @@ export function planReload(input: {
   currentOverrides: Overrides | null;
   devices: string[];
   overrides: Overrides;
+  /** What runs where no override is set, by dotted path; see `diffOverrides`. */
+  effective?: Readonly<Record<string, unknown>>;
 }): Plan {
   const gpuChanged = !sameDevices(input.currentDevices, input.devices);
-  const changes = diffOverrides(input.currentOverrides, input.overrides);
+  const changes = diffOverrides(input.currentOverrides, input.overrides, input.effective);
   const overridesChanged = changes.length > 0;
   const body: Plan['body'] = {};
   if (gpuChanged) body.device_ids = toDeviceNumbers(input.devices);

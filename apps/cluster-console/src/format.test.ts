@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { ago, bytes, chosenNode, groupBy, mib, num, seconds, shortKey, timeColumn } from './format';
+import { ago, bytes, chosenNode, groupBy, mib, num, seconds, nodeLabel, shortKey, timeColumn } from './format';
 
 describe('format', () => {
   it('shortens keys', () => {
@@ -54,5 +54,16 @@ describe('timeColumn', () => {
     expect([f(150), f(26), f(176)]).toEqual(['2.5 GiB-min', '0.4 GiB-min', '2.9 GiB-min']);
     expect(timeColumn(30, 'vCPU')(0.1)).toBe('0.1 vCPU-s');
     expect(timeColumn(7200, 'vCPU')(900)).toBe('0.3 vCPU-h');
+  });
+});
+
+describe('nodeLabel', () => {
+  const id = 'c11e1358a5d2b41f0ea9c4b7d3f6812a9e0b57c4d68f21a3b9e7c05d1a4fb9b07';
+  it('is the host when the node has one', () => {
+    expect(nodeLabel(id, '135.181.63.156:8000')).toBe('135.181.63.156:8000');
+  });
+  it('is a short id without a host', () => {
+    expect(nodeLabel(id)).toBe('c11e1358…fb9b07');
+    expect(nodeLabel(id, '')).toBe('c11e1358…fb9b07');
   });
 });
