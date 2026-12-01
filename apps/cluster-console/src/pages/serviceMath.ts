@@ -1,5 +1,5 @@
 import type { DeliveryNode, DeliveryView, InferenceHistory, Machine, Point, StorageView } from '~/api/metricsTypes';
-import type { ModelOnNode, ModelView, SourceError } from '~/api/types';
+import type { InferenceModel, ModelOnNode, ModelView, SourceError } from '~/api/types';
 
 /**
  * The arithmetic behind the Storage, Delivery and Inference pages. Every
@@ -172,6 +172,21 @@ export function slowestP95(nodes: readonly DeliveryNode[]): { ms: number; node: 
 
 // Inference
 
+/**
+ * Whether a model a node reports is an instance on that node. A resource agent
+ * lists its whole catalogue as `pending` models with no GPUs next to the ones it
+ * runs; those are catalogue entries, not instances. An instance is loading,
+ * ready or in error, or holds GPUs.
+ */
+export function isInstance(m: Pick<InferenceModel, 'status' | 'device_ids'>): boolean {
+  // Nodes list their whole bucket catalogue as `pending`, sometimes with the
+  // GPU the model would take: that is not an instance, whatever device it names.
+  if (m.status === 'pending') return false;
+  return INSTANCE_STATES.has(m.status) || (Array.isArray(m.device_ids) && m.device_ids.length > 0);
+}
+
+const INSTANCE_STATES = new Set(['loading', 'ready', 'unloading', 'error']);
+
 /** Requests in flight and requests at once, over the models that have capacity. */
 export function nowLoad(models: readonly ModelView[]): { inFlight: number; capacity: number; serving: number } {
   const serving = models.filter((m) => m.ceiling > 0);
@@ -198,6 +213,9 @@ export function peakOf(points: readonly Point[]): { t: string; v: number } | nul
   for (const p of points) if (known(p.v) && (best === null || p.v > best.v)) best = { t: p.t, v: p.v };
   return best;
 }
+
+/** A node's row for a model is an instance on it; the node's status is the instance's, which has no devices here. */
+const servesModel = (x: ModelOnNode) => isInstance({ status: x.status, device_ids: null });
 
 export type ModelHistory = InferenceHistory['models'][number];
 
@@ -247,7 +265,8 @@ export function joinModels(now: readonly ModelView[] | null, history: readonly M
   for (const m of now ?? []) {
     const r = rows.get(m.model) ?? { name: m.model, versions: [], nodes: [], ceiling: 0, inFlight: 0, history: null };
     if (m.version && !r.versions.includes(m.version)) r.versions.push(m.version);
-    r.nodes = mergeNodes([...(r.nodes ?? []), ...m.nodes]);
+    // A node lists its whole bucket catalogue as `pending`: those are not nodes serving the model.
+    r.nodes = mergeNodes([...(r.nodes ?? []), ...m.nodes.filter(servesModel)]);
     r.ceiling = (r.ceiling ?? 0) + m.ceiling;
     r.inFlight = (r.inFlight ?? 0) + m.in_flight;
     rows.set(m.model, r);

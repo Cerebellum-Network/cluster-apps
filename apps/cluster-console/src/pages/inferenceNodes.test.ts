@@ -3,8 +3,8 @@ import { describe, expect, it } from 'vitest';
 import type { InferenceNodeMetrics } from '~/api/metricsTypes';
 import type { ModelOnNode, NodeView } from '~/api/types';
 
-import { instanceLine, isInstance, meanUtilisation, nodeRows, nodeUp, stateWords, vramTotals } from './inferenceNodes';
-import { joinModels, mergeNodes } from './serviceMath';
+import { instanceLine, meanUtilisation, nodeRows, nodeUp, stateWords, vramTotals } from './inferenceNodes';
+import { isInstance, joinModels, mergeNodes } from './serviceMath';
 
 const dev = (device_id: string, used = 0) => ({
   device_id,
