@@ -168,6 +168,22 @@ export function cardsLine(h: Pick<PoolHost, 'gpus'>): string {
   return [...count].map(([card, n]) => `${n} × ${card}`).join(', ');
 }
 
+/**
+ * The short form of a cards line for a table cell: "4 × H200 141GB" is "4× H200".
+ * A machine label from the cloud provider ends in its tier ("4 × H200 spot"); the tier lives in the Provider chip, not here.
+ */
+export function shortCards(cards: string): string {
+  return cards
+    .split(', ')
+    .map((part) =>
+      part
+        .replace(/\s+(spot|on-demand)$/i, '')
+        .replace(/\s+\d+\s?GB$/i, '')
+        .replace(/\s[×x]\s/, '× '),
+    )
+    .join(', ');
+}
+
 /** A host's fleet metrics (GPU use now), matched by node id or host name. */
 export function metricsFor(h: Pick<PoolHost, 'node' | 'host'>, metrics: readonly InferenceNodeMetrics[]) {
   return metrics.find((m) => m.node === h.node || m.node === h.host) ?? null;

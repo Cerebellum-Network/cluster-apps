@@ -2,7 +2,7 @@ import type { CloudHost } from '~/api/cloud';
 import type { InferenceNodeMetrics } from '~/api/metricsTypes';
 import type { LoadProgress } from '~/api/modelControl';
 import type { InferenceModel, NodeView } from '~/api/types';
-
+import { num, percent } from '~/format';
 import { phaseWords } from '~/modelControl/progress';
 
 import { cardsLine, gpuIds, metricsFor, poolHosts, type PoolHost } from './gpuPool';
@@ -203,6 +203,16 @@ export function vramTotals(gpus: readonly GpuRow[]): { used: number; total: numb
 export function meanUtilisation(gpus: readonly GpuRow[]): number | null {
   const known = gpus.map((g) => g.utilization).filter((u): u is number => u !== null);
   return known.length === 0 ? null : known.reduce((a, b) => a + b, 0) / known.length;
+}
+
+/** The GPU use cell: mean utilisation (a share, 0 to 1) and memory used and total in GB; null when no GPU reports either. */
+export function gpuUse(gpus: readonly GpuRow[]): { share: number; text: string } | null {
+  const mean = meanUtilisation(gpus);
+  const v = vramTotals(gpus);
+  if (mean === null && !v) return null;
+  const gb = (n: number) => num(n / 1e9, 0);
+  const parts = [mean === null ? '' : percent(mean, 1), v ? `${gb(v.used)}/${gb(v.total)} GB` : ''];
+  return { share: mean ?? 0, text: parts.filter(Boolean).join(' · ') };
 }
 
 /**

@@ -4,6 +4,7 @@ import type { InferenceNodeMetrics } from '~/api/metricsTypes';
 import type { ModelOnNode, NodeView } from '~/api/types';
 
 import {
+  gpuUse,
   instanceLine,
   isInstance,
   meanUtilisation,
@@ -13,6 +14,7 @@ import {
   rowToOpen,
   stateWords,
   vramTotals,
+  type GpuRow,
 } from './inferenceNodes';
 import { joinModels, mergeNodes } from './serviceMath';
 
@@ -278,5 +280,19 @@ describe('rowToOpen', () => {
     expect(rowToOpen(rows, 'b')).toBe('b');
     expect(rowToOpen(rows, 'gone')).toBeNull();
     expect(rowToOpen(rows, null)).toBeNull();
+  });
+});
+
+describe('gpuUse', () => {
+  const g = (utilization: number | null, used: number | null, total: number | null) =>
+    ({ id: '0', card: null, uuid: null, utilization, usedBytes: used, totalBytes: total, holders: [] }) as GpuRow;
+  it('joins mean use and memory in GB', () => {
+    expect(gpuUse([g(0.5, 40e9, 80e9), g(0.25, 20e9, 80e9)])).toEqual({ share: 0.375, text: '38% · 60/160 GB' });
+  });
+  it('keeps what one side reports and is null with neither', () => {
+    expect(gpuUse([g(null, 40e9, 80e9)])).toEqual({ share: 0, text: '40/80 GB' });
+    expect(gpuUse([g(0.1, null, null)])).toEqual({ share: 0.1, text: '10%' });
+    expect(gpuUse([g(null, null, null)])).toBeNull();
+    expect(gpuUse([])).toBeNull();
   });
 });
