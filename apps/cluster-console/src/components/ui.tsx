@@ -1,4 +1,4 @@
-import { Fragment, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Box, Stack, Typography } from '@cluster-apps/ui';
 import {
@@ -442,6 +442,7 @@ export function RowsTable<T>({
   onOpen,
   empty,
   groupHeader,
+  openKey,
 }: {
   rows: T[];
   columns: Column<T>[];
@@ -450,8 +451,19 @@ export function RowsTable<T>({
   onOpen?: (r: T) => void;
   empty?: ReactNode;
   groupHeader?: (r: T, i: number) => ReactNode | null;
+  /** A row to open and scroll into view when it is there (once per key), e.g. from a link's `?node=`. */
+  openKey?: string | null;
 }) {
   const [open, setOpen] = useState<string | null>(null);
+  const opened = useRef<string | null>(null);
+  const targetRow = useRef<HTMLTableRowElement | null>(null);
+  const present = openKey != null && rows.some((r) => rowKey(r) === openKey);
+  useEffect(() => {
+    if (!present || opened.current === openKey) return;
+    opened.current = openKey;
+    setOpen(openKey);
+    targetRow.current?.scrollIntoView?.({ block: 'center' });
+  }, [present, openKey]);
   const expands = !!detail;
   const clickable = expands || !!onOpen;
   const span = columns.length + (expands ? 1 : 0);
@@ -503,6 +515,7 @@ export function RowsTable<T>({
                   </TableRow>
                 )}
                 <TableRow
+                  ref={k === openKey ? targetRow : undefined}
                   hover={clickable}
                   onClick={clickable ? activate : undefined}
                   onKeyDown={clickable ? (e) => e.key === 'Enter' && activate() : undefined}

@@ -1,4 +1,5 @@
-import { useMemo, useRef, type ReactNode } from 'react';
+import { useMemo, useRef, type MouseEvent, type ReactNode } from 'react';
+import { Link, useLocation } from 'react-router-dom';
 import { Box, Stack, Typography } from '@cluster-apps/ui';
 import { ToggleButton, ToggleButtonGroup } from '@mui/material';
 
@@ -26,13 +27,18 @@ import {
 } from '~/components/ui';
 import { ago, bytes, compact, num, percent, plural, shortKey } from '~/format';
 import { useView } from '~/hooks/useView';
+import { InstanceActions } from '~/modelControl/InstanceActions';
+import { LoadModelButton } from '~/modelControl/LoadModelButton';
+import { nodeFromSearch, settingsUrl } from '~/modelControl/location';
 
 import { capacityByCard, poolCapacity, poolHosts, type CardCapacity } from './gpuPool';
 import {
   gpuName,
   instanceLine,
   meanUtilisation,
+  modelControls,
   nodeRows,
+  rowToOpen,
   stateWords,
   vramTotals,
   type GpuRow,
@@ -56,6 +62,7 @@ export function Inference() {
   const dv = useView<DACView>('/dac', { hours: 24 }, 300_000);
   const fv = useView<FleetView>('/fleet', undefined, 60_000);
   const nv = useView<NodesView>('/nodes', undefined, 30_000);
+  const openNode = nodeFromSearch(useLocation().search);
   const hist = useHeld(hv.data);
   const now = iv.data;
   const n = hist?.days ?? days;
@@ -75,6 +82,13 @@ export function Inference() {
     () => (nv.data || fv.data ? nodeRows(nv.data?.items ?? [], fv.data?.inference ?? []) : null),
     [nv.data, fv.data],
   );
+
+  // A load, reload or unload changed what the nodes report: read it again, and the usage figures that follow it.
+  const refreshNodes = () => {
+    nv.refresh();
+    fv.refresh();
+    iv.refresh();
+  };
 
   const stale = hv.loading && hist !== hv.data;
   const missing = missingLine([now?.missing, hist?.missing, fv.data?.missing, nv.data?.missing]);
@@ -211,7 +225,8 @@ export function Inference() {
                   { label: 'GPU utilisation', render: (r) => <Utilisation r={r} /> },
                   { label: 'VRAM', width: 300, render: (r) => <Vram gpus={r.gpus} /> },
                 ]}
-                detail={(r) => <NodeDetail r={r} />}
+                openKey={rowToOpen(nodes, openNode)}
+                detail={(r) => <NodeDetail r={r} onChanged={refreshNodes} />}
               />
             )}
           </Panel>
@@ -435,15 +450,33 @@ function NodeName({ r }: { r: NodeRow }) {
 /** Each model on the node with its state and the GPUs it holds. */
 function Instances({ r }: { r: NodeRow }) {
   if (r.instances.length === 0) return <Quiet>No model</Quiet>;
+  const controls = modelControls(r).show;
   return (
     <Stack spacing={0.5}>
       {r.instances.map((i) => {
         const line = instanceLine(i, !r.remote);
         return (
           <Box key={i.key}>
-            <Typography component="span" sx={{ fontSize: 13, fontWeight: 600 }}>
-              {line.name}
-            </Typography>
+            {controls ? (
+              <Typography
+                component={Link}
+                to={settingsUrl(r.key, i)}
+                onClick={(e: MouseEvent) => e.stopPropagation()}
+                sx={{
+                  fontSize: 13,
+                  fontWeight: 600,
+                  color: color.primary,
+                  textDecoration: 'none',
+                  '&:hover': { textDecoration: 'underline' },
+                }}
+              >
+                {line.name}
+              </Typography>
+            ) : (
+              <Typography component="span" sx={{ fontSize: 13, fontWeight: 600 }}>
+                {line.name}
+              </Typography>
+            )}
             <Typography component="span" sx={text.caption}>
               {' '}
               · {line.state}
@@ -476,9 +509,10 @@ function Vram({ gpus }: { gpus: GpuRow[] }) {
 }
 
 /** An opened node: one card per GPU, then when it was last read. */
-function NodeDetail({ r }: { r: NodeRow }) {
+function NodeDetail({ r, onChanged }: { r: NodeRow; onChanged: () => void }) {
   return (
     <Stack spacing={1.5}>
+      <ModelControl r={r} onChanged={onChanged} />
       {r.gpus.length > 0 ? (
         <Box
           sx={{
@@ -503,6 +537,54 @@ function NodeDetail({ r }: { r: NodeRow }) {
         ]}
       />
     </Stack>
+  );
+}
+
+/** The node's model instances with Settings and Unload each, and Load a model; not for a host with no GPU. */
+function ModelControl({ r, onChanged }: { r: NodeRow; onChanged: () => void }) {
+  const { show, offline } = modelControls(r);
+  if (!show) return null;
+  return (
+    <Box>
+      <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ paddingBottom: '6px' }}>
+        <Typography sx={text.label}>Model instances</Typography>
+        <LoadModelButton nodeId={r.key} offline={offline} onLoaded={onChanged} />
+      </Stack>
+      {r.instances.length === 0 ? (
+        <Typography sx={text.secondary}>No model on this node.</Typography>
+      ) : (
+        r.instances.map((i) => {
+          const line = instanceLine(i, true);
+          return (
+            <Stack
+              key={i.key}
+              direction="row"
+              justifyContent="space-between"
+              alignItems="center"
+              sx={{ padding: '6px 0', borderTop: `1px solid ${color.grid}` }}
+            >
+              <Box minWidth={0}>
+                <Typography component="span" sx={{ fontSize: 13, fontWeight: 600 }}>
+                  {line.name}
+                </Typography>
+                <Typography component="span" sx={text.caption}>
+                  {' '}
+                  · {line.state}
+                  {line.gpus ? ` · ${line.gpus}` : ''}
+                </Typography>
+              </Box>
+              <InstanceActions
+                nodeId={r.key}
+                model={{ bucket: i.bucket, name: i.name, version: i.version, status: i.status }}
+                deviceIds={i.gpuIds}
+                offline={offline}
+                onChanged={onChanged}
+              />
+            </Stack>
+          );
+        })
+      )}
+    </Box>
   );
 }
 
