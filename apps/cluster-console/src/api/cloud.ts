@@ -46,12 +46,22 @@ export interface CloudHost {
   node_id: string | null;
   endpoint: string | null;
   created_at: string;
-  expires_at: string;
+  /** Null once the host is stopped: a stopped host does not auto-stop. */
+  expires_at: string | null;
   price_per_hour: number;
   cost_so_far: number;
   /** The models to load once the node joins; a model alone or wrapped as the request sends it. */
   preload: (ModelRef | { model: ModelRef })[] | null;
   error: string | null;
+  /** When the host stopped; null while it runs. */
+  stopped_at: string | null;
+  /** Minutes the host ran and what it cost, all runs together (a host started again adds up). */
+  ran_minutes: number;
+  total_cost: number;
+  /** The weights volume the host mounts; it survives a stop and a remove. */
+  volume_id: string;
+  /** The stopped host's node key was given to another host. */
+  key_released: boolean;
 }
 
 export interface StartHostBody {
@@ -79,3 +89,16 @@ export const extendHost = (api: ConsoleApi, id: string, minutes: number) =>
 
 export const stopHost = (api: ConsoleApi, id: string) =>
   api.post<CloudHost>(`/cloud/hosts/${encodeURIComponent(id)}/stop`, {});
+
+/** Start a stopped host again; `offer_id` restarts it on another offer of the same provider (on-demand instead of spot). */
+export interface StartAgainBody {
+  ttl_minutes?: number;
+  offer_id?: string;
+}
+
+export const startHostAgain = (api: ConsoleApi, id: string, body: StartAgainBody = {}) =>
+  api.post<CloudHost>(`/cloud/hosts/${encodeURIComponent(id)}/start`, body);
+
+/** Forget a stopped or failed host; its weights volume is kept. */
+export const removeHost = (api: ConsoleApi, id: string) =>
+  api.del<{ id: string; removed: boolean }>(`/cloud/hosts/${encodeURIComponent(id)}`);

@@ -210,8 +210,18 @@ function AddHostBody({
 }
 
 /** "Add host" for the Inference nodes panel: opens a modal to start a GPU machine at a cloud provider. */
-export function AddHostButton({ config, onStarted }: { config: CloudConfig; onStarted: () => void }) {
-  const [open, setOpen] = useState(false);
+export function AddHostButton({
+  config,
+  onStarted,
+  open,
+  onOpenChange,
+}: {
+  config: CloudConfig;
+  onStarted: () => void;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const setOpen = onOpenChange;
   const none = (config.providers ?? []).length === 0;
   return (
     <>
