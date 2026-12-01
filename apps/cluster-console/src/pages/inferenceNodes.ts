@@ -1,5 +1,5 @@
 import type { InferenceNodeMetrics } from '~/api/metricsTypes';
-import type { NodeView } from '~/api/types';
+import type { InferenceModel, NodeView } from '~/api/types';
 
 import { cardsLine, gpuIds, metricsFor, poolHosts, type PoolHost } from './gpuPool';
 import { sumKnown } from './serviceMath';
@@ -64,10 +64,20 @@ export function nodeUp(healthy: boolean | null, metrics: Pick<InferenceNodeMetri
   return metrics?.up ?? healthy;
 }
 
-const loadedIn = (n: NodeView) => n.inference?.models ?? [];
+/**
+ * Whether a model a node reports is an instance on that node. A resource agent
+ * lists its whole catalogue as `pending` models with no GPUs next to the ones it
+ * runs; those are catalogue entries, not instances. An instance is loading,
+ * ready or in error, or holds GPUs.
+ */
+export function isInstance(m: Pick<InferenceModel, 'status' | 'device_ids'>): boolean {
+  return INSTANCE_STATES.has(m.status) || (Array.isArray(m.device_ids) && m.device_ids.length > 0);
+}
+
+const INSTANCE_STATES = new Set(['loading', 'ready', 'unloading', 'error']);
 
 function instances(n: NodeView, host: PoolHost): Instance[] {
-  const models = loadedIn(n);
+  const models = (n.inference?.models ?? []).filter(isInstance);
   const names = new Map<string, number>();
   for (const m of models) names.set(m.name, (names.get(m.name) ?? 0) + 1);
   return models.map((m) => {
