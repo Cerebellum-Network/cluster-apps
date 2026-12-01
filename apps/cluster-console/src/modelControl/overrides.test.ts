@@ -11,6 +11,8 @@ import {
   isVllm,
   parseAdvanced,
   planReload,
+  runningValues,
+  showValue,
   sameDevices,
   validateFields,
 } from './overrides';
@@ -202,5 +204,23 @@ describe('devices', () => {
     expect(sameDevices(['1', '0'], ['0', '1'])).toBe(true);
     expect(sameDevices(['0'], ['0', '1'])).toBe(false);
     expect(sameDevices(null, [])).toBe(true);
+  });
+});
+
+describe('the running value as a diff "from"', () => {
+  const next = { inference: { vllm: { max_model_len: 8192 } } };
+  it('is the reported max_model_len when no override is set', () => {
+    const effective = runningValues({ max_model_len: 4096 });
+    const [c] = diffOverrides({}, next, effective);
+    expect(`${showValue(c.from)} → ${showValue(c.to)}`).toBe('4096 → 8192');
+    expect(
+      planReload({ currentDevices: ['0'], currentOverrides: {}, devices: ['0'], overrides: next, effective }).changes[0]
+        .from,
+    ).toBe(4096);
+  });
+  it('is the override when one is set, and default when nothing is known', () => {
+    const effective = runningValues({ max_model_len: 4096 });
+    expect(diffOverrides({ inference: { vllm: { max_model_len: 2048 } } }, next, effective)[0].from).toBe(2048);
+    expect(showValue(diffOverrides({}, next, runningValues({ max_model_len: null }))[0].from)).toBe('default');
   });
 });
