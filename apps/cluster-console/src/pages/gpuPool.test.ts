@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { NodeView } from '~/api/types';
 
-import { capacityByCard, cardLabel, cardsLine, gpuIds, poolCapacity, poolGrid, poolHosts } from './gpuPool';
+import { capacityByCard, cardLabel, cardsLine, gpuIds, poolCapacity, poolHosts } from './gpuPool';
 
 const gpu = (device_id: string | undefined, model = 'NVIDIA H100 80GB HBM3') => ({
   ...(device_id === undefined ? {} : { device_id }),
@@ -97,22 +97,6 @@ describe('capacity', () => {
   });
 });
 
-describe('poolGrid', () => {
-  it('lists models down and hosts across, with free GPUs', () => {
-    const hosts = poolHosts([a, b]);
-    const grid = poolGrid(hosts);
-    expect(grid.models.map((m) => m.name)).toEqual(['glm', 'small']);
-    expect(grid.models[0].cells).toEqual([['0', '1'], []]);
-    expect(grid.free).toEqual([['3'], ['0']]);
-  });
-  it('leaves a host that does not say null, not empty', () => {
-    const hosts = poolHosts([a, node('old', { devices: [gpu('0')], models: [model('glm', undefined)] })]);
-    const grid = poolGrid(hosts);
-    expect(grid.models[0].cells[1]).toBeNull();
-    expect(grid.free[1]).toBeNull();
-  });
-});
-
 describe('the wire shape', () => {
   // The console backend sends device_id "" when the runtime gives none, and device_ids null when a model has no allocation.
   it('an empty device_ids on a loaded model is not known', () => {
@@ -123,7 +107,6 @@ describe('the wire shape', () => {
   it('an idle host with empty device ids numbers its GPUs by position', () => {
     const h = poolHosts([node('idle', { devices: [gpu(''), gpu('')], models: [] })])[0];
     expect(h.gpus.map((g) => g.id)).toEqual(['0', '1']);
-    expect(poolGrid([h]).free).toEqual([['0', '1']]);
   });
   it('a loaded model on a host with empty device ids is not known', () => {
     const h = poolHosts([node('w', { devices: [gpu('')], models: [model('glm', ['0'])] })])[0];
@@ -136,7 +119,6 @@ describe('unhealthy hosts', () => {
     const sick = { ...node('sick', { devices: [gpu('0'), gpu('1')], models: [] }), healthy: false };
     const hosts = poolHosts([sick]);
     expect(poolCapacity(hosts)).toEqual({ holding: 0, free: 0, unknown: 2, total: 2 });
-    expect(poolGrid(hosts).free).toEqual([null]);
   });
 });
 
@@ -145,29 +127,11 @@ describe('a host with no GPU', () => {
   it('is known and has nothing to hold or free', () => {
     const hosts = poolHosts([a, remote]);
     expect(hosts[1].known).toBe(true);
-    const grid = poolGrid(hosts);
-    expect(grid.free[1]).toEqual([]);
-    expect(grid.models.map((m) => m.name)).toContain('glm-flash');
-    expect(grid.models.find((m) => m.name === 'glm-flash')?.cells).toEqual([[], []]);
   });
 });
 
-describe('grid rows', () => {
-  it('keep the same name in two buckets apart', () => {
-    const one = { ...model('glm', ['0']), bucket: '1' };
-    const two = { ...model('glm', ['1']), bucket: '2' };
-    const grid = poolGrid(poolHosts([node('x', { devices: [gpu('0'), gpu('1')], models: [one, two] })]));
-    expect(grid.models.map((m) => [m.bucket, m.cells[0], m.ambiguous])).toEqual([
-      ['1', ['0'], true],
-      ['2', ['1'], true],
-    ]);
-  });
-  it('show a model of a host that does not say which GPUs as not reported', () => {
-    const grid = poolGrid(poolHosts([a, node('old', { devices: [gpu('0')], models: [model('other', undefined)] })]));
-    expect(grid.models.find((m) => m.name === 'other')?.cells).toEqual([[], null]);
-    expect(grid.models.find((m) => m.name === 'glm')?.cells[1]).toEqual([]);
-  });
-  it('do not count a pending model as holding a GPU', () => {
+describe('model states', () => {
+  it('does not count a pending model as holding a GPU', () => {
     const h = poolHosts([node('p', { devices: [gpu('0')], models: [model('glm', ['0'], 'pending')] })]);
     expect(poolCapacity(h)).toEqual({ holding: 0, free: 1, unknown: 0, total: 1 });
   });

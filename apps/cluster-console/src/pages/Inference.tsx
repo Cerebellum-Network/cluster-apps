@@ -2,7 +2,7 @@ import { useMemo, useRef, type ReactNode } from 'react';
 import { Box, Stack, Typography } from '@cluster-apps/ui';
 import { ToggleButton, ToggleButtonGroup } from '@mui/material';
 
-import type { FleetView, InferenceHistory, InferenceNodeMetrics } from '~/api/metricsTypes';
+import type { FleetView, InferenceHistory } from '~/api/metricsTypes';
 import type { DACView, InferenceView, ModelOnNode, NodesView } from '~/api/types';
 import { QuotaBar, SERIES, TimeChart } from '~/components/charts';
 import { useFilters } from '~/components/Filters';
@@ -20,34 +20,33 @@ import {
   PageHeader,
   Panel,
   RowsTable,
-  SectionTitle,
   Status,
   text,
+  UpStatus,
 } from '~/components/ui';
-import { ago, bytes, compact, num, percent, shortKey } from '~/format';
+import { ago, bytes, compact, num, percent, plural, shortKey } from '~/format';
 import { useView } from '~/hooks/useView';
 
+import { capacityByCard, poolCapacity, poolHosts, type CardCapacity } from './gpuPool';
 import {
-  capacityByCard,
-  cardsLine,
-  gpuIds,
-  metricsFor,
-  poolCapacity,
-  poolGrid,
-  poolHosts,
-  type CardCapacity,
-  type GridModel,
-  type PoolHost,
-} from './gpuPool';
+  gpuName,
+  instanceLine,
+  meanUtilisation,
+  nodeRows,
+  stateWords,
+  vramTotals,
+  type GpuRow,
+  type NodeRow,
+} from './inferenceNodes';
 import { aligned, joinModels, lastKnown, missingLine, nowLoad, peakOf, sumKnown, type ModelRow } from './serviceMath';
 
-const NO_QUOTA = 'The resource manager does not reserve a per-service quota yet.';
 const DEFAULT_DAYS = 7;
 
 /**
- * Inference (mockup b2): the cluster first (requests at once now, the peak,
- * refusals, GPU units), then one row per model that opens in place on the
- * nodes serving it, then the GPUs.
+ * Inference, laid out like Storage: the cluster first (requests at once now,
+ * the peak, refusals, GPU units, GPUs holding a model), the chart, then the
+ * inference nodes (cards, models and the GPUs they hold; a row opens on its
+ * GPUs), then one row per model that opens on the nodes serving it.
  */
 export function Inference() {
   const f = useFilters(['days']);
@@ -72,8 +71,10 @@ export function Inference() {
   const hosts = useMemo(() => (nv.data ? poolHosts(nv.data.items) : null), [nv.data]);
   const pool = useMemo(() => (hosts ? poolCapacity(hosts) : null), [hosts]);
   const cards = useMemo(() => (hosts ? capacityByCard(hosts) : []), [hosts]);
-  const grid = useMemo(() => (hosts ? poolGrid(hosts) : null), [hosts]);
-  const gpuHosts = useMemo(() => hostRows(hosts ?? [], fv.data?.inference ?? []), [hosts, fv.data]);
+  const nodes = useMemo(
+    () => (nv.data || fv.data ? nodeRows(nv.data?.items ?? [], fv.data?.inference ?? []) : null),
+    [nv.data, fv.data],
+  );
 
   const stale = hv.loading && hist !== hv.data;
   const missing = missingLine([now?.missing, hist?.missing, fv.data?.missing, nv.data?.missing]);
@@ -83,7 +84,7 @@ export function Inference() {
     <>
       <PageHeader
         title="Inference"
-        subtitle="Whether the models keep up: requests at once against capacity, refusals and GPU units served, then each model and GPU."
+        subtitle="Whether the models keep up: requests at once against capacity, refusals and GPU units served, then each inference node and model."
         updatedAt={iv.updatedAt ?? hv.updatedAt}
         onRefresh={() => [iv, hv, dv, fv, nv].forEach((x) => x.refresh())}
         refreshing={iv.loading || hv.loading}
@@ -103,7 +104,7 @@ export function Inference() {
           {dv.error && !dv.data && <CouldNotRead error={dv.error} what="GPU units verified by DAC" />}
           {missing && <CouldNotRead error={missing} what="some inference readings" />}
 
-          <Figures columns={4}>
+          <Figures columns={5}>
             <Figure
               label="Requests at once, now"
               value={load ? `${num(load.inFlight, 0)} of ${num(load.capacity, 0)}` : '—'}
@@ -140,62 +141,8 @@ export function Inference() {
               value={units(gpuUnits)}
               sub={`as the gateway counts them · DAC verified ${dv.data ? units(dv.data.consumed.gpu_units) : dv.loading ? '…' : '—'} in its own units, last 24 h`}
             />
+            <PoolFigure pool={pool} cards={cards} read={!!nv.data} />
           </Figures>
-
-          <Box>
-            <SectionTitle sub="Which GPU of which host holds which model, and which are free. A loaded model holds its GPUs even when idle.">
-              GPU pool
-            </SectionTitle>
-            <Stack spacing={2}>
-              {nv.error && !nv.data && <CouldNotRead error={nv.error} what="the GPU pool" />}
-              {!nv.data && !nv.error && <Loading />}
-              {pool && grid && hosts && (
-                <>
-                  <PoolFigures pool={pool} cards={cards} />
-                  <Panel
-                    flush
-                    title="Models on hosts"
-                    subtitle="The GPUs of each host that hold a model, and the free ones."
-                  >
-                    <RowsTable
-                      rows={[
-                        ...grid.models.map((m): GridRow => ({ key: m.key, free: false, model: m, cells: m.cells })),
-                        { key: 'free', free: true, model: null, cells: grid.free },
-                      ]}
-                      rowKey={(r) => r.key}
-                      empty="No node reports an inference module."
-                      columns={[
-                        {
-                          label: 'Model',
-                          sticky: true,
-                          render: (r) => (
-                            <Box sx={{ whiteSpace: 'nowrap' }}>
-                              <Typography sx={{ fontSize: 13, fontWeight: 600 }}>{r.model?.name ?? 'Free'}</Typography>
-                              {r.model?.ambiguous && (
-                                <Typography sx={text.caption}>
-                                  bucket {r.model.bucket} · {r.model.version}
-                                </Typography>
-                              )}
-                            </Box>
-                          ),
-                        },
-                        ...hosts.map((h, i) => ({
-                          label: <HostHead h={h} />,
-                          render: (r: GridRow) => <GpuCell ids={r.cells[i]} free={r.free} host={h} />,
-                        })),
-                      ]}
-                    />
-                  </Panel>
-                  {pool.unknown > 0 && (
-                    <NotYet why="A host that is not healthy, or whose inference runtime is older and does not report which GPUs a model holds, has its GPUs counted neither as holding nor as free.">
-                      which GPUs hold a model on {pool.unknown} {pool.unknown === 1 ? 'GPU' : 'GPUs'} of hosts that do
-                      not report it.
-                    </NotYet>
-                  )}
-                </>
-              )}
-            </Stack>
-          </Box>
 
           <Panel
             title="All models, requests at once, daily peak"
@@ -232,6 +179,40 @@ export function Inference() {
               />
             ) : (
               <Typography sx={text.secondary}>No inference history to show.</Typography>
+            )}
+          </Panel>
+
+          <Panel
+            flush
+            title="Inference nodes"
+            subtitle="Each host with its GPU cards, the models it runs and the GPUs they hold. A loaded model holds its GPUs even when idle. Open a node for its GPUs."
+          >
+            {nv.error && fv.error && !nodes?.length ? (
+              <Box sx={{ padding: '16px 22px' }}>
+                <CouldNotRead error={nv.error} what="the inference nodes" />
+              </Box>
+            ) : !nodes ? (
+              <Loading />
+            ) : (
+              <RowsTable
+                rows={nodes}
+                rowKey={(r) => r.key}
+                empty="No node reports an inference module."
+                columns={[
+                  { label: 'Node', render: (r) => <NodeName r={r} /> },
+                  { label: 'Provider', render: (r) => r.provider ?? <Quiet>Not reported</Quiet> },
+                  {
+                    label: 'GPU cards',
+                    render: (r) =>
+                      r.cards || (r.remote ? <Quiet>No GPU · remote API</Quiet> : <Quiet>No GPU reported</Quiet>),
+                  },
+                  { label: 'Status', render: (r) => <UpStatus up={r.up} /> },
+                  { label: 'Model instances', width: 260, render: (r) => <Instances r={r} /> },
+                  { label: 'GPU utilisation', render: (r) => <Utilisation r={r} /> },
+                  { label: 'VRAM', width: 300, render: (r) => <Vram gpus={r.gpus} /> },
+                ]}
+                detail={(r) => <NodeDetail r={r} />}
+              />
             )}
           </Panel>
 
@@ -284,91 +265,6 @@ export function Inference() {
               customers at their limit.
             </NotYet>
           </Stack>
-
-          <Box>
-            <SectionTitle sub="Each inference host, its GPU cards and their use now. A loaded model holds its memory even when idle.">
-              Hosts and GPUs
-            </SectionTitle>
-            <Panel flush>
-              {fv.error && !fv.data && gpuHosts.length === 0 ? (
-                <Box sx={{ padding: '16px 22px' }}>
-                  <CouldNotRead error={fv.error} what="the GPUs" />
-                </Box>
-              ) : !fv.data && !nv.data ? (
-                <Loading />
-              ) : (
-                <RowsTable
-                  rows={gpuHosts}
-                  rowKey={(g) => g.name}
-                  empty="No inference host reports."
-                  columns={[
-                    {
-                      label: 'Host',
-                      render: (g) => <Typography sx={{ fontSize: 13, fontWeight: 600 }}>{g.name}</Typography>,
-                    },
-                    {
-                      label: 'Provider',
-                      render: (g) => (g.pool ? (g.pool.provider ?? <Quiet>Not reported</Quiet>) : '—'),
-                    },
-                    {
-                      label: 'GPU cards',
-                      render: (g) =>
-                        g.pool ? cardsLine(g.pool) || <Quiet>No GPU reported</Quiet> : <Quiet>Not reported</Quiet>,
-                    },
-                    { label: 'Version', render: (g) => g.metrics?.version ?? '—' },
-                    { label: 'Status', render: (g) => <UpStatus up={g.metrics?.up ?? null} /> },
-                    {
-                      label: 'GPU utilisation',
-                      render: (g) =>
-                        g.metrics ? (
-                          <PerGpu
-                            node={g.metrics}
-                            render={(gpu, i) => `GPU ${g.pool?.gpus[i]?.id ?? i}: ${percent(gpu.utilization, 1)}`}
-                          />
-                        ) : (
-                          <Quiet>No reading</Quiet>
-                        ),
-                    },
-                    {
-                      label: 'VRAM',
-                      width: 340,
-                      render: (g) =>
-                        g.metrics ? (
-                          <PerGpu
-                            node={g.metrics}
-                            render={(gpu) => (
-                              <Box sx={{ width: '100%' }}>
-                                <QuotaBar
-                                  total={gpu.memory_total_bytes}
-                                  quota={null}
-                                  used={gpu.memory_used_bytes}
-                                  format={bytes}
-                                  quotaMissing={NO_QUOTA}
-                                  totalLabel="of GPU memory"
-                                />
-                              </Box>
-                            )}
-                          />
-                        ) : (
-                          <Quiet>No reading</Quiet>
-                        ),
-                    },
-                  ]}
-                  detail={(g) => (
-                    <Facts
-                      items={[
-                        ['Last reading', ago(g.metrics?.last_seen ?? null)],
-                        ...(g.metrics?.gpus ?? []).map((gpu, i): [string, ReactNode] => [
-                          `GPU ${g.pool?.gpus[i]?.id ?? i}`,
-                          <Mono key={gpu.id}>{gpu.id}</Mono>,
-                        ]),
-                      ]}
-                    />
-                  )}
-                />
-              )}
-            </Panel>
-          </Box>
         </Stack>
       )}
     </>
@@ -388,7 +284,7 @@ const utcDay = (iso: string) =>
 function readyLine(nodes: ModelOnNode[] | null): string {
   if (nodes === null) return '—';
   if (nodes.length === 0) return 'None now';
-  return `${nodes.filter((x) => x.status === 'ready').length} ready of ${nodes.length}`;
+  return `${nodes.filter((x) => x.status === 'ready').length} ready of ${plural(nodes.length, 'node')}`;
 }
 
 function Load({ r }: { r: ModelRow }) {
@@ -447,33 +343,7 @@ function ModelNodes({ nodes }: { nodes: ModelOnNode[] | null }) {
 function NodeState({ x }: { x: ModelOnNode }) {
   if (!x.healthy) return <Status tone="danger">Not healthy</Status>;
   if (x.status === 'ready') return <Status tone="success">Ready</Status>;
-  const words = x.status ? x.status[0].toUpperCase() + x.status.slice(1).replace(/_/g, ' ') : 'No status';
-  return <Status tone="neutral">{words}</Status>;
-}
-
-/** One line per GPU of a node, the same height in each column so they line up. */
-function PerGpu({
-  node,
-  render,
-}: {
-  node: InferenceNodeMetrics;
-  render: (gpu: InferenceNodeMetrics['gpus'][number], i: number) => ReactNode;
-}) {
-  if (node.gpus.length === 0) return <Typography sx={text.caption}>No GPU reported</Typography>;
-  return (
-    <Stack spacing={1}>
-      {node.gpus.map((gpu, i) => (
-        <Box key={gpu.id || i} sx={{ minHeight: 56, display: 'flex', alignItems: 'center' }}>
-          {render(gpu, i)}
-        </Box>
-      ))}
-    </Stack>
-  );
-}
-
-function UpStatus({ up }: { up: boolean | null }) {
-  if (up === null) return <Status tone="neutral">No reading</Status>;
-  return up ? <Status tone="success">Up</Status> : <Status tone="danger">Down</Status>;
+  return <Status tone="neutral">{stateWords(x.status)}</Status>;
 }
 
 function PeriodToggle({
@@ -509,69 +379,39 @@ function useHeld<T>(data: T | null): T | null {
   return data ?? last.current;
 }
 
-interface HostRow {
-  name: string;
-  pool: PoolHost | null;
-  metrics: InferenceNodeMetrics | null;
-}
-
-/** One row per inference host: the resource manager's report joined to its metrics, either side alone if the other is missing. */
-function hostRows(hosts: readonly PoolHost[], metrics: readonly InferenceNodeMetrics[]): HostRow[] {
-  const used = new Set<InferenceNodeMetrics>();
-  const rows = hosts.map((h): HostRow => {
-    const m = metricsFor(h, metrics);
-    if (m) used.add(m);
-    return { name: h.host, pool: h, metrics: m };
-  });
-  for (const m of metrics) if (!used.has(m)) rows.push({ name: m.node, pool: null, metrics: m });
-  return rows.sort((a, b) => a.name.localeCompare(b.name));
-}
-
 const Quiet = ({ children }: { children: ReactNode }) => <Typography sx={text.caption}>{children}</Typography>;
 
 /** GPUs holding a model against free, across the pool, then per card. */
-function PoolFigures({ pool, cards }: { pool: ReturnType<typeof poolCapacity>; cards: CardCapacity[] }) {
+function PoolFigure({
+  pool,
+  cards,
+  read,
+}: {
+  pool: ReturnType<typeof poolCapacity> | null;
+  cards: CardCapacity[];
+  read: boolean;
+}) {
+  if (!pool) return <Figure label="GPUs holding a model" value="—" sub={read ? undefined : 'Not read yet.'} />;
   const known = pool.holding + pool.free;
   const unknown = pool.unknown > 0 ? `${num(pool.unknown, 0)} not reported` : '';
+  const sub =
+    pool.total === 0
+      ? 'No host reports a GPU.'
+      : [
+          known > 0 ? `${num(pool.free, 0)} free` : '',
+          unknown,
+          cards.map((c) => `${c.card ?? 'Unnamed card'} ${cardHolding(c)}`).join(' · '),
+        ]
+          .filter(Boolean)
+          .join(' · ');
   return (
-    <Figures columns={2}>
-      <Figure
-        label="GPUs holding a model"
-        value={pool.total === 0 ? '—' : known === 0 ? 'Not reported' : `${num(pool.holding, 0)} of ${num(known, 0)}`}
-        sub={
-          pool.total === 0
-            ? 'No host reports a GPU.'
-            : [unknown, cardLines(cards, (c) => cardHolding(c))].filter(Boolean).join(' · ')
-        }
-      >
-        {known > 0 && (
-          <Meter plain value={pool.holding} max={known} label="GPUs holding a model of the reported GPUs" />
-        )}
-      </Figure>
-      <Figure
-        label="Free GPUs"
-        value={pool.total === 0 || known === 0 ? '—' : num(pool.free, 0)}
-        sub={
-          pool.total === 0
-            ? undefined
-            : known === 0
-              ? `${num(pool.unknown, 0)} not reported`
-              : pool.free === 0
-                ? pool.unknown > 0
-                  ? `None free among the reported · ${unknown}`
-                  : 'None free now.'
-                : [
-                    cardLines(
-                      cards.filter((c) => c.free > 0),
-                      (c) => num(c.free, 0),
-                    ),
-                    unknown,
-                  ]
-                    .filter(Boolean)
-                    .join(' · ')
-        }
-      />
-    </Figures>
+    <Figure
+      label="GPUs holding a model"
+      value={pool.total === 0 ? '—' : known === 0 ? 'Not reported' : `${num(pool.holding, 0)} of ${num(known, 0)}`}
+      sub={sub}
+    >
+      {known > 0 && <Meter plain value={pool.holding} max={known} label="GPUs holding a model of the reported GPUs" />}
+    </Figure>
   );
 }
 
@@ -583,39 +423,127 @@ function cardHolding(c: CardCapacity): string {
   return c.unknown > 0 ? `${line} (+${num(c.unknown, 0)} not reported)` : line;
 }
 
-/** One entry per card: "H100 80GB 10 of 12". */
-function cardLines(cards: CardCapacity[], line: (c: CardCapacity) => string): string {
-  return cards.map((c) => `${c.card ?? 'Unnamed card'} ${line(c)}`).join(' · ');
-}
-
-interface GridRow {
-  key: string;
-  free: boolean;
-  model: GridModel | null;
-  cells: (string[] | null)[];
-}
-
-function HostHead({ h }: { h: PoolHost }) {
+function NodeName({ r }: { r: NodeRow }) {
   return (
-    <Box sx={{ minWidth: 110, maxWidth: 220 }}>
-      <Box sx={{ fontWeight: 600, color: color.text, textTransform: 'none', letterSpacing: 0 }}>{h.host}</Box>
-      <Box
-        component="span"
-        sx={{ display: 'block', fontWeight: 400, textTransform: 'none', letterSpacing: 0, whiteSpace: 'normal' }}
-      >
-        {[h.healthy ? '' : 'not healthy', cardsLine(h) || 'No GPU', h.provider].filter(Boolean).join(' · ')}
-      </Box>
+    <Box>
+      <Typography sx={{ fontSize: 13, fontWeight: 600, whiteSpace: 'nowrap' }}>{r.name}</Typography>
+      {r.sub && <Mono title={r.sub}>{shortKey(r.sub, 8, 6)}</Mono>}
     </Box>
   );
 }
 
-/** The GPUs of one host for one row: their numbers, "—" for none, and why a host that does not say, does not. */
-function GpuCell({ ids, free, host }: { ids: string[] | null; free: boolean; host: PoolHost }) {
-  if (ids === null) return <Quiet>{host.healthy ? 'Not reported' : 'Not healthy'}</Quiet>;
-  if (ids.length === 0) return <Box sx={{ color: color.textTertiary }}>{host.gpus.length === 0 ? 'No GPU' : '—'}</Box>;
+/** Each model on the node with its state and the GPUs it holds. */
+function Instances({ r }: { r: NodeRow }) {
+  if (r.instances.length === 0) return <Quiet>No model</Quiet>;
   return (
-    <Stack direction="row" spacing={0.75} alignItems="center" component="span">
-      <Status tone={free ? 'success' : 'primary'}>GPU {gpuIds(ids)}</Status>
+    <Stack spacing={0.5}>
+      {r.instances.map((i) => {
+        const line = instanceLine(i, !r.remote);
+        return (
+          <Box key={i.key}>
+            <Typography component="span" sx={{ fontSize: 13, fontWeight: 600 }}>
+              {line.name}
+            </Typography>
+            <Typography component="span" sx={text.caption}>
+              {' '}
+              · {line.state}
+              {line.gpus ? ` · ${line.gpus}` : ''}
+            </Typography>
+          </Box>
+        );
+      })}
     </Stack>
+  );
+}
+
+function Utilisation({ r }: { r: NodeRow }) {
+  if (r.gpus.length === 0) return r.remote ? <>—</> : <Quiet>No reading</Quiet>;
+  const mean = meanUtilisation(r.gpus);
+  if (mean === null) return <Quiet>No reading</Quiet>;
+  return (
+    <Box>
+      {percent(mean, 1)}
+      {r.gpus.length > 1 && <Typography sx={text.caption}>mean of {r.gpus.length} GPUs</Typography>}
+    </Box>
+  );
+}
+
+function Vram({ gpus }: { gpus: GpuRow[] }) {
+  if (gpus.length === 0) return <>—</>;
+  const v = vramTotals(gpus);
+  if (!v) return <Quiet>No reading</Quiet>;
+  return <QuotaBar total={v.total} quota={null} used={v.used} format={bytes} noQuota totalLabel="of GPU memory" />;
+}
+
+/** An opened node: one card per GPU, then when it was last read. */
+function NodeDetail({ r }: { r: NodeRow }) {
+  return (
+    <Stack spacing={1.5}>
+      {r.gpus.length > 0 ? (
+        <Box
+          sx={{
+            display: 'grid',
+            gap: 1.5,
+            gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))',
+          }}
+        >
+          {r.gpus.map((g) => (
+            <GpuCard key={g.id} g={g} />
+          ))}
+        </Box>
+      ) : (
+        <Typography sx={text.secondary}>
+          {r.remote ? 'No GPU: this node passes requests on to a remote API.' : 'This node reports no GPU.'}
+        </Typography>
+      )}
+      <Facts
+        items={[
+          ['Last reading', ago(r.lastSeen)],
+          ['Version', r.version ?? '—'],
+        ]}
+      />
+    </Stack>
+  );
+}
+
+function GpuCard({ g }: { g: GpuRow }) {
+  const holders =
+    g.holders === null
+      ? null
+      : g.holders.map((h) => `${h.ambiguous ? `${h.name} ${h.version}` : h.name} · ${stateWords(h.status)}`);
+  return (
+    <Box sx={{ border: hairline, borderRadius: '10px', padding: '10px 12px', backgroundColor: color.surface }}>
+      <Stack direction="row" justifyContent="space-between" alignItems="baseline">
+        <Typography sx={{ fontSize: 13, fontWeight: 600 }}>{gpuName(g.id)}</Typography>
+        <Typography sx={text.caption}>{g.card ?? 'Card not reported'}</Typography>
+      </Stack>
+      <Box sx={{ margin: '8px 0' }}>
+        {g.usedBytes !== null && g.totalBytes !== null ? (
+          <QuotaBar
+            total={g.totalBytes}
+            quota={null}
+            used={g.usedBytes}
+            format={bytes}
+            noQuota
+            totalLabel="of GPU memory"
+          />
+        ) : (
+          <Quiet>No memory reading</Quiet>
+        )}
+      </Box>
+      <Typography sx={{ fontSize: 13 }}>
+        {holders === null ? (
+          <Quiet>Not reported what it holds</Quiet>
+        ) : holders.length === 0 ? (
+          'Free'
+        ) : (
+          holders.join(', ')
+        )}
+      </Typography>
+      <Typography sx={text.caption}>
+        {g.utilization !== null ? `${percent(g.utilization, 1)} utilised` : 'No utilisation reading'}
+      </Typography>
+      {g.uuid && <Mono title={g.uuid}>{g.uuid}</Mono>}
+    </Box>
   );
 }

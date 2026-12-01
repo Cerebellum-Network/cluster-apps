@@ -276,7 +276,8 @@ describe('inference', () => {
     );
     expect(rows.map((r) => r.name)).toEqual(['glm', 'idle', 'gone']);
     expect(rows[0]).toMatchObject({ ceiling: 24, inFlight: 4, versions: ['v1', 'v2'] });
-    expect(rows[0].nodes).toHaveLength(3);
+    // two versions on the same nodes: each node once, not once per version
+    expect(rows[0].nodes).toHaveLength(2);
     expect(rows[0].history?.gpu_units).toBe(0.7);
     expect(rows[1].history).toBeNull();
     expect(rows[2]).toMatchObject({ ceiling: null, inFlight: null, nodes: [] });
