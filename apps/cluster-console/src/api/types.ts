@@ -151,6 +151,8 @@ export interface NodeView {
   id: string;
   host: string;
   healthy: boolean;
+  /** `offline` once the node's reports stopped (resource manager's freshness window); an older backend omits it. */
+  status?: 'online' | 'offline';
   last_seen: string;
   modules: string[];
   runtimes: string[];
