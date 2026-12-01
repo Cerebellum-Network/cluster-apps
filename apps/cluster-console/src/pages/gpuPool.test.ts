@@ -113,6 +113,66 @@ describe('poolGrid', () => {
   });
 });
 
+describe('the wire shape', () => {
+  // The console backend sends device_id "" when the runtime gives none, and device_ids null when a model has no allocation.
+  it('an empty device_ids on a loaded model is not known', () => {
+    const h = poolHosts([node('w', { devices: [gpu('0'), gpu('1')], models: [model('glm', [])] })])[0];
+    expect(h.known).toBe(false);
+    expect(poolCapacity([h])).toEqual({ holding: 0, free: 0, unknown: 2, total: 2 });
+  });
+  it('an idle host with empty device ids numbers its GPUs by position', () => {
+    const h = poolHosts([node('idle', { devices: [gpu(''), gpu('')], models: [] })])[0];
+    expect(h.gpus.map((g) => g.id)).toEqual(['0', '1']);
+    expect(poolGrid([h]).free).toEqual([['0', '1']]);
+  });
+  it('a loaded model on a host with empty device ids is not known', () => {
+    const h = poolHosts([node('w', { devices: [gpu('')], models: [model('glm', ['0'])] })])[0];
+    expect(h.known).toBe(false);
+  });
+});
+
+describe('unhealthy hosts', () => {
+  it('are not counted as free', () => {
+    const sick = { ...node('sick', { devices: [gpu('0'), gpu('1')], models: [] }), healthy: false };
+    const hosts = poolHosts([sick]);
+    expect(poolCapacity(hosts)).toEqual({ holding: 0, free: 0, unknown: 2, total: 2 });
+    expect(poolGrid(hosts).free).toEqual([null]);
+  });
+});
+
+describe('a host with no GPU', () => {
+  const remote = node('zai', { devices: [], models: [model('glm-flash', [])] });
+  it('is known and has nothing to hold or free', () => {
+    const hosts = poolHosts([a, remote]);
+    expect(hosts[1].known).toBe(true);
+    const grid = poolGrid(hosts);
+    expect(grid.free[1]).toEqual([]);
+    expect(grid.models.map((m) => m.name)).toContain('glm-flash');
+    expect(grid.models.find((m) => m.name === 'glm-flash')?.cells).toEqual([[], []]);
+  });
+});
+
+describe('grid rows', () => {
+  it('keep the same name in two buckets apart', () => {
+    const one = { ...model('glm', ['0']), bucket: '1' };
+    const two = { ...model('glm', ['1']), bucket: '2' };
+    const grid = poolGrid(poolHosts([node('x', { devices: [gpu('0'), gpu('1')], models: [one, two] })]));
+    expect(grid.models.map((m) => [m.bucket, m.cells[0], m.ambiguous])).toEqual([
+      ['1', ['0'], true],
+      ['2', ['1'], true],
+    ]);
+  });
+  it('show a model of a host that does not say which GPUs as not reported', () => {
+    const grid = poolGrid(poolHosts([a, node('old', { devices: [gpu('0')], models: [model('other', undefined)] })]));
+    expect(grid.models.find((m) => m.name === 'other')?.cells).toEqual([[], null]);
+    expect(grid.models.find((m) => m.name === 'glm')?.cells[1]).toEqual([]);
+  });
+  it('do not count a pending model as holding a GPU', () => {
+    const h = poolHosts([node('p', { devices: [gpu('0')], models: [model('glm', ['0'], 'pending')] })]);
+    expect(poolCapacity(h)).toEqual({ holding: 0, free: 1, unknown: 0, total: 1 });
+  });
+});
+
 describe('gpuIds and cardsLine', () => {
   it('compresses runs of three or more', () => {
     expect(gpuIds(['0', '1', '2', '3', '5'])).toBe('0–3, 5');
