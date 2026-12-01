@@ -1,0 +1,182 @@
+import { ApiError } from '../api/client';
+import type { CloudConfig, CloudHost, CloudOffer, CloudProvider, HostStatus } from '~/api/cloud';
+import type { NodeRow } from '~/pages/inferenceNodes';
+
+/** Pure helpers for cloud hosts: time left, cost, status words, and merging hosts into the node rows. */
+
+export const MINUTE = 60_000;
+export const HOUR = 60 * MINUTE;
+
+/** Milliseconds until the host auto-stops; 0 once past, null when the time is not a date. */
+export function timeLeftMs(expiresAt: string, now: number): number | null {
+  const t = Date.parse(expiresAt);
+  return Number.isNaN(t) ? null : Math.max(0, t - now);
+}
+
+/** "1h 12m", "45m", "under 1m"; "now" at 0; "—" when unknown. */
+export function formatTimeLeft(ms: number | null): string {
+  if (ms === null) return '—';
+  if (ms <= 0) return 'now';
+  const m = Math.floor(ms / MINUTE);
+  if (m < 1) return 'under 1m';
+  const h = Math.floor(m / 60);
+  return h > 0 ? (m % 60 > 0 ? `${h}h ${m % 60}m` : `${h}h`) : `${m}m`;
+}
+
+/** "$1.84": money to the cent; a price under 10 cents shows a third digit so it does not read as zero. */
+export function money(v: number | null | undefined): string {
+  if (v === null || v === undefined || Number.isNaN(v)) return '—';
+  return `$${v < 0.1 && v > 0 ? v.toFixed(3) : v.toFixed(2)}`;
+}
+
+/** What `minutes` of a machine costs at the hourly price. */
+export const estimateCost = (pricePerHour: number, minutes: number) => (pricePerHour * minutes) / 60;
+
+/** "1 h", "90 min", "2 h". */
+export function ttlLabel(minutes: number): string {
+  return minutes % 60 === 0 ? `${minutes / 60} h` : `${minutes} min`;
+}
+
+const TTL_CHOICES = [60, 120, 240];
+
+/** The auto-stop choices: 1, 2 and 4 h up to the cap, plus the configured default if it is not one of them. */
+export function ttlOptions(maxMinutes: number | undefined, defaultMinutes: number | undefined): number[] {
+  const max = maxMinutes && maxMinutes > 0 ? maxMinutes : Infinity;
+  const set = new Set(TTL_CHOICES.filter((m) => m <= max));
+  if (defaultMinutes && defaultMinutes > 0 && defaultMinutes <= max) set.add(defaultMinutes);
+  if (set.size === 0 && Number.isFinite(max)) set.add(max);
+  return [...set].sort((a, b) => a - b);
+}
+
+/** The option the form starts on: the configured default when offered, else the nearest below it, else the first. */
+export function initialTtl(options: readonly number[], defaultMinutes: number | undefined): number {
+  if (defaultMinutes && options.includes(defaultMinutes)) return defaultMinutes;
+  const below = options.filter((m) => m <= (defaultMinutes ?? 0));
+  return below.length > 0 ? below[below.length - 1] : (options[0] ?? 60);
+}
+
+const TRANSITIONAL: ReadonlySet<HostStatus> = new Set(['provisioning', 'booting', 'stopping']);
+
+/** A host that is changing: its status will move on its own, so the console reads again every 10 s. A running host whose node has not reported yet counts. */
+export function isTransitional(h: Pick<CloudHost, 'status' | 'node_id'>): boolean {
+  return TRANSITIONAL.has(h.status) || (h.status === 'running' && !h.node_id);
+}
+
+export const anyTransitional = (hosts: readonly Pick<CloudHost, 'status' | 'node_id'>[] | null | undefined) =>
+  !!hosts?.some(isTransitional);
+
+/** Stopped hosts are gone from the table; a failed one stays with its error. */
+export const isShown = (h: Pick<CloudHost, 'status'>) => h.status !== 'stopped';
+
+/** Whether the host can be extended or stopped now. */
+export const canExtend = (h: Pick<CloudHost, 'status'>) =>
+  h.status === 'provisioning' || h.status === 'booting' || h.status === 'running';
+export const canStop = (h: Pick<CloudHost, 'status'>) => h.status !== 'stopping' && h.status !== 'stopped';
+
+/** The host's status in words; a running host joins the cluster when its node reports. */
+export function hostStatusWords(h: Pick<CloudHost, 'status' | 'node_id'>, joined: boolean): string {
+  switch (h.status) {
+    case 'provisioning':
+      return 'Provisioning';
+    case 'booting':
+      return 'Booting';
+    case 'running':
+      return joined ? 'Running' : 'Running, waiting for its node';
+    case 'stopping':
+      return 'Stopping';
+    case 'stopped':
+      return 'Stopped';
+    case 'failed':
+      return 'Failed';
+  }
+}
+
+export function hostTone(
+  h: Pick<CloudHost, 'status'>,
+  joined: boolean,
+): 'neutral' | 'primary' | 'success' | 'warning' | 'danger' {
+  switch (h.status) {
+    case 'running':
+      return joined ? 'success' : 'primary';
+    case 'failed':
+      return 'danger';
+    case 'stopped':
+      return 'neutral';
+    default:
+      return 'warning';
+  }
+}
+
+export const providerName = (providers: readonly CloudProvider[] | undefined, id: string): string =>
+  providers?.find((p) => p.id === id)?.name ?? id;
+
+/** "1 × H100 · 80 GB", the offer's cards as the Inference nodes table words them. */
+export const offerCards = (o: Pick<CloudOffer, 'gpu' | 'gpu_count' | 'vram_gb'>) =>
+  `${o.gpu_count} × ${o.gpu} ${o.vram_gb}GB`;
+
+/**
+ * Cloud hosts in the Inference nodes rows. A host whose `node_id` matches a
+ * row is merged into it (`cloud`); the rest become pending rows, newest first,
+ * on top: they are what a manager just started. Stopped hosts are left out.
+ */
+export function mergeHosts(rows: readonly NodeRow[], hosts: readonly CloudHost[] | null | undefined): NodeRow[] {
+  const shown = (hosts ?? []).filter(isShown);
+  const byNode = new Map<string, CloudHost>();
+  for (const h of shown) if (h.node_id) byNode.set(h.node_id, h);
+  const joined = new Set<string>();
+  const merged = rows.map((r) => {
+    const h = byNode.get(r.key);
+    if (!h) return r;
+    joined.add(h.id);
+    return { ...r, cloud: h };
+  });
+  const pending = shown
+    .filter((h) => !joined.has(h.id))
+    .sort((a, b) => b.created_at.localeCompare(a.created_at) || a.id.localeCompare(b.id))
+    .map(
+      (h): NodeRow => ({
+        key: `cloud:${h.id}`,
+        name: h.name,
+        sub: null,
+        provider: null,
+        cards: h.label,
+        remote: false,
+        managed: false,
+        up: null,
+        version: null,
+        lastSeen: null,
+        instances: [],
+        gpus: [],
+        cloud: h,
+        pending: true,
+      }),
+    );
+  return [...pending, ...merged];
+}
+
+/** Whether a config asks the console to show cloud hosts at all. */
+export const cloudEnabled = (c: CloudConfig | null | undefined): c is CloudConfig & { enabled: true } =>
+  c?.enabled === true;
+
+/** An error from a cloud call, in words: the limit (409) and the provider being down (503) say what to do. */
+export function describeCloudError(e: unknown): { title: string; detail?: string } {
+  if (!(e instanceof ApiError)) return { title: e instanceof Error ? e.message : String(e) };
+  switch (e.status) {
+    case 409:
+      return { title: 'Host limit reached', detail: e.message };
+    case 503:
+      return { title: 'The cloud provider is not available', detail: e.message };
+    case 400:
+      return { title: 'The backend refused this request', detail: e.message };
+  }
+  return { title: e.message };
+}
+
+/** The models a host preloads, as "name version, name version"; "None" when there are none. */
+export function preloadWords(preload: CloudHost['preload']): string {
+  const names = (preload ?? []).map((p) => {
+    const m = 'model' in p ? p.model : p;
+    return `${m.name} ${m.version}`;
+  });
+  return names.length > 0 ? names.join(', ') : 'None';
+}

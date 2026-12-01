@@ -1,3 +1,4 @@
+import type { CloudHost } from '~/api/cloud';
 import type { InferenceNodeMetrics } from '~/api/metricsTypes';
 import type { LoadProgress } from '~/api/modelControl';
 import type { InferenceModel, NodeView } from '~/api/types';
@@ -59,6 +60,10 @@ export interface NodeRow {
   lastSeen: string | null;
   instances: Instance[];
   gpus: GpuRow[];
+  /** The cloud host started for this node, set when hosts are merged in. */
+  cloud?: CloudHost;
+  /** A cloud host whose node has not reported yet: no node to read, only the provider's status. */
+  pending?: true;
 }
 
 /** Model states in words: "ready" -> "Ready", "not_ready" -> "Not ready". */
