@@ -146,50 +146,6 @@ export function capacityByCard(hosts: readonly PoolHost[]): CardCapacity[] {
   return [...by.values()].sort((a, b) => b.total - a.total || (a.card ?? '').localeCompare(b.card ?? ''));
 }
 
-export interface GridModel {
-  key: string;
-  name: string;
-  bucket: string;
-  version: string;
-  /** True when another row has the same name, so the row needs its bucket and version to be told apart. */
-  ambiguous: boolean;
-  /**
-   * Per host (same order as the hosts): the GPU ids holding it, [] when the
-   * host does not serve it or has no GPU, null when the host serves it but
-   * does not say which GPUs.
-   */
-  cells: (string[] | null)[];
-}
-
-export interface PoolGrid {
-  models: GridModel[];
-  /** Per host: the free GPU ids, or null when that host does not say. */
-  free: (string[] | null)[];
-}
-
-/** Models down, hosts across. Rows are bucket, name and version, from what the hosts load. */
-export function poolGrid(hosts: readonly PoolHost[]): PoolGrid {
-  const byKey = new Map<string, PoolModel>();
-  for (const h of hosts) for (const m of h.models) byKey.set(m.key, m);
-  const rows = [...byKey.values()].sort((a, b) => a.name.localeCompare(b.name) || a.key.localeCompare(b.key));
-  const names = new Map<string, number>();
-  for (const m of rows) names.set(m.name, (names.get(m.name) ?? 0) + 1);
-  const models = rows.map(
-    (m): GridModel => ({
-      ...m,
-      ambiguous: (names.get(m.name) ?? 0) > 1,
-      cells: hosts.map((h) => {
-        if (!h.models.some((x) => x.key === m.key)) return [];
-        return h.known ? h.gpus.filter((g) => g.modelKeys?.includes(m.key)).map((g) => g.id) : null;
-      }),
-    }),
-  );
-  return {
-    models,
-    free: hosts.map((h) => (h.known ? h.gpus.filter((g) => g.models?.length === 0).map((g) => g.id) : null)),
-  };
-}
-
 /** GPU ids as a short list: ["0","1","2","5"] -> "0–2, 5"; ids that are not numbers are listed. */
 export function gpuIds(ids: readonly string[]): string {
   const nums = ids.map(Number);

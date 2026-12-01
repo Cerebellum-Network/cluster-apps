@@ -142,6 +142,12 @@ export function Status({ tone, children }: { tone: Tone; children: ReactNode }) 
   );
 }
 
+/** A node's state from its metrics: Up, Down, or no reading. */
+export function UpStatus({ up }: { up: boolean | null }) {
+  if (up === null) return <Status tone="neutral">No reading</Status>;
+  return up ? <Status tone="success">Up</Status> : <Status tone="danger">Down</Status>;
+}
+
 /** The page's title, one line on what it answers, and when it was read. */
 export function PageHeader({
   title,

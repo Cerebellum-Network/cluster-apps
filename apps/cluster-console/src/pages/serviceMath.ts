@@ -213,6 +213,31 @@ export interface ModelRow {
 }
 
 /**
+ * One entry per node. A model with several versions lists each node once per
+ * version; counted as they come, "ready of N" would be versions × nodes. A node
+ * is ready when any of its versions is; in flight, limit and queue add up.
+ */
+export function mergeNodes(list: readonly ModelOnNode[]): ModelOnNode[] {
+  const by = new Map<string, ModelOnNode>();
+  for (const x of list) {
+    const have = by.get(x.node);
+    if (!have) {
+      by.set(x.node, { ...x });
+      continue;
+    }
+    by.set(x.node, {
+      ...have,
+      healthy: have.healthy && x.healthy,
+      status: have.status === 'ready' ? have.status : x.status === 'ready' ? x.status : have.status || x.status,
+      ceiling: sumKnown([have.ceiling, x.ceiling]),
+      in_flight: sumKnown([have.in_flight, x.in_flight]),
+      queue: sumKnown([have.queue, x.queue]),
+    });
+  }
+  return [...by.values()];
+}
+
+/**
  * One row per model name: the models the nodes list now (versions and buckets
  * of one name added together) joined with the window's history by name.
  * Models with capacity first, then listed with none, then those only in history.
@@ -222,7 +247,7 @@ export function joinModels(now: readonly ModelView[] | null, history: readonly M
   for (const m of now ?? []) {
     const r = rows.get(m.model) ?? { name: m.model, versions: [], nodes: [], ceiling: 0, inFlight: 0, history: null };
     if (m.version && !r.versions.includes(m.version)) r.versions.push(m.version);
-    r.nodes = [...(r.nodes ?? []), ...m.nodes];
+    r.nodes = mergeNodes([...(r.nodes ?? []), ...m.nodes]);
     r.ceiling = (r.ceiling ?? 0) + m.ceiling;
     r.inFlight = (r.inFlight ?? 0) + m.in_flight;
     rows.set(m.model, r);
