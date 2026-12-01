@@ -17,6 +17,7 @@ import {
   hairline,
   Loading,
   Meter,
+  NARROW,
   Mono,
   NotYet,
   PageHeader,
@@ -29,23 +30,30 @@ import { ago, bytes, compact, num, percent, plural, shortKey } from '~/format';
 import { useView } from '~/hooks/useView';
 import { AddHostButton } from '~/cloud/AddHostButton';
 import { Dim, HostActions, HostNoticeToast, ProviderCell, StatusCell, isStoppedRow } from '~/cloud/HostCells';
-import { hostAddress, hostErrorLines, mergeHosts, minutesWords, money, preloadWords } from '~/cloud/hosts';
-import { useCloud } from '~/cloud/useCloud';
+import {
+  hostAddress,
+  hostErrorLines,
+  mergeHosts,
+  minutesWords,
+  money,
+  preloadWords,
+  providerName,
+} from '~/cloud/hosts';
+import { useCloud, type Cloud } from '~/cloud/useCloud';
 import { InstanceActions } from '~/modelControl/InstanceActions';
 import { LoadModelButton } from '~/modelControl/LoadModelButton';
 import { nodeFromSearch, settingsUrl } from '~/modelControl/location';
 
-import { capacityByCard, poolCapacity, poolHosts, type CardCapacity } from './gpuPool';
+import { capacityByCard, poolCapacity, poolHosts, shortCards, type CardCapacity } from './gpuPool';
 import {
   gpuName,
   instanceLine,
   instanceState,
-  meanUtilisation,
+  gpuUse,
   modelControls,
   nodeRows,
   rowToOpen,
   stateWords,
-  vramTotals,
   type GpuRow,
   type NodeRow,
 } from './inferenceNodes';
@@ -221,7 +229,7 @@ export function Inference() {
               )
             }
             title="Inference nodes"
-            subtitle="Each host with its GPU cards, the models it runs and the GPUs they hold. A loaded model holds its GPUs even when idle. Open a node for its GPUs."
+            subtitle="Each node with its GPU cards, the model instances on it and what they use. A loaded model holds its GPUs even when idle. Expand a node for its GPU cards and instances."
           >
             {hostErrorLines(cloud.hostErrors, cloud.config?.providers).map((line) => (
               <Typography key={line} role="status" sx={{ fontSize: 12.5, color: color.warning, padding: '8px 22px 0' }}>
@@ -238,43 +246,31 @@ export function Inference() {
               <RowsTable
                 rows={nodes}
                 rowKey={(r) => r.key}
+                rowHeight={64}
+                tight
                 empty="No node reports an inference module."
                 columns={[
                   {
                     label: 'Node',
-                    width: 280,
                     render: (r) => (
                       <Dim on={isStoppedRow(r)}>
-                        <NodeName r={r} />
+                        <NodeName r={r} cloud={cloud} />
                       </Dim>
                     ),
                   },
                   {
                     label: 'Provider',
+                    wideOnly: true,
                     render: (r) => (
                       <Dim on={isStoppedRow(r)}>
                         <ProviderCell r={r} cloud={cloud} />
                       </Dim>
                     ),
                   },
-                  {
-                    label: 'GPU cards',
-                    render: (r) => (
-                      <Dim on={isStoppedRow(r)}>
-                        {r.cards ? (
-                          <Box sx={{ whiteSpace: r.cloud ? 'nowrap' : undefined }}>{r.cards}</Box>
-                        ) : r.remote ? (
-                          <Quiet>No GPU · remote API</Quiet>
-                        ) : (
-                          <Quiet>No GPU reported</Quiet>
-                        )}
-                      </Dim>
-                    ),
-                  },
                   { label: 'Status', render: (r) => <StatusCell r={r} cloud={cloud} /> },
                   {
                     label: 'Model instances',
-                    width: 260,
+                    width: 240,
                     render: (r, open) => (
                       <Dim on={isStoppedRow(r)}>
                         <Instances r={r} open={open} />
@@ -282,16 +278,11 @@ export function Inference() {
                     ),
                   },
                   {
-                    label: 'GPU utilisation',
+                    label: 'GPU use',
+                    wideOnly: true,
+                    width: 130,
                     render: (r) => (
-                      <Dim on={isStoppedRow(r)}>{isStoppedRow(r) ? <Quiet>—</Quiet> : <Utilisation r={r} />}</Dim>
-                    ),
-                  },
-                  {
-                    label: 'VRAM',
-                    width: 300,
-                    render: (r) => (
-                      <Dim on={isStoppedRow(r)}>{isStoppedRow(r) ? <Quiet>—</Quiet> : <Vram gpus={r.gpus} />}</Dim>
+                      <Dim on={isStoppedRow(r)}>{isStoppedRow(r) ? <Quiet>—</Quiet> : <GpuUse r={r} />}</Dim>
                     ),
                   },
                   {
@@ -535,14 +526,23 @@ function cardHolding(c: CardCapacity): string {
   return c.unknown > 0 ? `${line} (+${num(c.unknown, 0)} not reported)` : line;
 }
 
-function NodeName({ r }: { r: NodeRow }) {
+function NodeName({ r, cloud }: { r: NodeRow; cloud: Cloud }) {
   // A cloud host shows its public IP like other nodes show their key.
   const address = r.cloud && !r.sub ? hostAddress(r.cloud) : null;
+  const cards = r.cards ? shortCards(r.cards) : r.remote ? 'No GPU' : 'No GPU reported';
+  const provider = r.provider ?? (r.cloud ? providerName(cloud.config?.providers, r.cloud.provider) : null);
   return (
     <Box>
       <Typography sx={{ fontSize: 13, fontWeight: 600, whiteSpace: 'nowrap' }}>{r.name}</Typography>
-      {r.sub && <Mono title={r.sub}>{shortKey(r.sub, 8, 6)}</Mono>}
-      {address && <Mono>{address}</Mono>}
+      <Typography sx={{ ...text.caption, whiteSpace: 'nowrap' }}>
+        {r.sub && <Mono title={r.sub}>{shortKey(r.sub, 8, 6)}</Mono>}
+        {address && <Mono>{address}</Mono>}
+        {(r.sub || address) && ' · '}
+        {cards}
+      </Typography>
+      {provider && (
+        <Typography sx={{ ...text.caption, display: 'none', [NARROW]: { display: 'block' } }}>{provider}</Typography>
+      )}
     </Box>
   );
 }
@@ -616,7 +616,7 @@ function Instances({ r, open }: { r: NodeRow; open: boolean }) {
       {r.instances.map((i) => {
         const line = instanceLine(i, !r.remote);
         return (
-          <Box key={i.key}>
+          <Box key={i.key} sx={{ overflowWrap: 'break-word' }}>
             {controls ? (
               <Typography
                 component={Link}
@@ -640,8 +640,8 @@ function Instances({ r, open }: { r: NodeRow; open: boolean }) {
             <Typography component="span" sx={text.caption}>
               {' '}
               · {line.state}
-              {line.gpus ? ` · ${line.gpus}` : ''}
             </Typography>
+            {line.gpus && <Typography sx={text.caption}>{line.gpus}</Typography>}
           </Box>
         );
       })}
@@ -649,23 +649,17 @@ function Instances({ r, open }: { r: NodeRow; open: boolean }) {
   );
 }
 
-function Utilisation({ r }: { r: NodeRow }) {
+/** A bar for mean GPU use and under it "39% · 496/1,128 GB"; "—" for a host with no GPU. */
+function GpuUse({ r }: { r: NodeRow }) {
   if (r.gpus.length === 0) return r.remote ? <>—</> : <Quiet>No reading</Quiet>;
-  const mean = meanUtilisation(r.gpus);
-  if (mean === null) return <Quiet>No reading</Quiet>;
+  const use = gpuUse(r.gpus);
+  if (!use) return <Quiet>No reading</Quiet>;
   return (
-    <Box>
-      {percent(mean, 1)}
-      {r.gpus.length > 1 && <Typography sx={text.caption}>mean of {r.gpus.length} GPUs</Typography>}
-    </Box>
+    <Stack spacing="5px" sx={{ minWidth: 112 }}>
+      <Meter value={use.share} max={1} label="GPU utilisation" plain />
+      <Typography sx={{ ...text.caption, whiteSpace: 'nowrap' }}>{use.text}</Typography>
+    </Stack>
   );
-}
-
-function Vram({ gpus }: { gpus: GpuRow[] }) {
-  if (gpus.length === 0) return <>—</>;
-  const v = vramTotals(gpus);
-  if (!v) return <Quiet>No reading</Quiet>;
-  return <QuotaBar total={v.total} quota={null} used={v.used} format={bytes} noQuota totalLabel="of GPU memory" />;
 }
 
 /** An opened node: one card per GPU, then when it was last read. */

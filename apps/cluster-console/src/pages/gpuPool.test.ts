@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { NodeView } from '~/api/types';
 
-import { capacityByCard, cardLabel, cardsLine, gpuIds, poolCapacity, poolHosts } from './gpuPool';
+import { capacityByCard, cardLabel, cardsLine, gpuIds, poolCapacity, poolHosts, shortCards } from './gpuPool';
 
 const gpu = (device_id: string | undefined, model = 'NVIDIA H100 80GB HBM3') => ({
   ...(device_id === undefined ? {} : { device_id }),
@@ -146,5 +146,15 @@ describe('gpuIds and cardsLine', () => {
   it('counts cards per host', () => {
     expect(cardsLine(poolHosts([a])[0])).toBe('4 × H100 80GB');
     expect(cardsLine({ gpus: [] })).toBe('');
+  });
+});
+
+describe('shortCards', () => {
+  it('drops memory and tier and tightens the count', () => {
+    expect(shortCards('4 × H200 141GB')).toBe('4× H200');
+    expect(shortCards('4 × H200 spot')).toBe('4× H200');
+    expect(shortCards('2 × H100 80GB, 1 × RTX PRO 6000')).toBe('2× H100, 1× RTX PRO 6000');
+    expect(shortCards('1 x B200')).toBe('1× B200');
+    expect(shortCards('')).toBe('');
   });
 });
