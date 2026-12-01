@@ -3,7 +3,17 @@ import { describe, expect, it } from 'vitest';
 import type { InferenceNodeMetrics } from '~/api/metricsTypes';
 import type { ModelOnNode, NodeView } from '~/api/types';
 
-import { instanceLine, isInstance, meanUtilisation, nodeRows, nodeUp, stateWords, vramTotals } from './inferenceNodes';
+import {
+  instanceLine,
+  isInstance,
+  meanUtilisation,
+  modelControls,
+  nodeRows,
+  nodeUp,
+  rowToOpen,
+  stateWords,
+  vramTotals,
+} from './inferenceNodes';
 import { joinModels, mergeNodes } from './serviceMath';
 
 const dev = (device_id: string, used = 0) => ({
@@ -203,5 +213,39 @@ describe('a real report: the catalogue next to the loaded models', () => {
     expect(isInstance(mod('x', ['1'], 'pending'))).toBe(true);
     expect(isInstance(mod('x', null, 'loading'))).toBe(true);
     expect(isInstance(mod('x', null, 'error'))).toBe(true);
+  });
+});
+
+describe('modelControls', () => {
+  it('shows for a managed GPU host and is offline unless the node is up', () => {
+    expect(modelControls({ managed: true, remote: false, up: true })).toEqual({ show: true, offline: false });
+    expect(modelControls({ managed: true, remote: false, up: false })).toEqual({ show: true, offline: true });
+    expect(modelControls({ managed: true, remote: false, up: null })).toEqual({ show: true, offline: true });
+  });
+
+  it('never shows for a remote API host or a row without a node id', () => {
+    expect(modelControls({ managed: true, remote: true, up: true }).show).toBe(false);
+    expect(modelControls({ managed: false, remote: false, up: true }).show).toBe(false);
+  });
+
+  it('marks rows from the node report as managed and metrics-only rows as not', () => {
+    const rows = nodeRows(
+      [node('a', { devices: [dev('0')], models: [] }), node('z', { devices: [], models: [] })],
+      [{ node: 'only-metrics', version: null, up: true, last_seen: null, gpus: [] }],
+    );
+    expect(rows.map((r) => [r.key, modelControls(r).show])).toEqual([
+      ['a', true],
+      ['only-metrics', false],
+      ['z', false],
+    ]);
+  });
+});
+
+describe('rowToOpen', () => {
+  const rows = [{ key: 'a' }, { key: 'b' }];
+  it('returns the node when a row has that key, else null', () => {
+    expect(rowToOpen(rows, 'b')).toBe('b');
+    expect(rowToOpen(rows, 'gone')).toBeNull();
+    expect(rowToOpen(rows, null)).toBeNull();
   });
 });

@@ -46,6 +46,8 @@ export interface NodeRow {
   cards: string;
   /** A host with an inference runtime and no GPU: it passes requests on to a remote API. */
   remote: boolean;
+  /** The resource manager reports this host, so its key is a node id model control can address. */
+  managed: boolean;
   /** Up or down; null when neither the metrics nor the resource manager say. */
   up: boolean | null;
   version: string | null;
@@ -112,6 +114,7 @@ export function nodeRows(nodes: readonly NodeView[], metrics: readonly Inference
       provider: h.provider,
       cards: cardsLine(h),
       remote: h.gpus.length === 0,
+      managed: true,
       up: nodeUp(h.healthy, m),
       version: m?.version ?? null,
       lastSeen: m?.last_seen ?? n.last_seen,
@@ -140,6 +143,7 @@ export function nodeRows(nodes: readonly NodeView[], metrics: readonly Inference
       provider: null,
       cards: '',
       remote: false,
+      managed: false,
       up: m.up,
       version: m.version,
       lastSeen: m.last_seen,
@@ -183,4 +187,19 @@ export function vramTotals(gpus: readonly GpuRow[]): { used: number; total: numb
 export function meanUtilisation(gpus: readonly GpuRow[]): number | null {
   const known = gpus.map((g) => g.utilization).filter((u): u is number => u !== null);
   return known.length === 0 ? null : known.reduce((a, b) => a + b, 0) / known.length;
+}
+
+/**
+ * Whether a row gets model-control buttons, and whether they are disabled:
+ * only a GPU host the resource manager reports has them (a remote API host has
+ * no GPUs to place a model on, a metrics-only row has no node id); anything
+ * but a node known to be up is offline.
+ */
+export function modelControls(r: Pick<NodeRow, 'managed' | 'remote' | 'up'>): { show: boolean; offline: boolean } {
+  return { show: r.managed && !r.remote, offline: r.up !== true };
+}
+
+/** The row `?node=` points at, or null when no row has that key (the page then expands nothing). */
+export function rowToOpen(rows: readonly Pick<NodeRow, 'key'>[], node: string | null): string | null {
+  return node !== null && rows.some((r) => r.key === node) ? node : null;
 }
