@@ -7,7 +7,8 @@
  * the compute gateway of the console's network (`config.network`), if that
  * network has one.
  *
- *   - gatewayUrl   The compute gateway (ddc-node cluster/agent-gateway): the
+ *   - gatewayUrl   The compute API host, api.<network domain> (ddc-node sandbox-gateway,
+ *                  function-gateway and secrets-manager, one host by path): the
  *                  public sandbox API under `/v1` (sandboxes, exec, files, logs,
  *                  secrets, egress log, usage records). Every route takes a
  *                  COMPUTE-scoped DDC access token as `Authorization: Bearer`.
@@ -26,7 +27,7 @@ type ComputeRuntime = { gatewayUrl?: string };
 
 /** The compute gateway of each network that runs sandboxes. */
 export const GATEWAY_BY_NETWORK: Readonly<Record<string, string>> = {
-  devnet: 'https://agent-gateway.compute.dev.ddcdragon.com',
+  devnet: 'https://api.compute.dev.ddcdragon.com',
 };
 
 const trim = (v: string) => v.replace(/\/+$/, '');
@@ -41,7 +42,7 @@ export function computeGatewayUrl(network: string, configured?: string): string 
 }
 
 export const computeConfig = {
-  gatewayUrl: computeGatewayUrl(config.network, runtime.compute?.gatewayUrl || env.VITE_COMPUTE_GATEWAY_URL),
+  gatewayUrl: computeGatewayUrl(config.network, runtime.compute?.gatewayUrl || env.VITE_API_URL),
   /** The network whose buckets the console bills (config.network). */
   network: config.network,
 };

@@ -57,7 +57,7 @@ const compute = (): Compute => ({
   bucketId: '4116',
   client: status === 'ready' ? (client as ComputeClient) : null,
   error: null,
-  gatewayUrl: 'https://agent-gateway.example.test',
+  gatewayUrl: 'https://api.example.test',
   network: 'devnet',
   onAuthError: () => {},
   retry: () => {},

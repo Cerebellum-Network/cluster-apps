@@ -41,7 +41,7 @@ From the repository root (Node 22.13.0, `.nvmrc`):
 | `VITE_MODELS_CDN_URL` | `https://cdn.dragon-1.xyz` |
 | `VITE_RECON_URL` | `https://reconciliation-service.compute.dev.ddcdragon.com` |
 | `VITE_PAYMENT_URL` | `https://payment-service.compute.dev.ddcdragon.com` |
-| `VITE_COMPUTE_GATEWAY_URL` | `https://agent-gateway.compute.dev.ddcdragon.com` |
+| `VITE_API_URL` | `https://api.compute.dev.ddcdragon.com` |
 
 A deployed console reads these from `/config.js` (the `cef-developer-console` Helm chart) instead; `src/config.ts`
 and the slices under `src/storage`, `src/inference`, `src/billing` and `src/compute` say which key is which.
