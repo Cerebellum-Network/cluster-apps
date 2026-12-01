@@ -83,6 +83,9 @@ export function nodeUp(healthy: boolean | null, metrics: Pick<InferenceNodeMetri
  * ready, unloading, degraded or in error, or holds GPUs.
  */
 export function isInstance(m: Pick<InferenceModel, 'status' | 'device_ids'>): boolean {
+  // Nodes list their whole bucket catalogue as `pending`, sometimes with the
+  // GPU the model would take: that is not an instance, whatever device it names.
+  if (m.status === 'pending') return false;
   return INSTANCE_STATES.has(m.status) || (Array.isArray(m.device_ids) && m.device_ids.length > 0);
 }
 
