@@ -51,10 +51,12 @@ export function ChangePlanDialog({
   };
 
   const current = profile?.plan ?? null;
+  // Moving from a paid plan: its subscription moves, no Checkout.
   const pending =
     profile?.plan_ends_at && profile.next_plan ? { plan: profile.next_plan, at: profile.plan_ends_at } : null;
   const sorted = plans ? byFee(plans) : [];
   const currentPlan = sorted.find((p) => p.id === current) ?? null;
+  const fromPaid = currentPlan != null && isPaid(currentPlan);
   const now = new Date();
 
   const close = () => {
@@ -111,10 +113,12 @@ export function ChangePlanDialog({
         </Button>
       );
     }
-    if (isPaid(p)) {
-      const paidToPaid = currentPlan != null && isPaid(currentPlan);
+    // A dearer plan goes through the confirm step (its Checkout, or the
+    // difference charged to the card on file); a cheaper paid plan starts on
+    // the 1st, like a free one.
+    if (isPaid(p) && (!fromPaid || p.fee_cents > (currentPlan?.fee_cents ?? 0))) {
       return (
-        <Button variant="contained" fullWidth disabled={!!busy || paidToPaid} onClick={() => setConfirm(p)}>
+        <Button variant="contained" fullWidth disabled={!!busy} onClick={() => setConfirm(p)}>
           {`Choose ${p.name}`}
         </Button>
       );
@@ -197,14 +201,19 @@ export function ChangePlanDialog({
     </Box>
   );
 
-  const todayFee = confirm ? restOfMonth(confirm.fee_cents, now) : 0;
-  const todayIncluded = confirm ? restOfMonth(confirm.included_cents, now) : 0;
+  // From a paid plan only the difference is due now, and only the included
+  // use the new plan adds.
+  const base = fromPaid && currentPlan ? currentPlan : null;
+  const todayFee = confirm ? restOfMonth(confirm.fee_cents - (base?.fee_cents ?? 0), now) : 0;
+  const todayIncluded = confirm
+    ? restOfMonth(Math.max(confirm.included_cents - (base?.included_cents ?? 0), 0), now)
+    : 0;
 
   return (
     <Dialog open={open} onClose={close} maxWidth={confirm ? 'xs' : 'lg'} fullWidth>
       <DialogTitle sx={{ paddingBottom: 1 }}>
         <Stack direction="row" alignItems="center" justifyContent="space-between">
-          {confirm ? `Start ${confirm.name}` : 'Change plan'}
+          {confirm ? (base ? `Move to ${confirm.name}` : `Start ${confirm.name}`) : 'Change plan'}
           <IconButton size="small" aria-label="Close" onClick={close}>
             <Close sx={{ fontSize: 18 }} />
           </IconButton>
@@ -214,7 +223,11 @@ export function ChangePlanDialog({
         {confirm ? (
           <Stack spacing="14px">
             <Stack direction="row" justifyContent="space-between" alignItems="baseline">
-              <Typography sx={text.body}>{`${confirm.name} for ${restOfMonthLabel(now)}, today`}</Typography>
+              <Typography sx={text.body}>
+                {base
+                  ? `${confirm.name} instead of ${base.name} for ${restOfMonthLabel(now)}, today`
+                  : `${confirm.name} for ${restOfMonthLabel(now)}, today`}
+              </Typography>
               <Typography sx={text.value}>{money(todayFee / 100)}</Typography>
             </Stack>
             <Stack direction="row" justifyContent="space-between" alignItems="baseline">
@@ -223,16 +236,20 @@ export function ChangePlanDialog({
             </Stack>
             {todayIncluded > 0 && (
               <Typography sx={text.secondary}>
-                {`${confirm.name} includes ${money(todayIncluded / 100)} of use for the rest of this month, added to your balance once the fee is paid.`}
+                {base
+                  ? `${confirm.name} adds ${money(todayIncluded / 100)} of use for the rest of this month, added to your balance once the difference is paid.`
+                  : `${confirm.name} includes ${money(todayIncluded / 100)} of use for the rest of this month, added to your balance once the fee is paid.`}
               </Typography>
             )}
             <Stack direction="row" spacing={1} alignItems="center">
               <LockOutlined sx={{ fontSize: 16, color: color.textSecondary }} />
               <Typography sx={text.secondary}>
-                You enter your card on Stripe; it is kept for the monthly fee. Stripe works out the exact first amount.
+                {base
+                  ? 'Charged now to the card your plan uses. Stripe works out the exact difference. If the card is declined, your plan stays as it is.'
+                  : 'You enter your card on Stripe; it is kept for the monthly fee. Stripe works out the exact first amount.'}
               </Typography>
             </Stack>
-            {error && <Alert severity="error">{`Couldn't open the payment. ${error}`}</Alert>}
+            {error && <Alert severity="error">{base ? error : `Couldn't open the payment. ${error}`}</Alert>}
           </Stack>
         ) : (
           <Stack spacing="16px">
@@ -251,8 +268,8 @@ export function ChangePlanDialog({
               </Box>
             )}
             <Typography sx={text.secondary}>
-              Moving up starts once the fee for the rest of the month is paid by card. Moving to a free plan starts on
-              the 1st. On every plan you pay for what you use.
+              Moving up starts once the fee, or the difference, for the rest of the month is paid by card. Moving down
+              starts on the 1st. On every plan you pay for what you use.
             </Typography>
             {error && <Alert severity="error">{error}</Alert>}
           </Stack>
@@ -264,7 +281,9 @@ export function ChangePlanDialog({
             Back
           </Button>
           <LoadingButton variant="contained" loading={busy === confirm.id} onClick={() => change(confirm)}>
-            {`Pay ${money(todayFee / 100)} and start ${confirm.name}`}
+            {base
+              ? `Pay ${money(todayFee / 100)} and move to ${confirm.name}`
+              : `Pay ${money(todayFee / 100)} and start ${confirm.name}`}
           </LoadingButton>
         </DialogActions>
       )}
