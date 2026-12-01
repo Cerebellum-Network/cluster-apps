@@ -7,6 +7,9 @@ import type { NodeRow } from '~/pages/inferenceNodes';
 import {
   anyTransitional,
   describeCloudError,
+  hostErrorLines,
+  keepFailedProviders,
+  offersUnavailable,
   estimateCost,
   formatTimeLeft,
   hostStatusWords,
@@ -171,10 +174,59 @@ describe('mergeHosts', () => {
 describe('describeCloudError', () => {
   it('names the limit on 409 and keeps the backend message', () => {
     const e = describeCloudError(new ApiError(409, 'host_limit', 'at most 2 live hosts'));
-    expect(e).toEqual({ title: 'Host limit reached', detail: 'at most 2 live hosts' });
+    expect(e.title).toBe('Host limit reached');
+    expect(e.detail).toMatch(/at most 2 live hosts$/);
   });
   it('names an unavailable provider on 503', () => {
     expect(describeCloudError(new ApiError(503, 'x', 'zettabyte API down')).title).toMatch(/not available/);
+  });
+});
+
+describe('describeCloudError by code', () => {
+  it('words each code the backend sends', () => {
+    expect(describeCloudError(new ApiError(409, 'host_limit', 'at most 2')).title).toBe('Host limit reached');
+    expect(describeCloudError(new ApiError(409, 'no_free_key', 'pool empty')).title).toBe('No node key is free');
+    expect(describeCloudError(new ApiError(409, 'ttl_at_max', 'x')).title).toMatch(/longest auto-stop/);
+    expect(describeCloudError(new ApiError(400, 'offer_not_allowed', 'x')).title).toMatch(/not allowed/);
+    expect(describeCloudError(new ApiError(502, 'provider_error', 'zb 500')).title).toMatch(/provider returned/);
+  });
+  it('keeps the backend message in the detail', () => {
+    expect(describeCloudError(new ApiError(409, 'no_free_key', 'pool empty')).detail).toMatch(/pool empty$/);
+    expect(describeCloudError(new ApiError(502, 'provider_error', 'zb 500')).detail).toBe('zb 500');
+  });
+  it('falls back to the status for an unknown code', () => {
+    expect(describeCloudError(new ApiError(503, 'weird', 'down')).title).toMatch(/not available/);
+  });
+});
+
+describe('keepFailedProviders', () => {
+  const zb = host({ id: 'a', provider: 'zettabyte' });
+  const vast = host({ id: 'b', provider: 'vast' });
+  it('keeps the earlier hosts of a provider whose list failed', () => {
+    expect(keepFailedProviders([zb, vast], [vast], { zettabyte: 'timeout' })).toEqual([vast, zb]);
+  });
+  it('drops a host of a provider that answered (it is gone)', () => {
+    expect(keepFailedProviders([zb, vast], [vast], undefined)).toEqual([vast]);
+    expect(keepFailedProviders([zb, vast], [vast], { other: 'x' })).toEqual([vast]);
+  });
+  it('does not duplicate a host the new list has', () => {
+    expect(keepFailedProviders([zb], [zb], { zettabyte: 'partial' })).toEqual([zb]);
+  });
+});
+
+describe('provider read errors', () => {
+  const providers = [{ id: 'zettabyte', name: 'Zettabyte', offers: [] }];
+  it('words the host list warning with the provider name', () => {
+    expect(hostErrorLines({ zettabyte: 'HTTP 500', vast: 'timeout' }, providers)).toEqual([
+      'Couldn’t read hosts from vast: timeout',
+      'Couldn’t read hosts from Zettabyte: HTTP 500',
+    ]);
+    expect(hostErrorLines(undefined, providers)).toEqual([]);
+  });
+  it('words the offers note only when the provider has an error', () => {
+    expect(offersUnavailable({ error: 'HTTP 502' })).toBe('Offers unavailable: HTTP 502');
+    expect(offersUnavailable({})).toBeNull();
+    expect(offersUnavailable(undefined)).toBeNull();
   });
 });
 
