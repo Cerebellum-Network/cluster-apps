@@ -27,6 +27,7 @@ import {
   tierChip,
   preloadWords,
   money,
+  rowProviderName,
   timeLeftMs,
   ttlLabel,
   ttlOptions,
@@ -388,5 +389,20 @@ describe('accountLine', () => {
     expect(accountLine({}, 3)).toBeNull();
     expect(accountLine({ account: {} }, 3)).toBeNull();
     expect(accountLine(undefined, 3)).toBeNull();
+  });
+});
+
+describe('rowProviderName', () => {
+  const providers = [{ id: 'verda', name: 'Verda' }] as Parameters<typeof rowProviderName>[0];
+  it('shows the display name of the id a node reports', () => {
+    expect(rowProviderName(providers, { provider: 'verda' })).toBe('Verda');
+  });
+  it('uses the cloud host provider when the node reports none', () => {
+    expect(rowProviderName(providers, { provider: null, cloud: { provider: 'verda' } })).toBe('Verda');
+  });
+  it('falls back to the id, or null with neither', () => {
+    expect(rowProviderName(providers, { provider: 'other' })).toBe('other');
+    expect(rowProviderName(undefined, { provider: 'verda' })).toBe('verda');
+    expect(rowProviderName(providers, { provider: null })).toBeNull();
   });
 });

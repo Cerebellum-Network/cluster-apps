@@ -37,7 +37,7 @@ import {
   minutesWords,
   money,
   preloadWords,
-  providerName,
+  rowProviderName,
 } from '~/cloud/hosts';
 import { useCloud, type Cloud } from '~/cloud/useCloud';
 import { InstanceActions } from '~/modelControl/InstanceActions';
@@ -394,10 +394,14 @@ function Load({ r }: { r: ModelRow }) {
   );
 }
 
+/** In sx a bare `1` is 100%, not a pixel: the sizes are strings so the label stays 1px wide. */
 const VISUALLY_HIDDEN = {
   position: 'absolute',
-  width: 1,
-  height: 1,
+  width: '1px',
+  height: '1px',
+  margin: '-1px',
+  padding: 0,
+  border: 0,
   overflow: 'hidden',
   clip: 'rect(0 0 0 0)',
   whiteSpace: 'nowrap',
@@ -530,7 +534,7 @@ function NodeName({ r, cloud }: { r: NodeRow; cloud: Cloud }) {
   // A cloud host shows its public IP like other nodes show their key.
   const address = r.cloud && !r.sub ? hostAddress(r.cloud) : null;
   const cards = r.cards ? shortCards(r.cards) : r.remote ? 'No GPU' : 'No GPU reported';
-  const provider = r.provider ?? (r.cloud ? providerName(cloud.config?.providers, r.cloud.provider) : null);
+  const provider = rowProviderName(cloud.config?.providers, r);
   return (
     <Box>
       <Typography sx={{ fontSize: 13, fontWeight: 600, whiteSpace: 'nowrap' }}>{r.name}</Typography>
