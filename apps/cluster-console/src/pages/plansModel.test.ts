@@ -5,6 +5,7 @@ import type { AdminPlan } from '~/api/plans';
 import {
   emptyTerms,
   formFromTerms,
+  givesLess,
   idFromName,
   limitLines,
   nextPeriod,
@@ -90,9 +91,10 @@ describe('nextPeriod', () => {
 });
 
 describe('publishImpact', () => {
-  it('to all: the following accounts move, limits now and the fee from the 1st; pinned ones stay', () => {
+  it('to all: the following accounts keep their version until the 1st, then move; pinned ones stay', () => {
     expect(publishImpact(pro, 'all', dec10)).toEqual([
-      '9 accounts on Pro move to version 3: the new limits at once, the new fee and included use from their next fee on Jan 1.',
+      '9 accounts on Pro keep version 2 until their next fee on Jan 1, then move to version 3: its limits, fee and included use.',
+      'Accounts that take Pro from now get version 3 at once.',
       '3 accounts pinned to an older version stay on it.',
     ]);
   });
@@ -104,12 +106,16 @@ describe('publishImpact', () => {
   });
   it('a plan nobody follows says so', () => {
     expect(publishImpact({ ...pro, accounts: 0, pinned: 0 }, 'all', dec10)).toEqual([
-      "No account follows Pro's current version. Accounts that take Pro from now get version 3.",
+      "No account follows Pro's current version.",
+      'Accounts that take Pro from now get version 3 at once.',
     ]);
     expect(publishImpact({ ...pro, accounts: 1, pinned: 0 }, 'all', dec10)[0]).toMatch(/^1 account on Pro/);
   });
   it('the default plan reaches the accounts on it by default, and new sign-ups', () => {
-    expect(publishImpact(free, 'all', dec10)[0]).toMatch(/^42 accounts on Free move to version 2/);
+    expect(publishImpact(free, 'all', dec10)).toEqual([
+      '42 accounts on Free keep version 1 until their next fee on Jan 1, then move to version 2: its limits, fee and included use.',
+      'New accounts, and accounts that take Free, from now get version 2 at once.',
+    ]);
     expect(publishImpact(free, 'new_accounts', dec10)).toEqual([
       'The 42 accounts on Free now keep the version they have: they are pinned to it.',
       'New accounts, and accounts that take Free, from now get version 2.',
@@ -202,5 +208,32 @@ describe('idFromName', () => {
   it('suggests an id the service takes', () => {
     expect(idFromName('Pro Plus')).toBe('pro-plus');
     expect(idFromName('  2026 Team!! ')).toBe('team');
+  });
+});
+
+describe('givesLess', () => {
+  const t = (over: Partial<AdminPlan>) => ({ ...pro, ...over });
+  it('a higher fee, less included, a lower or new limit', () => {
+    expect(givesLess(pro, t({ fee_cents: 5900 }))).toBe(true);
+    expect(givesLess(pro, t({ included_cents: 500 }))).toBe(true);
+    expect(givesLess(pro, t({ limits: { ...pro.limits, storage_gb: 100 } }))).toBe(true);
+    expect(givesLess(free, t({ ...free, limits: { ...free.limits, delivery_gb_month: 10 } }))).toBe(true);
+    // A model that had "*"'s 20 and now has its own 10.
+    expect(
+      givesLess(
+        pro,
+        t({
+          limits: { ...pro.limits, inference: { models: { '*': { maxInFlight: 20 }, 'big-*': { maxInFlight: 10 } } } },
+        }),
+      ),
+    ).toBe(true);
+  });
+  it('a lower fee, more included, a higher or removed limit', () => {
+    expect(givesLess(pro, t({ fee_cents: 4000, included_cents: 2000 }))).toBe(false);
+    expect(givesLess(pro, t({ limits: { ...pro.limits, storage_gb: undefined, delivery_gb_month: 900 } }))).toBe(false);
+    expect(givesLess(pro, t({ limits: { ...pro.limits, inference: { models: { '*': { maxInFlight: 40 } } } } }))).toBe(
+      false,
+    );
+    expect(givesLess(pro, pro)).toBe(false);
   });
 });

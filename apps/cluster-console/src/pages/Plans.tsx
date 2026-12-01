@@ -14,10 +14,10 @@ import {
   TextField,
   Tooltip,
 } from '@mui/material';
-import { Add, Close, DeleteOutline } from '@mui/icons-material';
+import { Add, Close, DeleteOutline, TuneOutlined } from '@mui/icons-material';
 
 import { ApiError } from '~/api/client';
-import { plansApi, type AdminPlan, type ApplyTo, type PlanTerms } from '~/api/plans';
+import { plansApi, type AdminPlan, type ApplyTo, type PlanSettings, type PlanTerms } from '~/api/plans';
 import {
   color,
   CouldNotRead,
@@ -40,6 +40,7 @@ import {
   emptyTerms,
   feeLabel,
   formFromTerms,
+  givesLess,
   holders,
   idFromName,
   limitLines,
@@ -67,7 +68,11 @@ const failure = (e: unknown) => (e instanceof Error ? e.message : String(e));
 export function Plans() {
   const v = useView<{ plans: AdminPlan[] }>('/plans', undefined, 60_000);
   const [dialog, setDialog] = useState<
-    { kind: 'create' } | { kind: 'publish'; plan: AdminPlan } | { kind: 'unpin'; plan: AdminPlan } | null
+    | { kind: 'create' }
+    | { kind: 'publish'; plan: AdminPlan }
+    | { kind: 'unpin'; plan: AdminPlan }
+    | { kind: 'settings'; plan: AdminPlan }
+    | null
   >(null);
   const plans = v.data?.plans ?? null;
   const notServed = v.error instanceof ApiError && v.error.status === 404;
@@ -104,6 +109,9 @@ export function Plans() {
       {dialog?.kind === 'create' && <PlanDialog onClose={() => setDialog(null)} onDone={done} />}
       {dialog?.kind === 'publish' && <PlanDialog plan={dialog.plan} onClose={() => setDialog(null)} onDone={done} />}
       {dialog?.kind === 'unpin' && <UnpinDialog plan={dialog.plan} onClose={() => setDialog(null)} onDone={done} />}
+      {dialog?.kind === 'settings' && (
+        <SettingsDialog plan={dialog.plan} onClose={() => setDialog(null)} onDone={done} />
+      )}
     </>
   );
 }
@@ -113,7 +121,7 @@ function Catalogue({
   open,
 }: {
   plans: AdminPlan[];
-  open: (d: { kind: 'publish' | 'unpin'; plan: AdminPlan }) => void;
+  open: (d: { kind: 'publish' | 'unpin' | 'settings'; plan: AdminPlan }) => void;
 }) {
   const onSale = plans.filter((p) => planStatus(p).label === 'On sale').length;
   const accounts = plans.reduce((n, p) => n + holders(p), 0);
@@ -148,7 +156,7 @@ function Catalogue({
               label: 'Plan',
               render: (p) => (
                 <Stack>
-                  <Stack direction="row" spacing={1} alignItems="center">
+                  <Stack direction="row" spacing={1} alignItems="center" sx={{ whiteSpace: 'nowrap' }}>
                     <b>{p.name}</b>
                     {p.default && (
                       <Pill title="Every account with no plan of its own is on it, and every new account starts on it.">
@@ -173,18 +181,20 @@ function Catalogue({
                 );
               },
             },
-            { label: 'Fee', align: 'right', render: (p) => feeLabel(p) },
+            { label: 'Fee', align: 'right', render: (p) => <Box sx={{ whiteSpace: 'nowrap' }}>{feeLabel(p)}</Box> },
             {
               label: 'Included',
               align: 'right',
-              render: (p) => (p.included_cents ? `${usd(p.included_cents)} a month` : '—'),
+              render: (p) => (
+                <Box sx={{ whiteSpace: 'nowrap' }}>{p.included_cents ? `${usd(p.included_cents)} a month` : '—'}</Box>
+              ),
             },
             {
               label: 'Limits',
               render: (p) => {
                 const ls = limitLines(p.limits);
                 return ls.length ? (
-                  <Stack sx={{ whiteSpace: 'nowrap' }}>
+                  <Stack sx={{ minWidth: 170 }}>
                     {ls.map((l) => (
                       <span key={l}>{l}</span>
                     ))}
@@ -218,31 +228,38 @@ function Catalogue({
             {
               label: '',
               align: 'right',
-              render: (p) =>
-                p.retired_at ? null : (
-                  <Stack direction="row" spacing={1} justifyContent="flex-end">
-                    {p.pinned > 0 && (
-                      <Button
-                        size="small"
-                        variant="text"
-                        color="secondary"
-                        onClick={() => open({ kind: 'unpin', plan: p })}
-                      >
-                        Move pinned
-                      </Button>
-                    )}
+              render: (p) => (
+                <Stack direction="row" spacing={1} justifyContent="flex-end" sx={{ whiteSpace: 'nowrap' }}>
+                  {p.pinned > 0 && !p.retired_at && (
+                    <Button
+                      size="small"
+                      variant="text"
+                      color="secondary"
+                      onClick={() => open({ kind: 'unpin', plan: p })}
+                    >
+                      Move pinned
+                    </Button>
+                  )}
+                  <Tooltip title="Name, offer, cap, retire">
+                    <IconButton
+                      size="small"
+                      aria-label={`${p.name} settings`}
+                      onClick={() => open({ kind: 'settings', plan: p })}
+                    >
+                      <TuneOutlined sx={{ fontSize: 18 }} />
+                    </IconButton>
+                  </Tooltip>
+                  {!p.retired_at && (
                     <Button size="small" variant="outlined" onClick={() => open({ kind: 'publish', plan: p })}>
                       New version
                     </Button>
-                  </Stack>
-                ),
+                  )}
+                </Stack>
+              ),
             },
           ]}
         />
       </Panel>
-      <NotYet why="The Payment Service sets these when a plan is created and has no route to change them after.">
-        changing a plan’s name, whether it is offered, its cap, or retiring it.
-      </NotYet>
     </Stack>
   );
 }
@@ -405,6 +422,7 @@ function PlanDialog({ plan, onClose, onDone }: { plan?: AdminPlan; onClose: () =
       setErrors({ fee: 'Nothing changed: a new version needs at least one different term.' });
       return;
     }
+    setApplyTo(plan && givesLess(plan, r.terms) ? 'new_accounts' : 'all');
     setTerms(r.terms);
   };
 
@@ -451,6 +469,12 @@ function PlanDialog({ plan, onClose, onDone }: { plan?: AdminPlan; onClose: () =
               <Rows rows={termsDiff(plan, terms).map((d) => [d.what, `${d.from} → ${d.to}`])} />
               <Box>
                 <Typography sx={{ ...text.label, marginBottom: 0.5 }}>Who gets it</Typography>
+                {givesLess(plan, terms) && (
+                  <Typography sx={{ ...text.caption, color: color.textSecondary, marginBottom: 0.5 }}>
+                    It costs more or gives less, so only accounts that take it from now get it unless you choose
+                    otherwise. Tell the accounts on {plan.name} before you move them with Move pinned.
+                  </Typography>
+                )}
                 <RadioGroup value={applyTo} onChange={(e) => setApplyTo(e.target.value as ApplyTo)}>
                   <FormControlLabel value="all" control={<Radio size="small" />} label="Every account on the plan" />
                   <FormControlLabel
@@ -598,6 +622,121 @@ function UnpinDialog({ plan, onClose, onDone }: { plan: AdminPlan; onClose: () =
             ['Version ' + plan.version, `${feeLabel(plan)} · ${limitLines(plan.limits).join(' · ') || 'no limits'}`],
           ]}
         />
+        {failed && <Alert severity="error">{failed}</Alert>}
+      </Stack>
+    </DialogFrame>
+  );
+}
+
+/**
+ * A plan's own settings, apart from its terms: its name, whether it is
+ * offered, its cap, and whether it is retired. Only what changed is sent.
+ */
+function SettingsDialog({ plan, onClose, onDone }: { plan: AdminPlan; onClose: () => void; onDone: () => void }) {
+  const { api } = useSession();
+  const calls = useMemo(() => plansApi(api), [api]);
+  const key = useMemo(newKey, []);
+  const [name, setName] = useState(plan.name);
+  const [offered, setOffered] = useState(plan.public);
+  const [cap, setCap] = useState(plan.for_sale === null ? '' : `${plan.for_sale}`);
+  const [retired, setRetired] = useState(!!plan.retired_at);
+  const [errors, setErrors] = useState<{ name?: string; cap?: string }>({});
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
+
+  const changes = () => {
+    const out: PlanSettings = {};
+    if (name.trim() !== plan.name) out.name = name.trim();
+    if (offered !== plan.public) out.public = offered;
+    const forSale = cap.trim() === '' ? null : Number(cap.trim());
+    if (forSale !== plan.for_sale) out.for_sale = forSale;
+    if (retired !== !!plan.retired_at) out.retired = retired;
+    return out;
+  };
+  const submit = async () => {
+    const errs: typeof errors = {};
+    if (!name.trim()) errs.name = 'Name the plan.';
+    if (cap.trim() && !/^\d+$/.test(cap.trim())) errs.cap = 'A whole number, or blank for no cap.';
+    setErrors(errs);
+    if (Object.keys(errs).length) return;
+    const ch = changes();
+    if (Object.keys(ch).length === 0) return onClose();
+    setBusy(true);
+    setFailed(null);
+    try {
+      await calls.update(plan.id, ch, key);
+      onDone();
+    } catch (e) {
+      setFailed(failure(e));
+      setBusy(false);
+    }
+  };
+  return (
+    <DialogFrame
+      title={`${plan.name} settings`}
+      onClose={onClose}
+      busy={busy}
+      actions={
+        <>
+          <Button variant="outlined" color="secondary" onClick={onClose} disabled={busy}>
+            Cancel
+          </Button>
+          <LoadingButton variant="contained" onClick={submit} loading={busy}>
+            Save
+          </LoadingButton>
+        </>
+      }
+    >
+      <Stack spacing={2} sx={{ paddingTop: 1 }}>
+        <Typography sx={text.secondary}>Its fee, included use and limits change only with a new version.</Typography>
+        <TextField
+          size="small"
+          label="Name"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          error={!!errors.name}
+          helperText={errors.name ?? 'As accounts see it.'}
+          fullWidth
+        />
+        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} alignItems="flex-start">
+          <FormControlLabel
+            control={<Checkbox size="small" checked={offered} onChange={(e) => setOffered(e.target.checked)} />}
+            label="Offer it in the Developer Console"
+            sx={{ flex: 1 }}
+          />
+          <TextField
+            size="small"
+            label="Accounts at most"
+            value={cap}
+            onChange={(e) => setCap(e.target.value)}
+            error={!!errors.cap}
+            helperText={
+              errors.cap ??
+              (plan.default
+                ? 'Blank: no cap. New sign-ups stop at the cap.'
+                : `Blank: no cap. ${holders(plan)} on it now.`)
+            }
+            sx={{ flex: 1 }}
+          />
+        </Stack>
+        <Box>
+          <FormControlLabel
+            control={
+              <Checkbox
+                size="small"
+                checked={retired}
+                disabled={plan.default}
+                onChange={(e) => setRetired(e.target.checked)}
+              />
+            }
+            label="Retired: takes no new accounts"
+          />
+          <Typography sx={{ ...text.caption, color: color.textTertiary, marginLeft: 4 }}>
+            {plan.default
+              ? 'The default plan can’t be retired: every new account starts on it.'
+              : 'The accounts on it keep it. It leaves the Developer Console’s list.'}
+          </Typography>
+        </Box>
         {failed && <Alert severity="error">{failed}</Alert>}
       </Stack>
     </DialogFrame>

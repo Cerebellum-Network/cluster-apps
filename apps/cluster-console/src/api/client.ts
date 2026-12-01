@@ -78,7 +78,15 @@ export class ConsoleApi {
     return parse<T>(res);
   }
 
-  async post<T>(path: string, body: unknown, extra?: Record<string, string>): Promise<T> {
+  post<T>(path: string, body: unknown, extra?: Record<string, string>): Promise<T> {
+    return this.send<T>('POST', path, body, extra);
+  }
+
+  patch<T>(path: string, body: unknown, extra?: Record<string, string>): Promise<T> {
+    return this.send<T>('PATCH', path, body, extra);
+  }
+
+  private async send<T>(method: string, path: string, body: unknown, extra?: Record<string, string>): Promise<T> {
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       Accept: 'application/json',
@@ -87,7 +95,7 @@ export class ConsoleApi {
     const t = this.token();
     if (t) headers.Authorization = `Bearer ${t}`;
     const res = await this.fetchImpl(`${this.baseUrl}/api/v1${path}`, {
-      method: 'POST',
+      method,
       headers,
       body: JSON.stringify(body),
     });

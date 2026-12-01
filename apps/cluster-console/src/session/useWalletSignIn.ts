@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from 'react';
 import { useWalletConnect, type ConnectedWallet } from '@cef-ai/wallet-react';
 
+import { ApiError } from '~/api/client';
 import { needsClick, signIn, walletMessage } from '~/api/signIn';
 import { config } from '~/config';
 
@@ -56,6 +57,7 @@ export function useWalletSignIn() {
   });
   const [phase, setPhase] = useState<SignInPhase>('idle');
   const [error, setError] = useState<string | null>(null);
+  const [noRole, setNoRole] = useState<string | null>(null);
   const pending = useRef<ConnectedWallet | null>(null);
   const resumed = w.wallet ? normalize(w.wallet.publicKeyHex) : null;
 
@@ -77,6 +79,7 @@ export function useWalletSignIn() {
         pending.current = null;
         setPhase('idle');
         setError(walletMessage(e) ?? describeError(e));
+        setNoRole(e instanceof ApiError && e.code === 'no_role' ? account : null);
       }
     },
     [session],
@@ -85,6 +88,7 @@ export function useWalletSignIn() {
   /** The one button: connect if needed, then sign. */
   const start = useCallback(() => {
     setError(null);
+    setNoRole(null);
     if (w.wallet) {
       void sign(w.wallet);
       return;
@@ -105,6 +109,7 @@ export function useWalletSignIn() {
 
   const useAnother = useCallback(() => {
     setError(null);
+    setNoRole(null);
     setPhase('idle');
     pending.current = null;
     void w.logout().catch(() => {});
@@ -117,6 +122,8 @@ export function useWalletSignIn() {
     phase,
     busy: phase !== 'idle' && phase !== 'needs-click',
     error: error ?? session.error,
+    /** The account the backend found no role for: what to send to be made a manager. */
+    noRole,
     start,
     resume,
     useAnother,
