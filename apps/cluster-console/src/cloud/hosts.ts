@@ -30,6 +30,37 @@ export function minutesWords(minutes: number): string {
   return `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}`;
 }
 
+/** The choices of the Extend dialog, in minutes. */
+export const EXTEND_CHOICES = [30, 60, 120];
+export const EXTEND_DEFAULT = 60;
+
+/** Whether the host may run `minutes` more: what is left of its time plus the extension stays within the cap. No cap allows any. */
+export function canExtendBy(minutes: number, leftMs: number | null, maxMinutes: number | undefined): boolean {
+  if (!maxMinutes || maxMinutes <= 0) return true;
+  return (leftMs ?? 0) / MINUTE + minutes <= maxMinutes;
+}
+
+/** "18:42", the clock time of a later moment, in the viewer's zone. */
+export const clockTime = (ms: number) =>
+  new Date(ms).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false });
+
+/** "Balance $286 · ≈ 20 h at this price", "GPU quota 8 · 0 in use"; null when the account says nothing. */
+export function accountLine(p: Pick<CloudProvider, 'account'> | undefined, pricePerHour: number | null): string | null {
+  const a = p?.account;
+  if (!a) return null;
+  const parts: string[] = [];
+  if (a.balance_usd !== undefined) {
+    const bal = `Balance $${Math.round(a.balance_usd).toLocaleString('en-US')}`;
+    parts.push(
+      pricePerHour && pricePerHour > 0 ? `${bal} · ≈ ${Math.floor(a.balance_usd / pricePerHour)} h at this price` : bal,
+    );
+  }
+  if (a.quota_gpus !== undefined) {
+    parts.push(`GPU quota ${a.quota_gpus}${a.gpus_in_use !== undefined ? ` · ${a.gpus_in_use} in use` : ''}`);
+  }
+  return parts.length > 0 ? parts.join(' · ') : null;
+}
+
 /** The auto-stop chip turns to warning under this many minutes, and Extend becomes the primary action. */
 export const LOW_MINUTES = 10;
 

@@ -14,12 +14,22 @@ export interface CloudOffer {
   vram_gb: number;
   region: string;
   price_per_hour: number;
+  /** False when the provider has none of this machine right now; absent means available. */
+  available?: boolean;
+}
+
+/** What the provider account holds; every field is optional, and a provider without any has no `account`. */
+export interface CloudAccount {
+  balance_usd?: number;
+  quota_gpus?: number;
+  gpus_in_use?: number;
 }
 
 export interface CloudProvider {
   id: string;
   name: string;
   offers: CloudOffer[];
+  account?: CloudAccount;
   /** Set when this provider's offers could not be read; `offers` is then empty. */
   error?: string;
 }
