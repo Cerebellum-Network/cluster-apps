@@ -1,0 +1,214 @@
+import type { AdminPlan, ApplyTo, PlanLimits, PlanTerms } from '~/api/plans';
+import type { Tone } from '~/components/ui';
+
+/** What the Plans page says about a plan, apart from React: tested on its own. */
+
+const usdFmt = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
+const intFmt = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
+
+export const usd = (cents: number) => usdFmt.format(cents / 100);
+
+export function feeLabel(p: Pick<PlanTerms, 'fee_cents'>): string {
+  return p.fee_cents === 0 ? 'No fee' : `${usd(p.fee_cents)} a month`;
+}
+
+/** The limits a plan sets, one line each, the catch-all model first. */
+export function limitLines(l: PlanLimits | undefined): string[] {
+  const out: string[] = [];
+  const models = l?.inference?.models ?? {};
+  const patterns = Object.keys(models).sort((a, b) => (a === '*' ? -1 : b === '*' ? 1 : a.localeCompare(b)));
+  for (const m of patterns) {
+    const n = intFmt.format(models[m].maxInFlight);
+    out.push(m === '*' ? `${n} requests at once per model` : `${m}: ${n} at once`);
+  }
+  if (l?.storage_gb !== undefined) out.push(`${intFmt.format(l.storage_gb)} GB storage`);
+  if (l?.delivery_gb_month !== undefined) out.push(`${intFmt.format(l.delivery_gb_month)} GB delivery a month`);
+  return out;
+}
+
+/** Every account on the plan now: those that chose it, and on the default plan those on it without choosing. */
+export const holders = (p: Pick<AdminPlan, 'accounts' | 'default_accounts'>) => p.accounts + p.default_accounts;
+
+/** How full a plan is against its cap. */
+export function seats(p: Pick<AdminPlan, 'accounts' | 'default_accounts' | 'for_sale'>): {
+  text: string;
+  soldOut: boolean;
+} {
+  const n = holders(p);
+  if (p.for_sale === null) return { text: `${intFmt.format(n)} · no cap`, soldOut: false };
+  return { text: `${intFmt.format(n)} of ${intFmt.format(p.for_sale)}`, soldOut: n >= p.for_sale };
+}
+
+/** Whether new accounts can take the plan, and why not. Mirrors the service's own check. */
+export function planStatus(p: AdminPlan): { label: string; tone: Tone; why: string } {
+  if (p.retired_at) return { label: 'Retired', tone: 'neutral', why: 'Takes no new accounts.' };
+  if (!p.public)
+    return {
+      label: 'Agreed one to one',
+      tone: 'primary',
+      why: 'Not offered in the Developer Console: accounts are put on it by agreement.',
+    };
+  if (seats(p).soldOut)
+    return {
+      label: 'Sold out',
+      tone: 'warning',
+      why: p.default
+        ? 'As many accounts are on it as its cap allows: every account starts on it, so new sign-ups are refused.'
+        : 'As many accounts are on it as its cap allows: the Developer Console offers it as sold out.',
+    };
+  return { label: 'On sale', tone: 'success', why: 'Offered to every account in the Developer Console.' };
+}
+
+/** Plan fees fall on the 1st (UTC): the start of the period after `now`. */
+export function nextPeriod(now: Date): Date {
+  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
+}
+
+export const dayLabel = (d: Date) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+
+const accounts = (n: number) => `${intFmt.format(n)} ${n === 1 ? 'account' : 'accounts'}`;
+
+/** Who a published version reaches, and when, in the words of the confirm step. */
+export function publishImpact(p: AdminPlan, applyTo: ApplyTo, now: Date): string[] {
+  const next = p.version + 1;
+  const on = dayLabel(nextPeriod(now));
+  const n = holders(p);
+  const following = n - p.pinned;
+  const takers = p.default ? `New accounts, and accounts that take ${p.name},` : `Accounts that take ${p.name}`;
+  if (applyTo === 'new_accounts') {
+    return [
+      n === 0
+        ? `No account is on ${p.name} yet.`
+        : `The ${accounts(n)} on ${p.name} now keep the version they have: they are pinned to it.`,
+      `${takers} from now get version ${next}.`,
+    ];
+  }
+  const out =
+    following === 0
+      ? [`No account follows ${p.name}'s current version. ${takers} from now get version ${next}.`]
+      : [
+          `${accounts(following)} on ${p.name} move to version ${next}: the new limits at once, the new fee and included use from their next fee on ${on}.`,
+        ];
+  if (p.pinned > 0) out.push(`${accounts(p.pinned)} pinned to an older version stay on it.`);
+  return out;
+}
+
+/** The pinned accounts' move to the current version, as the unpin confirm says it. */
+export function unpinImpact(p: AdminPlan, now: Date): string {
+  return `${accounts(p.pinned)} pinned to an older version of ${p.name} move to version ${p.version} on ${dayLabel(nextPeriod(now))}, at their next fee.`;
+}
+
+/** What a new version changes, one "from → to" per term that differs. */
+export function termsDiff(from: PlanTerms, to: PlanTerms): { what: string; from: string; to: string }[] {
+  const out: { what: string; from: string; to: string }[] = [];
+  const add = (what: string, a: string, b: string) => a !== b && out.push({ what, from: a, to: b });
+  add('Monthly fee', feeLabel(from), feeLabel(to));
+  add('Included use a month', usd(from.included_cents), usd(to.included_cents));
+  const fm = from.limits.inference?.models ?? {};
+  const tm = to.limits.inference?.models ?? {};
+  const patterns = [...new Set([...Object.keys(fm), ...Object.keys(tm)])].sort((a, b) =>
+    a === '*' ? -1 : b === '*' ? 1 : a.localeCompare(b),
+  );
+  for (const m of patterns) {
+    const v = (x?: { maxInFlight: number }) => (x ? `${intFmt.format(x.maxInFlight)} at once` : 'no limit');
+    add(m === '*' ? 'Requests per model' : `Requests, ${m}`, v(fm[m]), v(tm[m]));
+  }
+  const gb = (n?: number, unit = 'GB') => (n === undefined ? 'no limit' : `${intFmt.format(n)} ${unit}`);
+  add('Storage', gb(from.limits.storage_gb), gb(to.limits.storage_gb));
+  add('Delivery a month', gb(from.limits.delivery_gb_month), gb(to.limits.delivery_gb_month));
+  return out;
+}
+
+/** The terms as the form holds them: text fields, blank meaning "no limit". */
+export interface TermsForm {
+  fee: string;
+  included: string;
+  models: { pattern: string; max: string }[];
+  storage: string;
+  delivery: string;
+}
+
+const dollars = (cents: number) => (cents % 100 === 0 ? `${cents / 100}` : (cents / 100).toFixed(2));
+
+export function formFromTerms(t: PlanTerms): TermsForm {
+  const models = t.limits.inference?.models ?? {};
+  const patterns = Object.keys(models).sort((a, b) => (a === '*' ? -1 : b === '*' ? 1 : a.localeCompare(b)));
+  return {
+    fee: dollars(t.fee_cents),
+    included: dollars(t.included_cents),
+    models: patterns.length
+      ? patterns.map((p) => ({ pattern: p, max: `${models[p].maxInFlight}` }))
+      : [{ pattern: '*', max: '' }],
+    storage: t.limits.storage_gb === undefined ? '' : `${t.limits.storage_gb}`,
+    delivery: t.limits.delivery_gb_month === undefined ? '' : `${t.limits.delivery_gb_month}`,
+  };
+}
+
+export const emptyTerms: TermsForm = {
+  fee: '0',
+  included: '0',
+  models: [{ pattern: '*', max: '' }],
+  storage: '',
+  delivery: '',
+};
+
+/** Field → what's wrong with it. Empty when the form is good. */
+export type FormErrors = Partial<Record<'fee' | 'included' | 'storage' | 'delivery' | `model${number}`, string>>;
+
+const MONEY = /^\d+(\.\d{1,2})?$/;
+const WHOLE = /^\d+$/;
+
+function cents(s: string): number | null {
+  const t = s.trim().replace(/^\$/, '');
+  if (!MONEY.test(t)) return null;
+  const [whole, frac = ''] = t.split('.');
+  return Number(whole) * 100 + Number(frac.padEnd(2, '0'));
+}
+
+/**
+ * The form as the terms the service takes, or what's wrong with it. The
+ * service checks the same rules again; these only answer sooner.
+ */
+export function termsFromForm(f: TermsForm): { terms: PlanTerms } | { errors: FormErrors } {
+  const errors: FormErrors = {};
+  const fee = cents(f.fee);
+  if (fee === null) errors.fee = 'A dollar amount, such as 50 or 49.99.';
+  const included = cents(f.included);
+  if (included === null) errors.included = 'A dollar amount, such as 10 or 0.';
+  const limits: PlanLimits = {};
+  const models: Record<string, { maxInFlight: number }> = {};
+  f.models.forEach((m, i) => {
+    const pattern = m.pattern.trim();
+    const max = m.max.trim();
+    if (!pattern && !max) return;
+    if (!pattern) errors[`model${i}`] = 'Name a model, or * for every other model.';
+    else if (models[pattern]) errors[`model${i}`] = `${pattern} is listed twice.`;
+    else if (!WHOLE.test(max) || Number(max) < 1) errors[`model${i}`] = 'At least 1 request at once.';
+    else models[pattern] = { maxInFlight: Number(max) };
+  });
+  if (Object.keys(models).length) limits.inference = { models };
+  for (const [key, field] of [
+    ['storage_gb', 'storage'],
+    ['delivery_gb_month', 'delivery'],
+  ] as const) {
+    const v = f[field].trim();
+    if (v === '') continue;
+    if (!WHOLE.test(v)) errors[field] = 'Whole GB, or blank for no limit.';
+    else limits[key] = Number(v);
+  }
+  if (Object.keys(errors).length) return { errors };
+  return { terms: { fee_cents: fee!, period: 'month', included_cents: included!, limits } };
+}
+
+/** The service's plan id rule: lower-case letters, digits, - or _, starting with a letter. */
+export const PLAN_ID = /^[a-z][a-z0-9_-]{0,39}$/;
+
+/** A plan id suggested from its name: "Pro Plus" → "pro-plus". */
+export function idFromName(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^[^a-z]+/, '')
+    .replace(/-+$/, '')
+    .slice(0, 40);
+}

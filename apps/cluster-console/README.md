@@ -28,9 +28,9 @@ pages never load the wallet, so the token is not re-minted and the emails go whe
 
 ## Menu and screens
 
-The menu has only screens with data: Overview, Nodes, Customers, Revenue; then **Services**: Storage, Delivery,
-Inference, Sandboxes; and **Data sources** in the footer. Screens with no source yet (Requests, Plans, Team, Rules,
-Agents) are listed on Data sources with what each needs; their old links go there.
+The menu has only screens with data: Overview, Nodes, Customers, Revenue, Plans; then **Services**: Storage, Delivery,
+Inference, Sandboxes; and **Data sources** in the footer. Screens with no source yet (Requests, Team, Rules, Agents)
+are listed on Data sources with what each needs; their old links go there.
 
 | Screen | What it answers | Source (via the console backend) |
 | --- | --- | --- |
@@ -38,6 +38,7 @@ Agents) are listed on Data sources with what each needs; their old links go ther
 | Nodes | every node in one list with the same columns: status, availability over 7 days, uptime, version, CPU, memory, disk or GPU memory, work DAC verified in 24 h; compute identities on chain in one line | `/fleet`, `/nodes`, `/chain`, `/dac` |
 | Customers | customers by billed vCPU-hours on sandboxes: each bucket's owner (read from the blockchain by the backend) with its buckets summed, named by the email it registered with in the Developer Console, else its name, else its short key; "not registered" for a key the Payment Service does not know. Under it, "Registered, no sandbox use": the Payment Service's accounts (newest first, 50 at a time) with no sandbox use in the period, new customers and those that stopped | `/usage`; the Payment Service's `GET /v1/admin/accounts?account=…` (M19), called directly with the delegation token |
 | Revenue | every DAC era by status; verified usage per era; sandbox vCPU-hours billed per era, for the request and for burst; whether sandbox usage is counted; days | `/dac`, `/usage` |
+| Plans | the plan catalogue (M15): each plan at its current version with its fee, included use, limits, status (on sale, sold out, agreed one to one, retired) and accounts against its cap, the default plan counting the accounts on it without choosing it. A manager creates a plan, publishes a plan's next version to every account on it or only to accounts that take it from now (the confirm says who it reaches and from when), and moves pinned accounts to the current version at their next fee. Every change carries its own Idempotency-Key, held across retries. Until the backend serves `/plans` (404) the page says the catalogue is not available yet | `GET /plans`, `POST /plans`, `POST /plans/:id/versions`, `POST /plans/:id/unpin`: the Payment Service's `/v1/admin/plans` routes, same shapes |
 | Storage | disk used and stored over 30 days, fill projection, a row per storage node with its disk against the machine | `/storage`, `/fleet` |
 | Delivery | served per day from cache and from storage, a row per node | `/delivery`, `/fleet` |
 | Inference | requests at once against capacity, daily peak, refusals, GPU units; a row per model; GPUs per node | `/inference`, `/inference/history`, `/fleet`, `/dac` |

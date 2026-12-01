@@ -12,6 +12,7 @@ import { Inference } from '~/pages/Inference';
 import { Login } from '~/pages/Login';
 import { Nodes } from '~/pages/Nodes';
 import { Overview } from '~/pages/Overview';
+import { Plans } from '~/pages/Plans';
 import { Revenue } from '~/pages/Revenue';
 import { SandboxList } from '~/pages/SandboxList';
 import { SandboxesService } from '~/pages/SandboxesService';
@@ -52,6 +53,7 @@ const router = createBrowserRouter([
           { path: 'nodes', element: <Nodes /> },
           { path: 'customers', element: <Customers /> },
           { path: 'revenue', element: <Revenue /> },
+          { path: 'plans', element: <Plans /> },
           { path: 'storage', element: <Storage /> },
           { path: 'delivery', element: <Delivery /> },
           { path: 'inference', element: <Inference /> },
