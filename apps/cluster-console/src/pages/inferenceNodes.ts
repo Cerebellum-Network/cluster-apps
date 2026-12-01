@@ -70,13 +70,13 @@ export function nodeUp(healthy: boolean | null, metrics: Pick<InferenceNodeMetri
  * Whether a model a node reports is an instance on that node. A resource agent
  * lists its whole catalogue as `pending` models with no GPUs next to the ones it
  * runs; those are catalogue entries, not instances. An instance is loading,
- * ready or in error, or holds GPUs.
+ * ready, unloading, degraded or in error, or holds GPUs.
  */
 export function isInstance(m: Pick<InferenceModel, 'status' | 'device_ids'>): boolean {
   return INSTANCE_STATES.has(m.status) || (Array.isArray(m.device_ids) && m.device_ids.length > 0);
 }
 
-const INSTANCE_STATES = new Set(['loading', 'ready', 'unloading', 'error']);
+const INSTANCE_STATES = new Set(['loading', 'ready', 'unloading', 'degraded', 'error']);
 
 function instances(n: NodeView, host: PoolHost): Instance[] {
   const models = (n.inference?.models ?? []).filter(isInstance);

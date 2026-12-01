@@ -423,7 +423,8 @@ export function SectionTitle({ children, sub }: { children: ReactNode; sub?: Rea
 
 export interface Column<T> {
   label: ReactNode;
-  render: (row: T) => ReactNode;
+  /** `open` is true while the row's detail is showing. */
+  render: (row: T, open: boolean) => ReactNode;
   align?: 'left' | 'right';
   width?: number | string;
   /** Keeps the column in view while the table scrolls sideways. */
@@ -544,7 +545,7 @@ export function RowsTable<T>({
                         ...(c.sticky ? { position: 'sticky', left: 0, zIndex: 1, backgroundColor: color.surface } : {}),
                       }}
                     >
-                      {c.render(r)}
+                      {c.render(r, isOpen)}
                     </TableCell>
                   ))}
                 </TableRow>

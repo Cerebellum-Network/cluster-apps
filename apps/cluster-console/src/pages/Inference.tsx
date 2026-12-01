@@ -221,7 +221,7 @@ export function Inference() {
                       r.cards || (r.remote ? <Quiet>No GPU · remote API</Quiet> : <Quiet>No GPU reported</Quiet>),
                   },
                   { label: 'Status', render: (r) => <UpStatus up={r.up} /> },
-                  { label: 'Model instances', width: 260, render: (r) => <Instances r={r} /> },
+                  { label: 'Model instances', width: 260, render: (r, open) => <Instances r={r} open={open} /> },
                   { label: 'GPU utilisation', render: (r) => <Utilisation r={r} /> },
                   { label: 'VRAM', width: 300, render: (r) => <Vram gpus={r.gpus} /> },
                 ]}
@@ -447,10 +447,14 @@ function NodeName({ r }: { r: NodeRow }) {
   );
 }
 
-/** Each model on the node with its state and the GPUs it holds. */
-function Instances({ r }: { r: NodeRow }) {
-  if (r.instances.length === 0) return <Quiet>No model</Quiet>;
+/**
+ * Each model on the node with its state and the GPUs it holds. An open row
+ * lists them in its detail (with Settings and Unload), so this cell then steps aside.
+ */
+function Instances({ r, open }: { r: NodeRow; open: boolean }) {
   const controls = modelControls(r).show;
+  if (open && controls) return null;
+  if (r.instances.length === 0) return <Quiet>No model</Quiet>;
   return (
     <Stack spacing={0.5}>
       {r.instances.map((i) => {
