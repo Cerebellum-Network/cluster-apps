@@ -56,13 +56,24 @@ export interface NewPlan {
   terms: PlanTerms;
 }
 
+/** A plan's own settings, apart from its terms; only what is present changes. */
+export interface PlanSettings {
+  name?: string;
+  public?: boolean;
+  /** null: no cap. */
+  for_sale?: number | null;
+  retired?: boolean;
+}
+
 /** Every change carries an Idempotency-Key: one per change, held across retries. */
 const once = (key: string) => ({ 'Idempotency-Key': key });
 
 export const plansApi = (api: ConsoleApi) => ({
+  update: (id: string, s: PlanSettings, key: string) =>
+    api.patch<AdminPlan>(`/plans/${encodeURIComponent(id)}`, s, once(key)),
   create: (p: NewPlan, key: string) => api.post<PlanTerms & { id: string; name: string }>('/plans', p, once(key)),
   publish: (id: string, terms: PlanTerms, applyTo: ApplyTo, key: string) =>
-    api.post<{ version: number; pinned: number }>(
+    api.post<{ version: number; pinned: number; moving: number; at?: string }>(
       `/plans/${encodeURIComponent(id)}/versions`,
       { terms, apply_to: applyTo },
       once(key),

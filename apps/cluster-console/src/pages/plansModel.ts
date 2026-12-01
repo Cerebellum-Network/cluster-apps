@@ -54,7 +54,7 @@ export function planStatus(p: AdminPlan): { label: string; tone: Tone; why: stri
       tone: 'warning',
       why: p.default
         ? 'As many accounts are on it as its cap allows: every account starts on it, so new sign-ups are refused.'
-        : 'As many accounts are on it as its cap allows: the Developer Console offers it as sold out.',
+        : 'As many accounts are on it as its cap allows: the Developer Console shows it as sold out and moves no account onto it.',
     };
   return { label: 'On sale', tone: 'success', why: 'Offered to every account in the Developer Console.' };
 }
@@ -85,10 +85,11 @@ export function publishImpact(p: AdminPlan, applyTo: ApplyTo, now: Date): string
   }
   const out =
     following === 0
-      ? [`No account follows ${p.name}'s current version. ${takers} from now get version ${next}.`]
+      ? [`No account follows ${p.name}'s current version.`]
       : [
-          `${accounts(following)} on ${p.name} move to version ${next}: the new limits at once, the new fee and included use from their next fee on ${on}.`,
+          `${accounts(following)} on ${p.name} keep version ${p.version} until their next fee on ${on}, then move to version ${next}: its limits, fee and included use.`,
         ];
+  out.push(`${takers} from now get version ${next} at once.`);
   if (p.pinned > 0) out.push(`${accounts(p.pinned)} pinned to an older version stay on it.`);
   return out;
 }
@@ -96,6 +97,27 @@ export function publishImpact(p: AdminPlan, applyTo: ApplyTo, now: Date): string
 /** The pinned accounts' move to the current version, as the unpin confirm says it. */
 export function unpinImpact(p: AdminPlan, now: Date): string {
   return `${accounts(p.pinned)} pinned to an older version of ${p.name} move to version ${p.version} on ${dayLabel(nextPeriod(now))}, at their next fee.`;
+}
+
+/**
+ * Whether a new version costs more or gives less in any term: a higher fee,
+ * less included use, or a limit that is lower or new. Such a change is
+ * published to new accounts only, by default (the design's rule).
+ */
+export function givesLess(from: PlanTerms, to: PlanTerms): boolean {
+  if (to.fee_cents > from.fee_cents || to.included_cents < from.included_cents) return true;
+  const lower = (a: number | undefined, b: number | undefined) => b !== undefined && (a === undefined || b < a);
+  const fm = from.limits.inference?.models ?? {};
+  const tm = to.limits.inference?.models ?? {};
+  // A model with no limit of its own falls under "*", or under nothing.
+  const under = (m: Record<string, { maxInFlight: number }>, k: string) => (m[k] ?? m['*'])?.maxInFlight;
+  for (const k of new Set([...Object.keys(fm), ...Object.keys(tm)])) {
+    if (lower(under(fm, k), under(tm, k))) return true;
+  }
+  return (
+    lower(from.limits.storage_gb, to.limits.storage_gb) ||
+    lower(from.limits.delivery_gb_month, to.limits.delivery_gb_month)
+  );
 }
 
 /** What a new version changes, one "from → to" per term that differs. */

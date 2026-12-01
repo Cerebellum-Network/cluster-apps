@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { Box, Logo, Stack, Typography } from '@cluster-apps/ui';
+import { useState } from 'react';
 import { Button, CircularProgress } from '@mui/material';
 
-import { color, hairline, text } from '~/components/ui';
+import { color, hairline, mono, text } from '~/components/ui';
 import { shortKey } from '~/format';
 import { useSession } from '~/session/SessionProvider';
 import { useWalletSignIn, type SignInPhase } from '~/session/useWalletSignIn';
