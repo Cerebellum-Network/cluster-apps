@@ -412,6 +412,7 @@ export function ModelSettings() {
           {state.task && (
             <TaskPanel
               state={state}
+              progress={s}
               lastWorking={s.last_working}
               onRevert={revert}
               reverting={reverting}

@@ -136,6 +136,37 @@ describe('instanceLine', () => {
     expect(instanceLine({ ...glm, gpuIds: null }, true).gpus).toBe('GPUs not reported');
     expect(instanceLine({ ...glm, gpuIds: null, status: 'pending' }, true).gpus).toBeNull();
   });
+  it('says the load phase while the node reports one, and the status when it does not', () => {
+    const dl = {
+      ...glm,
+      status: 'loading',
+      load: { phase: 'downloading' as const, progress: { bytes_done: 4, bytes_total: 10, percent: 42.3 } },
+    };
+    expect(instanceLine(dl, true).state).toBe('Downloading weights 42%');
+    expect(instanceLine({ ...dl, load: { phase: 'loading' } }, false).state).toBe('Loading');
+    expect(instanceLine({ ...dl, load: {} }, true).state).toBe('Loading');
+    expect(instanceLine({ ...dl, status: 'ready', load: { phase: 'ready' } }, true).state).toBe('Ready');
+  });
+  it('reads the phase from the node report', () => {
+    const n = node('p', {
+      devices: [dev('0', 1)],
+      models: [
+        {
+          name: 'm',
+          version: 'v1',
+          bucket: '1',
+          status: 'loading',
+          ceiling: null,
+          in_flight: null,
+          queue: null,
+          device_ids: ['0'],
+          phase: 'downloading',
+          progress: { bytes_done: 1, bytes_total: 2, percent: 50 },
+        },
+      ],
+    });
+    expect(instanceLine(nodeRows([n], [])[0].instances[0], true).state).toBe('Downloading weights 50%');
+  });
   it('adds the version when a name appears twice', () => {
     const two = node('t', {
       devices: [dev('0')],

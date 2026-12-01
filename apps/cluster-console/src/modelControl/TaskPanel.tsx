@@ -1,12 +1,13 @@
 import { Box, Stack, Typography } from '@cluster-apps/ui';
 import { Button, LinearProgress } from '@mui/material';
 
-import type { LastWorking, ModelTask } from '~/api/modelControl';
+import type { LastWorking, LoadProgress, ModelTask } from '~/api/modelControl';
 import { color, Facts, Mono, Panel, Pill } from '~/components/ui';
 
 import { ErrorNote } from './ConfirmDialog';
 import { flatten, formatDevices, showValue } from './overrides';
 import { ApiError } from '~/api/client';
+import { loadSteps, logTail, pickProgress, type LoadStep } from './progress';
 import { canRevert, elapsed, phaseOf } from './task';
 import type { TaskState } from './useTask';
 
@@ -45,6 +46,82 @@ function Step({
   );
 }
 
+/** Downloading weights, Loading engine, Ready: one cell each, the current one tinted. */
+function StepsStrip({ steps }: { steps: LoadStep[] }) {
+  return (
+    <Box
+      component="ol"
+      aria-label="Load steps"
+      sx={{
+        listStyle: 'none',
+        margin: 0,
+        padding: 0,
+        display: 'grid',
+        gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: 'repeat(3, minmax(0, 1fr))' },
+        border: `1px solid ${color.border}`,
+        borderRadius: '12px',
+        overflow: 'hidden',
+      }}
+    >
+      {steps.map((st, i) => (
+        <Box
+          component="li"
+          key={st.key}
+          aria-current={st.state === 'current' ? 'step' : undefined}
+          sx={{
+            padding: '14px 16px',
+            minWidth: 0,
+            borderLeft: { md: i === 0 ? 0 : `1px solid ${color.border}` },
+            borderTop: { xs: i === 0 ? 0 : `1px solid ${color.border}`, md: 0 },
+            backgroundColor: st.state === 'current' ? color.primaryTint : undefined,
+          }}
+        >
+          <Typography
+            sx={{
+              fontSize: 13,
+              fontWeight: 600,
+              color: st.state === 'todo' ? color.textTertiary : color.text,
+              display: 'flex',
+              gap: 0.75,
+              alignItems: 'center',
+            }}
+          >
+            <Box
+              component="span"
+              aria-hidden
+              sx={{
+                width: 8,
+                height: 8,
+                borderRadius: '50%',
+                flexShrink: 0,
+                backgroundColor:
+                  st.state === 'done' ? color.success : st.state === 'current' ? color.primary : color.border,
+                ...(st.state === 'current' && { animation: 'mcpulse 1.4s ease-in-out infinite' }),
+                '@keyframes mcpulse': { '50%': { opacity: 0.35 } },
+              }}
+            />
+            {st.label}
+            {st.state === 'done' ? ' ✓' : ''}
+          </Typography>
+          {st.detail && (
+            <Typography sx={{ fontSize: 12.5, lineHeight: '18px', color: color.textSecondary, marginTop: '4px' }}>
+              {st.detail}
+            </Typography>
+          )}
+          {st.percent !== null && (
+            <LinearProgress
+              variant="determinate"
+              value={st.percent}
+              aria-label="Download progress"
+              sx={{ marginTop: 1, height: 8, borderRadius: 4 }}
+            />
+          )}
+        </Box>
+      ))}
+    </Box>
+  );
+}
+
 /** The settings a task applied, one line each. */
 function appliedFacts(task: ModelTask): [string, React.ReactNode][] {
   const rows: [string, React.ReactNode][] = [
@@ -61,8 +138,9 @@ function appliedFacts(task: ModelTask): [string, React.ReactNode][] {
 
 /**
  * Progress of a load or reload, then its result on the same screen. The
- * backend reports loading, completed or failed (not the steps between), so the
- * progress is the elapsed time, not a percentage.
+ * node reports a phase (downloading, loading, ready), the steps strip shows it;
+ * a node that does not leaves the elapsed time. `progress` is the model's own
+ * report, used when the task carries none.
  */
 export function TaskPanel({
   state,
@@ -72,6 +150,7 @@ export function TaskPanel({
   revertError,
   onEdit,
   editLabel = 'Edit settings',
+  progress,
 }: {
   state: TaskState;
   lastWorking?: LastWorking | null;
@@ -80,12 +159,16 @@ export function TaskPanel({
   revertError?: { title: string; detail?: string } | null;
   onEdit?: () => void;
   editLabel?: string;
+  progress?: LoadProgress | null;
 }) {
   const { task, error, now } = state;
   if (!task) return null;
   const phase = phaseOf(task);
   const what = task.operation === 'load' ? 'Load' : 'Reload';
   const since = elapsed(task.started_at, now);
+  const load = pickProgress(task, progress);
+  const steps = loadSteps(load, now);
+  const tail = logTail(task);
 
   if (phase === 'working') {
     return (
@@ -98,20 +181,34 @@ export function TaskPanel({
         }
         actions={<Pill tone="primary">{task.operation === 'reload' ? 'Reloading' : 'Loading'}</Pill>}
       >
-        <Step
-          label={task.operation === 'reload' ? 'Unloading, then loading with the new settings' : 'Loading'}
-          state="current"
-        >
-          <LinearProgress sx={{ margin: '8px 0 4px', height: 6, borderRadius: 3 }} aria-label="Waiting for the node" />
-          <Typography sx={{ fontSize: 12.5, color: color.textSecondary }}>
-            Started {since} ago. The node reports when the model is ready or failed.
-          </Typography>
-        </Step>
-        <Step label="Ready" state="todo">
-          <Typography sx={{ fontSize: 12.5, color: color.textTertiary }}>
-            Waits for the engine to accept requests.
-          </Typography>
-        </Step>
+        {steps ? (
+          <>
+            <StepsStrip steps={steps} />
+            <Typography sx={{ fontSize: 12.5, color: color.textSecondary, marginTop: 1 }}>
+              Started {since} ago.
+            </Typography>
+          </>
+        ) : (
+          <>
+            <Step
+              label={task.operation === 'reload' ? 'Unloading, then loading with the new settings' : 'Loading'}
+              state="current"
+            >
+              <LinearProgress
+                sx={{ margin: '8px 0 4px', height: 6, borderRadius: 3 }}
+                aria-label="Waiting for the node"
+              />
+              <Typography sx={{ fontSize: 12.5, color: color.textSecondary }}>
+                Started {since} ago. The node reports when the model is ready or failed.
+              </Typography>
+            </Step>
+            <Step label="Ready" state="todo">
+              <Typography sx={{ fontSize: 12.5, color: color.textTertiary }}>
+                Waits for the engine to accept requests.
+              </Typography>
+            </Step>
+          </>
+        )}
         {error && (
           <Typography sx={{ fontSize: 12.5, color: color.warning }}>
             {error instanceof ApiError && error.status === 404
@@ -178,6 +275,33 @@ export function TaskPanel({
       >
         {task.error || 'The node gave no reason.'}
       </Box>
+      {tail && (
+        <>
+          <Typography sx={{ fontSize: 12, fontWeight: 600, color: color.textSecondary, margin: '12px 0 6px' }}>
+            Engine log, last lines
+          </Typography>
+          <Box
+            component="pre"
+            tabIndex={0}
+            aria-label="Engine log, last lines"
+            sx={{
+              margin: 0,
+              padding: '12px 14px',
+              borderRadius: '10px',
+              backgroundColor: color.codeBg,
+              color: color.codeText,
+              fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+              fontSize: 12,
+              lineHeight: '18px',
+              whiteSpace: 'pre',
+              maxHeight: 220,
+              overflow: 'auto',
+            }}
+          >
+            {tail}
+          </Box>
+        </>
+      )}
       <Stack direction="row" gap={1} flexWrap="wrap" sx={{ marginTop: 2 }}>
         {revertable && onRevert && (
           <Button variant="contained" onClick={onRevert} disabled={reverting}>

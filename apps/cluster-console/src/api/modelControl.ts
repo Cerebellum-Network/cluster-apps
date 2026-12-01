@@ -33,6 +33,28 @@ export interface NodeGpus {
   gpus: NodeGpu[];
 }
 
+/** Weights fetched so far; present only while downloading. `percent` is 0 to 100. */
+export interface DownloadProgress {
+  bytes_done: number;
+  bytes_total: number;
+  percent: number;
+}
+
+export type LoadPhase = 'downloading' | 'loading' | 'ready' | 'error';
+
+/**
+ * Where a model is in its load, as the node reports it (ddc-node PR #1607).
+ * Every field is optional: an older node sends none of them.
+ */
+export interface LoadProgress {
+  phase?: LoadPhase;
+  /** RFC 3339. */
+  phase_started_at?: string;
+  progress?: DownloadProgress;
+  /** Up to 8 lines the engine wrote before a failed load. */
+  engine_log_tail?: string;
+}
+
 export interface LastWorking {
   device_ids: string[] | null;
   /** Null: the node did not report them then. */
@@ -40,7 +62,7 @@ export interface LastWorking {
   recorded_at: string;
 }
 
-export interface ModelSettings {
+export interface ModelSettings extends LoadProgress {
   node_id: string;
   node_status: 'online' | 'offline';
   last_seen: string;
@@ -60,7 +82,7 @@ export interface ModelSettings {
 
 export type TaskStatus = 'loading' | 'completed' | 'failed';
 
-export interface ModelTask {
+export interface ModelTask extends LoadProgress {
   task_id: string;
   node_id: string;
   model: string;
