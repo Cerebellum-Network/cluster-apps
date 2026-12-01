@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { ApiError, ConsoleApi, query } from './client';
-import { signIn, toHex } from './signIn';
+import { isNoRole, signIn, toHex } from './signIn';
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -142,5 +142,13 @@ describe('signIn in one step', () => {
     expect(needsClick(new Error('x'))).toBe(false);
     expect(walletMessage({ code: 'user-cancelled' })).toBe('Sign-in was cancelled in the wallet.');
     expect(walletMessage(new Error('x'))).toBeNull();
+  });
+});
+
+describe('isNoRole', () => {
+  it('is true only for the backend refusing a wallet with no role', () => {
+    expect(isNoRole(new ApiError(403, 'no_role', 'no role'))).toBe(true);
+    expect(isNoRole(new ApiError(403, 'manager_only', 'managers only'))).toBe(false);
+    expect(isNoRole(new Error('no_role'))).toBe(false);
   });
 });
