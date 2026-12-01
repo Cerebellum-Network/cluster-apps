@@ -3,6 +3,7 @@ import { Link, useLocation } from 'react-router-dom';
 import { Box, Stack, Typography } from '@cluster-apps/ui';
 import { ToggleButton, ToggleButtonGroup } from '@mui/material';
 
+import type { CloudHost } from '~/api/cloud';
 import type { FleetView, InferenceHistory } from '~/api/metricsTypes';
 import type { DACView, InferenceView, ModelOnNode, NodesView } from '~/api/types';
 import { QuotaBar, SERIES, TimeChart } from '~/components/charts';
@@ -27,6 +28,10 @@ import {
 } from '~/components/ui';
 import { ago, bytes, compact, num, percent, plural, shortKey } from '~/format';
 import { useView } from '~/hooks/useView';
+import { AddHostButton } from '~/cloud/AddHostButton';
+import { HostLine } from '~/cloud/HostLine';
+import { hostStatusWords, hostTone, mergeHosts, preloadWords, providerName } from '~/cloud/hosts';
+import { useCloud } from '~/cloud/useCloud';
 import { InstanceActions } from '~/modelControl/InstanceActions';
 import { LoadModelButton } from '~/modelControl/LoadModelButton';
 import { nodeFromSearch, settingsUrl } from '~/modelControl/location';
@@ -79,9 +84,11 @@ export function Inference() {
   const hosts = useMemo(() => (nv.data ? poolHosts(nv.data.items) : null), [nv.data]);
   const pool = useMemo(() => (hosts ? poolCapacity(hosts) : null), [hosts]);
   const cards = useMemo(() => (hosts ? capacityByCard(hosts) : []), [hosts]);
+  const cloud = useCloud();
   const nodes = useMemo(
-    () => (nv.data || fv.data ? nodeRows(nv.data?.items ?? [], fv.data?.inference ?? []) : null),
-    [nv.data, fv.data],
+    () =>
+      nv.data || fv.data ? mergeHosts(nodeRows(nv.data?.items ?? [], fv.data?.inference ?? []), cloud.hosts) : null,
+    [nv.data, fv.data, cloud.hosts],
   );
 
   // A load, reload or unload changed what the nodes report: read it again, and the usage figures that follow it.
@@ -89,6 +96,11 @@ export function Inference() {
     nv.refresh();
     fv.refresh();
     iv.refresh();
+  };
+  // A host was started, extended or stopped: read the hosts, and the nodes that follow them.
+  const refreshHosts = () => {
+    cloud.refresh();
+    refreshNodes();
   };
 
   const stale = hv.loading && hist !== hv.data;
@@ -101,7 +113,7 @@ export function Inference() {
         title="Inference"
         subtitle="Whether the models keep up: requests at once against capacity, refusals and GPU units served, then each inference node and model."
         updatedAt={iv.updatedAt ?? hv.updatedAt}
-        onRefresh={() => [iv, hv, dv, fv, nv].forEach((x) => x.refresh())}
+        onRefresh={() => [iv, hv, dv, fv, nv, cloud].forEach((x) => x.refresh())}
         refreshing={iv.loading || hv.loading}
         actions={
           <PeriodToggle
@@ -199,6 +211,7 @@ export function Inference() {
 
           <Panel
             flush
+            actions={cloud.config && <AddHostButton config={cloud.config} onStarted={refreshHosts} />}
             title="Inference nodes"
             subtitle="Each host with its GPU cards, the models it runs and the GPUs they hold. A loaded model holds its GPUs even when idle. Open a node for its GPUs."
           >
@@ -214,20 +227,31 @@ export function Inference() {
                 rowKey={(r) => r.key}
                 empty="No node reports an inference module."
                 columns={[
-                  { label: 'Node', render: (r) => <NodeName r={r} /> },
-                  { label: 'Provider', render: (r) => r.provider ?? <Quiet>Not reported</Quiet> },
+                  {
+                    label: 'Node',
+                    width: 280,
+                    render: (r) => <NodeName r={r} cloud={cloud} onHostChanged={refreshHosts} />,
+                  },
+                  {
+                    label: 'Provider',
+                    render: (r) =>
+                      r.provider ??
+                      (r.cloud ? providerName(cloud.config?.providers, r.cloud.provider) : <Quiet>Not reported</Quiet>),
+                  },
                   {
                     label: 'GPU cards',
                     render: (r) =>
                       r.cards || (r.remote ? <Quiet>No GPU · remote API</Quiet> : <Quiet>No GPU reported</Quiet>),
                   },
-                  { label: 'Status', render: (r) => <UpStatus up={r.up} /> },
+                  { label: 'Status', render: (r) => <NodeStatus r={r} /> },
                   { label: 'Model instances', width: 260, render: (r, open) => <Instances r={r} open={open} /> },
                   { label: 'GPU utilisation', render: (r) => <Utilisation r={r} /> },
                   { label: 'VRAM', width: 300, render: (r) => <Vram gpus={r.gpus} /> },
                 ]}
                 openKey={rowToOpen(nodes, openNode)}
-                detail={(r) => <NodeDetail r={r} onChanged={refreshNodes} />}
+                detail={(r) =>
+                  r.pending && r.cloud ? <PendingHost h={r.cloud} /> : <NodeDetail r={r} onChanged={refreshNodes} />
+                }
               />
             )}
           </Panel>
@@ -439,12 +463,57 @@ function cardHolding(c: CardCapacity): string {
   return c.unknown > 0 ? `${line} (+${num(c.unknown, 0)} not reported)` : line;
 }
 
-function NodeName({ r }: { r: NodeRow }) {
+function NodeName({
+  r,
+  cloud,
+  onHostChanged,
+}: {
+  r: NodeRow;
+  cloud: ReturnType<typeof useCloud>;
+  onHostChanged: () => void;
+}) {
   return (
     <Box>
       <Typography sx={{ fontSize: 13, fontWeight: 600, whiteSpace: 'nowrap' }}>{r.name}</Typography>
       {r.sub && <Mono title={r.sub}>{shortKey(r.sub, 8, 6)}</Mono>}
+      {r.cloud && (
+        <Box sx={{ marginTop: '6px' }}>
+          <HostLine
+            host={r.cloud}
+            providerName={providerName(cloud.config?.providers, r.cloud.provider)}
+            joined={!r.pending}
+            inColumns={r.pending}
+            now={cloud.now}
+            onChanged={onHostChanged}
+          />
+        </Box>
+      )}
     </Box>
+  );
+}
+
+/** A pending cloud host has no node to read yet: the provider's status stands in for Up or Down. */
+function NodeStatus({ r }: { r: NodeRow }) {
+  if (r.pending && r.cloud) return <Status tone={hostTone(r.cloud, false)}>{hostStatusWords(r.cloud, false)}</Status>;
+  return <UpStatus up={r.up} />;
+}
+
+/** An opened pending host: what was ordered, until its node reports. */
+function PendingHost({ h }: { h: CloudHost }) {
+  return (
+    <Stack spacing={1}>
+      <Typography sx={text.secondary}>
+        This host has not reported to the cluster yet. It joins this table when its node does.
+      </Typography>
+      <Facts
+        items={[
+          ['Machine', h.label],
+          ['Started', ago(h.created_at)],
+          ['Endpoint', h.endpoint ?? '—'],
+          ['Model to preload', preloadWords(h.preload)],
+        ]}
+      />
+    </Stack>
   );
 }
 
