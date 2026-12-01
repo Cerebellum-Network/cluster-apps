@@ -36,6 +36,7 @@ import {
   poolGrid,
   poolHosts,
   type CardCapacity,
+  type GridModel,
   type PoolHost,
 } from './gpuPool';
 import { aligned, joinModels, lastKnown, missingLine, nowLoad, peakOf, sumKnown, type ModelRow } from './serviceMath';
@@ -158,31 +159,35 @@ export function Inference() {
                   >
                     <RowsTable
                       rows={[
-                        ...grid.models.map((m) => ({ key: m.name, label: m.name, cells: m.cells })),
-                        { key: '', label: 'Free', cells: grid.free },
+                        ...grid.models.map((m): GridRow => ({ key: m.key, free: false, model: m, cells: m.cells })),
+                        { key: 'free', free: true, model: null, cells: grid.free },
                       ]}
-                      rowKey={(r) => r.key || 'free'}
+                      rowKey={(r) => r.key}
                       empty="No node reports an inference module."
                       columns={[
                         {
                           label: 'Model',
+                          sticky: true,
                           render: (r) => (
-                            <Typography sx={{ fontSize: 13, fontWeight: 600, whiteSpace: 'nowrap' }}>
-                              {r.label}
-                            </Typography>
+                            <Box sx={{ whiteSpace: 'nowrap' }}>
+                              <Typography sx={{ fontSize: 13, fontWeight: 600 }}>{r.model?.name ?? 'Free'}</Typography>
+                              {r.model?.ambiguous && (
+                                <Typography sx={text.caption}>
+                                  bucket {r.model.bucket} · {r.model.version}
+                                </Typography>
+                              )}
+                            </Box>
                           ),
                         },
                         ...hosts.map((h, i) => ({
                           label: <HostHead h={h} />,
-                          render: (r: { key: string; cells: (string[] | null)[] }) => (
-                            <GpuCell ids={r.cells[i]} free={r.key === ''} />
-                          ),
+                          render: (r: GridRow) => <GpuCell ids={r.cells[i]} free={r.free} host={h} />,
                         })),
                       ]}
                     />
                   </Panel>
                   {pool.unknown > 0 && (
-                    <NotYet why="A host whose inference runtime is older does not report which GPUs a model holds, so its GPUs are neither counted as holding nor as free.">
+                    <NotYet why="A host that is not healthy, or whose inference runtime is older and does not report which GPUs a model holds, has its GPUs counted neither as holding nor as free.">
                       which GPUs hold a model on {pool.unknown} {pool.unknown === 1 ? 'GPU' : 'GPUs'} of hosts that do
                       not report it.
                     </NotYet>
@@ -318,7 +323,7 @@ export function Inference() {
                         g.metrics ? (
                           <PerGpu
                             node={g.metrics}
-                            render={(gpu, i) => `GPU ${i + 1}: ${percent(gpu.utilization, 1)}`}
+                            render={(gpu, i) => `GPU ${g.pool?.gpus[i]?.id ?? i}: ${percent(gpu.utilization, 1)}`}
                           />
                         ) : (
                           <Quiet>No reading</Quiet>
@@ -354,7 +359,7 @@ export function Inference() {
                       items={[
                         ['Last reading', ago(g.metrics?.last_seen ?? null)],
                         ...(g.metrics?.gpus ?? []).map((gpu, i): [string, ReactNode] => [
-                          `GPU ${i + 1}`,
+                          `GPU ${g.pool?.gpus[i]?.id ?? i}`,
                           <Mono key={gpu.id}>{gpu.id}</Mono>,
                         ]),
                       ]}
@@ -527,59 +532,87 @@ const Quiet = ({ children }: { children: ReactNode }) => <Typography sx={text.ca
 /** GPUs holding a model against free, across the pool, then per card. */
 function PoolFigures({ pool, cards }: { pool: ReturnType<typeof poolCapacity>; cards: CardCapacity[] }) {
   const known = pool.holding + pool.free;
+  const unknown = pool.unknown > 0 ? `${num(pool.unknown, 0)} not reported` : '';
   return (
     <Figures columns={2}>
       <Figure
         label="GPUs holding a model"
-        value={pool.total === 0 ? '—' : `${num(pool.holding, 0)} of ${num(pool.total, 0)}`}
+        value={pool.total === 0 ? '—' : known === 0 ? 'Not reported' : `${num(pool.holding, 0)} of ${num(known, 0)}`}
         sub={
           pool.total === 0
             ? 'No host reports a GPU.'
-            : cardLines(cards, (c) => (c.unknown > 0 ? 'not reported' : `${num(c.holding, 0)} of ${num(c.total, 0)}`))
+            : [unknown, cardLines(cards, (c) => cardHolding(c))].filter(Boolean).join(' · ')
         }
       >
-        {pool.total > 0 && known > 0 && (
-          <Meter value={pool.holding} max={pool.total} label="GPUs holding a model of all GPUs in the pool" />
+        {known > 0 && (
+          <Meter plain value={pool.holding} max={known} label="GPUs holding a model of the reported GPUs" />
         )}
       </Figure>
       <Figure
         label="Free GPUs"
-        value={pool.total === 0 ? '—' : num(pool.free, 0)}
+        value={pool.total === 0 || known === 0 ? '—' : num(pool.free, 0)}
         sub={
           pool.total === 0
             ? undefined
-            : pool.free === 0
-              ? 'None free now.'
-              : cardLines(
-                  cards.filter((c) => c.free > 0),
-                  (c) => num(c.free, 0),
-                )
+            : known === 0
+              ? `${num(pool.unknown, 0)} not reported`
+              : pool.free === 0
+                ? pool.unknown > 0
+                  ? `None free among the reported · ${unknown}`
+                  : 'None free now.'
+                : [
+                    cardLines(
+                      cards.filter((c) => c.free > 0),
+                      (c) => num(c.free, 0),
+                    ),
+                    unknown,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')
         }
       />
     </Figures>
   );
 }
 
-/** One entry per card: "H100 80GB 10 of 12"; a card whose hosts do not say what they hold is "not reported", never 0. */
+/** "3 of 4", with the GPUs the card's hosts do not report beside it, never as 0. */
+function cardHolding(c: CardCapacity): string {
+  const known = c.holding + c.free;
+  if (known === 0) return 'not reported';
+  const line = `${num(c.holding, 0)} of ${num(known, 0)}`;
+  return c.unknown > 0 ? `${line} (+${num(c.unknown, 0)} not reported)` : line;
+}
+
+/** One entry per card: "H100 80GB 10 of 12". */
 function cardLines(cards: CardCapacity[], line: (c: CardCapacity) => string): string {
   return cards.map((c) => `${c.card ?? 'Unnamed card'} ${line(c)}`).join(' · ');
 }
 
+interface GridRow {
+  key: string;
+  free: boolean;
+  model: GridModel | null;
+  cells: (string[] | null)[];
+}
+
 function HostHead({ h }: { h: PoolHost }) {
   return (
-    <Box sx={{ minWidth: 110 }}>
+    <Box sx={{ minWidth: 110, maxWidth: 220 }}>
       <Box sx={{ fontWeight: 600, color: color.text, textTransform: 'none', letterSpacing: 0 }}>{h.host}</Box>
-      <Box component="span" sx={{ display: 'block', fontWeight: 400, textTransform: 'none', letterSpacing: 0 }}>
-        {[cardsLine(h), h.provider].filter(Boolean).join(' · ') || 'No GPU reported'}
+      <Box
+        component="span"
+        sx={{ display: 'block', fontWeight: 400, textTransform: 'none', letterSpacing: 0, whiteSpace: 'normal' }}
+      >
+        {[h.healthy ? '' : 'not healthy', cardsLine(h) || 'No GPU', h.provider].filter(Boolean).join(' · ')}
       </Box>
     </Box>
   );
 }
 
-/** The GPUs of one host for one row: their numbers, "—" for none, "Not reported" when the host does not say. */
-function GpuCell({ ids, free }: { ids: string[] | null; free: boolean }) {
-  if (ids === null) return <Quiet>Not reported</Quiet>;
-  if (ids.length === 0) return <Box sx={{ color: color.textTertiary }}>—</Box>;
+/** The GPUs of one host for one row: their numbers, "—" for none, and why a host that does not say, does not. */
+function GpuCell({ ids, free, host }: { ids: string[] | null; free: boolean; host: PoolHost }) {
+  if (ids === null) return <Quiet>{host.healthy ? 'Not reported' : 'Not healthy'}</Quiet>;
+  if (ids.length === 0) return <Box sx={{ color: color.textTertiary }}>{host.gpus.length === 0 ? 'No GPU' : '—'}</Box>;
   return (
     <Stack direction="row" spacing={0.75} alignItems="center" component="span">
       <Status tone={free ? 'success' : 'primary'}>GPU {gpuIds(ids)}</Status>

@@ -8,7 +8,10 @@ import type { NodeView } from '~/api/types';
  * "not known": its GPUs are neither counted as holding nor as free.
  */
 
-/** Model states that keep GPU memory; a model in error holds none. */
+/**
+ * Model states that keep GPU memory. A model in error holds none. A pending
+ * model is queued and has not been placed on a GPU yet, so it holds none.
+ */
 const HOLDING = new Set(['loading', 'ready', 'unloading']);
 
 export interface PoolGpu {
@@ -18,6 +21,8 @@ export interface PoolGpu {
   vramTotalBytes: number;
   /** Models holding this GPU; null when the host does not report where its models run. */
   models: string[] | null;
+  /** The same models as bucket/name/version keys, for telling apart one name in two buckets. */
+  modelKeys: string[] | null;
 }
 
 export interface PoolHost {
@@ -27,8 +32,22 @@ export interface PoolHost {
   provider: string | null;
   healthy: boolean;
   gpus: PoolGpu[];
-  /** True when every model on the host says which GPUs it holds. */
+  /** The models holding GPU memory on this host, whether or not it says which GPUs. */
+  models: PoolModel[];
+  /**
+   * True when the host can say what each of its GPUs holds: it is healthy and
+   * every loaded model names its GPUs, or it has no GPU at all. A host that
+   * is not healthy, or whose runtime is older, is not known.
+   */
   known: boolean;
+}
+
+export interface PoolModel {
+  /** bucket/name/version, the key the Inference page joins models by. */
+  key: string;
+  name: string;
+  bucket: string;
+  version: string;
 }
 
 /** "NVIDIA H100 80GB HBM3" -> "H100 80GB"; a name it cannot shorten is kept whole. */
@@ -43,6 +62,8 @@ export function cardLabel(model: string | null | undefined): string | null {
   return short || raw;
 }
 
+const modelKey = (m: { bucket: string; name: string; version: string }) => `${m.bucket}/${m.name}/${m.version}`;
+
 const holds = (status: string) => HOLDING.has(status);
 
 /** The GPU hosts: every node that reports an inference module, by name. */
@@ -52,16 +73,21 @@ export function poolHosts(nodes: readonly NodeView[]): PoolHost[] {
     const inf = n.inference;
     if (!inf) continue;
     const loaded = inf.models.filter((m) => holds(m.status));
+    // A loaded model sits on at least one GPU, so an empty list is as
+    // unreported as a missing one. Idle hosts need no ids to be known.
+    const named = loaded.every((m) => Array.isArray(m.device_ids) && m.device_ids.length > 0);
     const known =
-      loaded.every((m) => Array.isArray(m.device_ids)) &&
-      (loaded.length === 0 || inf.devices.every((d) => !!d.device_id));
+      n.healthy &&
+      (inf.devices.length === 0 || (named && (loaded.length === 0 || inf.devices.every((d) => !!d.device_id))));
     const gpus = inf.devices.map((d, i): PoolGpu => {
-      const id = d.device_id ?? `${i}`;
+      const id = d.device_id || `${i}`;
+      const onGpu = known ? loaded.filter((m) => m.device_ids?.includes(id)) : null;
       return {
         id,
         card: cardLabel(d.model),
         vramTotalBytes: d.vram_total_bytes,
-        models: known ? loaded.filter((m) => m.device_ids?.includes(id)).map((m) => m.name) : null,
+        models: onGpu?.map((m) => m.name) ?? null,
+        modelKeys: onGpu?.map(modelKey) ?? null,
       };
     });
     hosts.push({
@@ -70,6 +96,7 @@ export function poolHosts(nodes: readonly NodeView[]): PoolHost[] {
       provider: inf.provider || null,
       healthy: n.healthy,
       gpus,
+      models: loaded.map((m) => ({ key: modelKey(m), name: m.name, bucket: m.bucket, version: m.version })),
       known,
     });
   }
@@ -120,8 +147,17 @@ export function capacityByCard(hosts: readonly PoolHost[]): CardCapacity[] {
 }
 
 export interface GridModel {
+  key: string;
   name: string;
-  /** Per host (same order as the hosts): the GPU ids holding it, or null when that host does not say. */
+  bucket: string;
+  version: string;
+  /** True when another row has the same name, so the row needs its bucket and version to be told apart. */
+  ambiguous: boolean;
+  /**
+   * Per host (same order as the hosts): the GPU ids holding it, [] when the
+   * host does not serve it or has no GPU, null when the host serves it but
+   * does not say which GPUs.
+   */
   cells: (string[] | null)[];
 }
 
@@ -131,14 +167,21 @@ export interface PoolGrid {
   free: (string[] | null)[];
 }
 
-/** Models down, hosts across. A model a host does not list has an empty cell. */
+/** Models down, hosts across. Rows are bucket, name and version, from what the hosts load. */
 export function poolGrid(hosts: readonly PoolHost[]): PoolGrid {
-  const names = new Set<string>();
-  for (const h of hosts) for (const g of h.gpus) for (const m of g.models ?? []) names.add(m);
-  const models = [...names].sort().map(
-    (name): GridModel => ({
-      name,
-      cells: hosts.map((h) => (h.known ? h.gpus.filter((g) => g.models?.includes(name)).map((g) => g.id) : null)),
+  const byKey = new Map<string, PoolModel>();
+  for (const h of hosts) for (const m of h.models) byKey.set(m.key, m);
+  const rows = [...byKey.values()].sort((a, b) => a.name.localeCompare(b.name) || a.key.localeCompare(b.key));
+  const names = new Map<string, number>();
+  for (const m of rows) names.set(m.name, (names.get(m.name) ?? 0) + 1);
+  const models = rows.map(
+    (m): GridModel => ({
+      ...m,
+      ambiguous: (names.get(m.name) ?? 0) > 1,
+      cells: hosts.map((h) => {
+        if (!h.models.some((x) => x.key === m.key)) return [];
+        return h.known ? h.gpus.filter((g) => g.modelKeys?.includes(m.key)).map((g) => g.id) : null;
+      }),
     }),
   );
   return {
