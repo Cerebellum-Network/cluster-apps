@@ -125,7 +125,10 @@ export function pricePerMillionOf(manifest: ModelManifest | null): PerMillionPri
   if (!p || (p.inputCost == null && p.outputCost == null)) return null;
   const noun = `1M ${p.unit || 'unit'}s`;
   if (p.inputCost != null && p.outputCost != null) {
-    return { amount: `${price(p.inputCost * MILLION)} / ${price(p.outputCost * MILLION)}`, note: `per ${noun} in / out` };
+    return {
+      amount: `${price(p.inputCost * MILLION)} / ${price(p.outputCost * MILLION)}`,
+      note: `per ${noun} in / out`,
+    };
   }
   const only = p.inputCost ?? p.outputCost ?? 0;
   return { amount: price(only * MILLION), note: `per ${noun}` };
@@ -268,7 +271,10 @@ export function latestPerModel(models: GatewayModel[]): GatewayModel[] {
   for (const m of models) {
     const key = `${m.bucket}/${m.name}`;
     const cur = best.get(key);
-    if (!cur) { best.set(key, m); continue; }
+    if (!cur) {
+      best.set(key, m);
+      continue;
+    }
     const curUp = cur.available ? 1 : 0;
     const mUp = m.available ? 1 : 0;
     if (mUp > curUp || (mUp === curUp && compareVersions(m.version, cur.version) > 0)) best.set(key, m);

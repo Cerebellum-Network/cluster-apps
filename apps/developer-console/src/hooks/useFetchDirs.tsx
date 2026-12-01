@@ -50,7 +50,11 @@ export const useFetchDirs = (buckets: Bucket[], storage: BucketStorage): UseFetc
         // sentinel so the row still renders, and leave the bucket un-fetched so a
         // refetch retries it.
         Reporting.error(e);
-        return { dirs: [{ bucketId: name, isPublic: bucket.isPublic, name: '', cid: '', size: 0 }], index: 0, ok: false };
+        return {
+          dirs: [{ bucketId: name, isPublic: bucket.isPublic, name: '', cid: '', size: 0 }],
+          index: 0,
+          ok: false,
+        };
       }
     },
     [storage],

@@ -41,7 +41,20 @@ export const color = {
  * Series colours for charts by model, in rank order (most used first), the
  * same in every chart and table; `chartOther` is the folded "Other" series.
  */
-export const chartPalette = ['#5b2bc9', '#2f7fd8', '#1f9e8f', '#e3892b', '#c2417a', '#8a6d00', '#9b7be8', '#3bb3a2', '#b4410c', '#5d7a99', '#6f8f1f', '#d95f8e'] as const;
+export const chartPalette = [
+  '#5b2bc9',
+  '#2f7fd8',
+  '#1f9e8f',
+  '#e3892b',
+  '#c2417a',
+  '#8a6d00',
+  '#9b7be8',
+  '#3bb3a2',
+  '#b4410c',
+  '#5d7a99',
+  '#6f8f1f',
+  '#d95f8e',
+] as const;
 export const chartOther = '#c9c5d3';
 
 export const text = {

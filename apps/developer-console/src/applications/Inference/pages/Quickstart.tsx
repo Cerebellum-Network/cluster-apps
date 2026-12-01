@@ -138,7 +138,9 @@ function StepTitle({ no, title, done }: { no: number; title: string; done?: bool
   return (
     <Stack direction="row" spacing={1.5} alignItems="center" marginBottom="12px">
       <StepNo>{done ? '✓' : no}</StepNo>
-      <Typography component="h3" sx={text.title}>{title}</Typography>
+      <Typography component="h3" sx={text.title}>
+        {title}
+      </Typography>
     </Stack>
   );
 }
@@ -422,7 +424,9 @@ export const QuickstartDialog = ({ open, onClose }: { open: boolean; onClose: ()
   <Dialog open={open} onClose={onClose} maxWidth="md" fullWidth scroll="paper">
     <DialogTitle sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2 }}>
       <Box>
-        <Typography component="span" display="block" sx={text.title}>Get started</Typography>
+        <Typography component="span" display="block" sx={text.title}>
+          Get started
+        </Typography>
         <Typography component="span" display="block" sx={{ ...text.secondary, fontWeight: 400 }}>
           Create a key, copy it, and call a model from your laptop or app.
         </Typography>

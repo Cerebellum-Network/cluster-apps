@@ -1,24 +1,30 @@
 import { describe, it, expect } from 'vitest';
 
-import {
-  toSeries,
-  nameOf,
-  chunkRange,
-  mergeSeries,
-  RANGE_QUERY_MAX_MS,
-} from './metricsApi';
+import { toSeries, nameOf, chunkRange, mergeSeries, RANGE_QUERY_MAX_MS } from './metricsApi';
 
 describe('toSeries', () => {
   it('parses a range result, epoch seconds → ms', () => {
     const body = {
       data: {
         result: [
-          { metric: { model: 'glm-5.3' }, values: [[1700000000, '1'], [1700000900, '2']] },
+          {
+            metric: { model: 'glm-5.3' },
+            values: [
+              [1700000000, '1'],
+              [1700000900, '2'],
+            ],
+          },
         ],
       },
     };
     expect(toSeries(body)).toEqual([
-      { labels: { model: 'glm-5.3' }, points: [[1700000000000, 1], [1700000900000, 2]] },
+      {
+        labels: { model: 'glm-5.3' },
+        points: [
+          [1700000000000, 1],
+          [1700000900000, 2],
+        ],
+      },
     ]);
   });
 
@@ -71,7 +77,11 @@ describe('mergeSeries', () => {
     const merged = mergeSeries([a, b]);
     const glm = merged.find((s) => s.labels.model === 'glm')!;
     // repeated t=2 keeps the last chunk's sample; points time-ordered
-    expect(glm.points).toEqual([[1, 1], [2, 9], [3, 3]]);
+    expect(glm.points).toEqual([
+      [1, 1],
+      [2, 9],
+      [3, 3],
+    ]);
     expect(merged.find((s) => s.labels.model === 'par')!.points).toEqual([[1, 5]]);
   });
 });

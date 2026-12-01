@@ -3,6 +3,7 @@ import { observer } from 'mobx-react-lite';
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
 
 import { AnalyticsId } from '@cluster-apps/analytics';
+import { ErrorBoundary } from '@cluster-apps/reporting';
 import { Application } from '~/applications';
 import { HomeLayout, Navigation } from '~/components';
 import { useAccountStore } from '~/hooks';
@@ -34,7 +35,14 @@ const Home = ({ apps }: HomeProps) => {
   const gate = homeGate(session);
   if (gate === 'wait' || (gate === 'app' && !account.isReady())) {
     return (
-      <Box height="100vh" display="flex" justifyContent="center" alignItems="center" role="progressbar" aria-label="Signing you in">
+      <Box
+        height="100vh"
+        display="flex"
+        justifyContent="center"
+        alignItems="center"
+        role="progressbar"
+        aria-label="Signing you in"
+      >
         <Loading />
       </Box>
     );
@@ -56,7 +64,17 @@ const Home = ({ apps }: HomeProps) => {
         </Stack>
       }
     >
-      <Outlet />
+      {/* A page that throws while rendering (a run's output is the agent's) loses only itself, and resets on navigation. */}
+      <ErrorBoundary
+        key={location.pathname}
+        fallback={
+          <Box p={4} role="alert">
+            This page could not be shown. Go back, or pick another page from the menu.
+          </Box>
+        }
+      >
+        <Outlet />
+      </ErrorBoundary>
     </HomeLayout>
   );
 };

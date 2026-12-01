@@ -62,8 +62,7 @@ const tourDescriptors: TourDescriptor[] = [
     steps: initialTourSteps,
     name: 'initialTourSteps',
     initialStep: 'account',
-    condition: (account: Account) =>
-      account.isReady() && (account.balance ?? 0) === 0 && (account.deposit ?? 0) === 0,
+    condition: (account: Account) => account.isReady() && (account.balance ?? 0) === 0 && (account.deposit ?? 0) === 0,
     renderCondition: () => elementsRendered.initialScreen && elementsRendered.createBucketScreen,
     firstTour: true,
   },

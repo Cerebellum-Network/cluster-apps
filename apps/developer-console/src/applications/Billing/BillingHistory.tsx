@@ -43,7 +43,10 @@ export function BillingHistory({ payments, loading }: { payments: Payment[] | nu
       <Table
         size="small"
         // Inside a padded card: the outer columns line up with the card title.
-        sx={{ '& .MuiTableCell-root:first-of-type': { paddingLeft: 0 }, '& .MuiTableCell-root:last-of-type': { paddingRight: 0 } }}
+        sx={{
+          '& .MuiTableCell-root:first-of-type': { paddingLeft: 0 },
+          '& .MuiTableCell-root:last-of-type': { paddingRight: 0 },
+        }}
       >
         <TableHead>
           <TableRow>
@@ -75,7 +78,13 @@ export function BillingHistory({ payments, loading }: { payments: Payment[] | nu
           <Typography variant="caption" color="text.secondary" flex={1}>
             {current * PAGE + 1}–{current * PAGE + shown.length} of {rows.length}
           </Typography>
-          <Button size="small" variant="outlined" color="secondary" disabled={current === 0} onClick={() => setPage(current - 1)}>
+          <Button
+            size="small"
+            variant="outlined"
+            color="secondary"
+            disabled={current === 0}
+            onClick={() => setPage(current - 1)}
+          >
             Prev
           </Button>
           <Button

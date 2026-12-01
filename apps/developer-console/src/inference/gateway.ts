@@ -74,7 +74,9 @@ export async function listModels(): Promise<GatewayModel[]> {
  */
 export async function getModelManifest(bucket: number, name: string, version: string): Promise<ModelManifest | null> {
   try {
-    const res = await fetch(`${config.modelsCdnUrl}/${bucket}/models/${name}/${version}/model.json`, { cache: 'no-store' });
+    const res = await fetch(`${config.modelsCdnUrl}/${bucket}/models/${name}/${version}/model.json`, {
+      cache: 'no-store',
+    });
     if (!res.ok) return null;
     return (await res.json()) as ModelManifest;
   } catch {

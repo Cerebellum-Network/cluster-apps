@@ -47,7 +47,14 @@ export function UpgradeNotice({ refused, limit }: { refused: number; limit: numb
             Upgrade plan
           </Button>
           <ComingSoon />
-          <Button size="small" variant="text" component="a" href={DISCORD_LINK} target="_blank" rel="noopener noreferrer">
+          <Button
+            size="small"
+            variant="text"
+            component="a"
+            href={DISCORD_LINK}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
             Talk to us
           </Button>
         </Stack>
@@ -62,7 +69,15 @@ export function UpgradeNotice({ refused, limit }: { refused: number; limit: numb
 /** No usage in the period: what to do next. */
 export function EmptyUsage() {
   return (
-    <Box sx={{ border: `1px dashed ${color.border}`, borderRadius: '16px', padding: '56px 24px', textAlign: 'center', backgroundColor: color.surface }}>
+    <Box
+      sx={{
+        border: `1px dashed ${color.border}`,
+        borderRadius: '16px',
+        padding: '56px 24px',
+        textAlign: 'center',
+        backgroundColor: color.surface,
+      }}
+    >
       <Typography sx={{ ...text.title, marginBottom: '6px' }}>No usage yet</Typography>
       <Typography sx={{ ...text.secondary, marginBottom: '20px' }}>
         Make your first call with an API key and it shows up here, by model, within a minute or two.
@@ -81,7 +96,13 @@ const chipSx = {
   color: color.primaryDark,
   backgroundColor: color.primaryTint,
   '& .MuiChip-label': { paddingLeft: '10px', paddingRight: '6px' },
-  '& .MuiChip-deleteIcon': { fontSize: 16, color: color.primaryDark, opacity: 0.7, marginRight: '6px', '&:hover': { color: color.primaryDark, opacity: 1 } },
+  '& .MuiChip-deleteIcon': {
+    fontSize: 16,
+    color: color.primaryDark,
+    opacity: 0.7,
+    marginRight: '6px',
+    '&:hover': { color: color.primaryDark, opacity: 1 },
+  },
 } as const;
 
 /** One applied filter: "Type: Chat ×". */
@@ -103,7 +124,13 @@ function FilterChip({ field, value, onRemove }: { field: string; value: string; 
 }
 
 /** "Filter" (model or type) and the chips of what the page is narrowed to. */
-function FilterBar({ models, kinds, filter, onFilter, colorOf }: {
+function FilterBar({
+  models,
+  kinds,
+  filter,
+  onFilter,
+  colorOf,
+}: {
   models: string[];
   kinds: string[];
   filter: UsageFilter;
@@ -140,21 +167,40 @@ function FilterBar({ models, kinds, filter, onFilter, colorOf }: {
       <Menu anchorEl={anchor} open={!!anchor} onClose={() => setAnchor(null)}>
         <ListSubheader sx={{ ...text.label, lineHeight: '28px' }}>Model</ListSubheader>
         {models.map((m) =>
-          item(`m:${m}`, filter.models.includes(m), () => pick({ ...filter, models: toggle(filter.models, m) }), (
+          item(
+            `m:${m}`,
+            filter.models.includes(m),
+            () => pick({ ...filter, models: toggle(filter.models, m) }),
             <>
-              <Box aria-hidden component="span" sx={{ width: 10, height: 10, borderRadius: '2px', backgroundColor: colorOf(m), flexShrink: 0 }} />
+              <Box
+                aria-hidden
+                component="span"
+                sx={{ width: 10, height: 10, borderRadius: '2px', backgroundColor: colorOf(m), flexShrink: 0 }}
+              />
               {m}
-            </>
-          )),
+            </>,
+          ),
         )}
         <ListSubheader sx={{ ...text.label, lineHeight: '28px' }}>Type</ListSubheader>
-        {kinds.map((k) => item(`k:${k}`, filter.kinds.includes(k), () => pick({ ...filter, kinds: toggle(filter.kinds, k) }), k))}
+        {kinds.map((k) =>
+          item(`k:${k}`, filter.kinds.includes(k), () => pick({ ...filter, kinds: toggle(filter.kinds, k) }), k),
+        )}
       </Menu>
       {filter.kinds.map((k) => (
-        <FilterChip key={`k:${k}`} field="Type" value={k} onRemove={() => onFilter({ ...filter, kinds: toggle(filter.kinds, k) })} />
+        <FilterChip
+          key={`k:${k}`}
+          field="Type"
+          value={k}
+          onRemove={() => onFilter({ ...filter, kinds: toggle(filter.kinds, k) })}
+        />
       ))}
       {filter.models.map((m) => (
-        <FilterChip key={`m:${m}`} field="Model" value={m} onRemove={() => onFilter({ ...filter, models: toggle(filter.models, m) })} />
+        <FilterChip
+          key={`m:${m}`}
+          field="Model"
+          value={m}
+          onRemove={() => onFilter({ ...filter, models: toggle(filter.models, m) })}
+        />
       ))}
       {active && (
         <Button size="small" variant="text" onClick={() => onFilter(NO_FILTER)}>
@@ -166,7 +212,13 @@ function FilterBar({ models, kinds, filter, onFilter, colorOf }: {
 }
 
 /** The page body for one window's data: notice, filter, tiles, two charts, the models table. */
-const UsageView = ({ data, preset, gatewayKey, onAuthError, kindOf = () => 'Model' }: {
+const UsageView = ({
+  data,
+  preset,
+  gatewayKey,
+  onAuthError,
+  kindOf = () => 'Model',
+}: {
   data: UsageData;
   preset: UsagePreset;
   gatewayKey: string;
@@ -196,7 +248,12 @@ const UsageView = ({ data, preset, gatewayKey, onAuthError, kindOf = () => 'Mode
       shown,
       tiles: usageTiles(rows, data.reads.prev, shown),
       gpu: stackSeries(only(all.gpu.byModel), only(data.reads.gpu), all.colorOf, all.gpu.startsMs.length),
-      requests: stackSeries(only(all.requests.byModel), only(data.reads.requests), all.colorOf, all.requests.startsMs.length),
+      requests: stackSeries(
+        only(all.requests.byModel),
+        only(data.reads.requests),
+        all.colorOf,
+        all.requests.startsMs.length,
+      ),
     };
   }, [all, data, filter, kindOf]);
 
@@ -206,15 +263,40 @@ const UsageView = ({ data, preset, gatewayKey, onAuthError, kindOf = () => 'Mode
   const kinds = [...new Set(models.map(kindOf))].sort();
   const sub = `per ${stepPhrase(data.window.barMs)}, by model`;
   const inScope = all.rows.filter((r) => view.shown(r.model)).map((r) => r.model);
-  const scope = filter.models.length + filter.kinds.length === 0 ? 'All models' : inScope.length === 1 ? inScope[0] : `${inScope.length} models`;
+  const scope =
+    filter.models.length + filter.kinds.length === 0
+      ? 'All models'
+      : inScope.length === 1
+        ? inScope[0]
+        : `${inScope.length} models`;
   return (
     <Stack spacing="16px">
       {all.notice && <UpgradeNotice refused={all.notice.refused} limit={all.notice.limit} />}
       <FilterBar models={models} kinds={kinds} filter={filter} onFilter={setFilter} colorOf={all.colorOf} />
       <UsageTiles tiles={view.tiles} prevLabel={PREVIOUS_LABEL[preset]} scope={scope} />
-      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', lg: 'repeat(2, minmax(0, 1fr))' }, gap: '16px' }}>
-        <UsageChart title="GPU units" sub={sub} startsMs={all.gpu.startsMs} barMs={data.window.barMs} series={view.gpu} format={gpuWords} />
-        <UsageChart title="Requests" sub={sub} startsMs={all.requests.startsMs} barMs={data.window.barMs} series={view.requests} format={fmtCount} />
+      <Box
+        sx={{
+          display: 'grid',
+          gridTemplateColumns: { xs: 'minmax(0, 1fr)', lg: 'repeat(2, minmax(0, 1fr))' },
+          gap: '16px',
+        }}
+      >
+        <UsageChart
+          title="GPU units"
+          sub={sub}
+          startsMs={all.gpu.startsMs}
+          barMs={data.window.barMs}
+          series={view.gpu}
+          format={gpuWords}
+        />
+        <UsageChart
+          title="Requests"
+          sub={sub}
+          startsMs={all.requests.startsMs}
+          barMs={data.window.barMs}
+          series={view.requests}
+          format={fmtCount}
+        />
       </Box>
       <UsageModelsTable
         rows={all.rows}

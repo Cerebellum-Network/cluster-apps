@@ -1,7 +1,16 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 
 import { usd, usdBalance, money, signedMoney, monthLabel, brandName, runway } from './format';
-import { kpis, services, burnPerDay, billSections, balanceBox, monthFunding, paymentStatus, paymentsToCsv } from './model';
+import {
+  kpis,
+  services,
+  burnPerDay,
+  billSections,
+  balanceBox,
+  monthFunding,
+  paymentStatus,
+  paymentsToCsv,
+} from './model';
 import type { Bills, Rates, Payment } from './api';
 import { ApiError, isUnconfirmed, paymentApi, toCents, type BillingAuth, type CardSummary } from './api';
 import { cardReturnStatus, cardSignature } from './checkout';
@@ -70,14 +79,28 @@ const emptyBills: Bills = {
 const bills: Bills = {
   account: 'abc',
   as_of: '2026-11-13T00:00:00Z',
-  current_month: { month: '2026-11', month_to_date_usd: '12.00', forecast_usd: '30.00', days_covered: 12, days_in_month: 30 },
+  current_month: {
+    month: '2026-11',
+    month_to_date_usd: '12.00',
+    forecast_usd: '30.00',
+    days_covered: 12,
+    days_in_month: 30,
+  },
   months: [
     {
       month: '2026-11',
       status: 'estimated',
       eras: 12,
       lines: { compute_usd: '6', storage_usd: '3', transfer_usd: '2', put_usd: '0.5', get_usd: '0.5' },
-      usage: { stored_byte_months: '0', transferred_bytes: '0', put_requests: '0', get_requests: '0', cpu_units: '0', ram_units: '0', gpu_units: '0' },
+      usage: {
+        stored_byte_months: '0',
+        transferred_bytes: '0',
+        put_requests: '0',
+        get_requests: '0',
+        cpu_units: '0',
+        ram_units: '0',
+        gpu_units: '0',
+      },
       total_usd: '12.00',
     },
     {
@@ -85,7 +108,15 @@ const bills: Bills = {
       status: 'settled',
       eras: 31,
       lines: { compute_usd: '20', storage_usd: '5', transfer_usd: '4', put_usd: '0.5', get_usd: '0.5' },
-      usage: { stored_byte_months: '0', transferred_bytes: '0', put_requests: '0', get_requests: '0', cpu_units: '0', ram_units: '0', gpu_units: '0' },
+      usage: {
+        stored_byte_months: '0',
+        transferred_bytes: '0',
+        put_requests: '0',
+        get_requests: '0',
+        cpu_units: '0',
+        ram_units: '0',
+        gpu_units: '0',
+      },
       total_usd: '30.00',
     },
   ],
@@ -161,7 +192,13 @@ const pay = (over: Partial<Payment>): Payment => ({
 const payments: Payment[] = [
   pay({ id: '5', kind: 'topup_auto', amount_cents: 500, created_at: '2026-11-20T00:00:00Z' }),
   pay({ id: '4', kind: 'credit', amount_cents: 300, created_at: '2026-11-18T00:00:00Z' }),
-  pay({ id: '3', status: 'failed', failure: 'insufficient_funds', amount_cents: 9900, created_at: '2026-11-10T00:00:00Z' }),
+  pay({
+    id: '3',
+    status: 'failed',
+    failure: 'insufficient_funds',
+    amount_cents: 9900,
+    created_at: '2026-11-10T00:00:00Z',
+  }),
   pay({ id: '2', kind: 'plan_fee', amount_cents: 2000, created_at: '2026-11-06T00:00:00Z' }),
   pay({ id: '1', kind: 'topup_checkout', amount_cents: 1000, created_at: '2026-11-05T00:00:00Z' }),
   pay({ id: '0', amount_cents: 700, created_at: '2026-10-31T23:59:59Z' }),
@@ -230,7 +267,7 @@ describe('payment-service client', () => {
           method: init?.method ?? 'GET',
           auth: h.get('Authorization'),
           key: h.get('Idempotency-Key'),
-          body: typeof init?.body === 'string' ? JSON.parse(init.body) : init?.body ?? null,
+          body: typeof init?.body === 'string' ? JSON.parse(init.body) : (init?.body ?? null),
         });
         const [status, body] = answers.shift() ?? [500, {}];
         return new Response(JSON.stringify(body), { status });
@@ -257,15 +294,27 @@ describe('payment-service client', () => {
   });
 
   it('a second 401 is the answer, not a loop', async () => {
-    respond([401, { error: { code: 'unauthorized', message: 'no' } }], [401, { error: { code: 'unauthorized', message: 'still no' } }]);
-    await expect(paymentApi(auth(), BASE).account(ACCT)).rejects.toMatchObject({ status: 401, code: 'unauthorized', message: 'still no' });
+    respond(
+      [401, { error: { code: 'unauthorized', message: 'no' } }],
+      [401, { error: { code: 'unauthorized', message: 'still no' } }],
+    );
+    await expect(paymentApi(auth(), BASE).account(ACCT)).rejects.toMatchObject({
+      status: 401,
+      code: 'unauthorized',
+      message: 'still no',
+    });
     expect(seen).toHaveLength(2);
   });
 
   it('a token the wallet will not mint is a definite refusal, and nothing is sent', async () => {
     respond();
-    const broken: BillingAuth = { getToken: () => Promise.reject(new Error('popup')), refresh: () => Promise.reject(new Error('popup')) };
-    const e = await paymentApi(broken, BASE).topUp(ACCT, 100, false, 'k').catch((x) => x);
+    const broken: BillingAuth = {
+      getToken: () => Promise.reject(new Error('popup')),
+      refresh: () => Promise.reject(new Error('popup')),
+    };
+    const e = await paymentApi(broken, BASE)
+      .topUp(ACCT, 100, false, 'k')
+      .catch((x) => x);
     expect(e).toMatchObject({ status: 401, code: 'unauthorized' });
     expect(isUnconfirmed(e)).toBe(false);
     expect(seen).toHaveLength(0);
@@ -303,14 +352,17 @@ describe('payment-service client', () => {
     );
     const got = await paymentApi(auth(), BASE).payments(ACCT);
     expect(got.map((p) => p.id)).toEqual(['a', 'b', 'c']);
-    expect(seen.map((s) => s.url)).toEqual([`${BASE}/v1/accounts/${ACCT}/payments`, `${BASE}/v1/accounts/${ACCT}/payments?cursor=c%2F1%2B`]);
+    expect(seen.map((s) => s.url)).toEqual([
+      `${BASE}/v1/accounts/${ACCT}/payments`,
+      `${BASE}/v1/accounts/${ACCT}/payments?cursor=c%2F1%2B`,
+    ]);
 
     respond([200, { payments: [pay({ id: 'a' }), pay({ id: 'b' })], next_cursor: 'more' }]);
     expect((await paymentApi(auth(), BASE).payments(ACCT, 2)).length).toBe(2);
     expect(seen).toHaveLength(1);
   });
 
-  it('top-up sends integer cents, new_card only when asked, and the caller\'s key', async () => {
+  it("top-up sends integer cents, new_card only when asked, and the caller's key", async () => {
     respond([200, pay({})], [200, pay({})]);
     const api = paymentApi(auth(), BASE);
     await api.topUp(ACCT, toCents(25), false, 'k1');
