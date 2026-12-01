@@ -6,7 +6,6 @@ import type { ModelOnNode, NodeView } from '~/api/types';
 import {
   gpuUse,
   instanceLine,
-  isInstance,
   meanUtilisation,
   modelControls,
   nodeRows,
@@ -16,7 +15,7 @@ import {
   vramTotals,
   type GpuRow,
 } from './inferenceNodes';
-import { joinModels, mergeNodes } from './serviceMath';
+import { isInstance, joinModels, mergeNodes } from './serviceMath';
 
 const dev = (device_id: string, used = 0) => ({
   device_id,

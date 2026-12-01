@@ -283,6 +283,28 @@ describe('inference', () => {
     expect(rows[2]).toMatchObject({ ceiling: null, inFlight: null, nodes: [] });
   });
 
+  it('counts only the nodes where the model is an instance, never its pending catalogue entries', () => {
+    const on = (node: string, status: string): ModelView['nodes'][number] => ({
+      node,
+      host: `${node}:8000`,
+      healthy: true,
+      status,
+      ceiling: null,
+      in_flight: null,
+      queue: null,
+    });
+    // two nodes serve it; the other 32 list it in their bucket catalogue as pending
+    const catalogue = Array.from({ length: 32 }, (_, i) => on(`idle-${i}`, 'pending'));
+    const rows = joinModels(
+      [model('emotion-english', 4, 0, 1, { nodes: [on('a', 'ready'), on('b', 'loading'), ...catalogue] })],
+      null,
+    );
+    expect(rows[0].nodes?.map((n) => n.node)).toEqual(['a', 'b']);
+    // all pending: nothing serves it
+    const none = joinModels([model('parakeet', 0, 0, 1, { nodes: catalogue })], null);
+    expect(none[0].nodes).toEqual([]);
+  });
+
   it('keeps history rows with nodes unknown when the models now could not be read', () => {
     const rows = joinModels(null, [
       { model: 'glm', capacity: 24, peak_in_flight: 5, refused_model_full: 0, refused_customer_limit: 0, gpu_units: 1 },
