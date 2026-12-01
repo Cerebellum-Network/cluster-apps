@@ -1,7 +1,7 @@
 import { useCallback, useRef, useState } from 'react';
 import { useWalletConnect, type ConnectedWallet } from '@cef-ai/wallet-react';
 
-import { needsClick, signIn, walletMessage } from '~/api/signIn';
+import { isNoRole, needsClick, signIn, walletMessage } from '~/api/signIn';
 import { config } from '~/config';
 
 import { describeError, useSession } from './SessionProvider';
@@ -35,6 +35,8 @@ export function useWalletSignIn() {
   });
   const [phase, setPhase] = useState<SignInPhase>('idle');
   const [error, setError] = useState<string | null>(null);
+  /** The key of a wallet the backend refused for having no role, so the person can send it to the manager. */
+  const [deniedKey, setDeniedKey] = useState<string | null>(null);
   const pending = useRef<ConnectedWallet | null>(null);
   const resumed = w.wallet ? normalize(w.wallet.publicKeyHex) : null;
 
@@ -53,6 +55,7 @@ export function useWalletSignIn() {
         }
         pending.current = null;
         setPhase('idle');
+        setDeniedKey(isNoRole(e) ? normalize(cw.publicKeyHex) : null);
         setError(walletMessage(e) ?? describeError(e));
       }
     },
@@ -62,6 +65,7 @@ export function useWalletSignIn() {
   /** The one button: connect if needed, then sign. */
   const start = useCallback(() => {
     setError(null);
+    setDeniedKey(null);
     if (w.wallet) {
       void sign(w.wallet);
       return;
@@ -82,6 +86,7 @@ export function useWalletSignIn() {
 
   const useAnother = useCallback(() => {
     setError(null);
+    setDeniedKey(null);
     setPhase('idle');
     pending.current = null;
     void w.logout().catch(() => {});
@@ -94,6 +99,7 @@ export function useWalletSignIn() {
     phase,
     busy: phase !== 'idle' && phase !== 'needs-click',
     error: error ?? session.error,
+    deniedKey,
     start,
     resume,
     useAnother,
