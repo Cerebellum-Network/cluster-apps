@@ -194,6 +194,19 @@ export function hostTone(
 export const providerName = (providers: readonly CloudProvider[] | undefined, id: string): string =>
   providers?.find((p) => p.id === id)?.name ?? id;
 
+/**
+ * The provider of an Inference nodes row, as a person reads it: the display
+ * name from `GET /cloud` for the id the node reports ("verda" -> "Verda") or
+ * the cloud host's own provider; the id when the config has no such provider.
+ */
+export function rowProviderName(
+  providers: readonly CloudProvider[] | undefined,
+  row: { provider: string | null; cloud?: Pick<CloudHost, 'provider'> | null },
+): string | null {
+  const id = row.provider ?? row.cloud?.provider ?? null;
+  return id === null ? null : providerName(providers, id);
+}
+
 /** "1 × H100 · 80 GB", the offer's cards as the Inference nodes table words them. */
 export const offerCards = (o: Pick<CloudOffer, 'gpu' | 'gpu_count' | 'vram_gb'>) =>
   `${o.gpu_count} × ${o.gpu} ${o.vram_gb}GB`;

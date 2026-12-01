@@ -24,7 +24,7 @@ import {
   hostStatusWords,
   hostTone,
   onDemandOffer,
-  providerName,
+  rowProviderName,
   statusChip,
   tierChip,
   timeLeftMs,
@@ -90,7 +90,7 @@ function Chip({
 /** The Provider cell: the provider's name and, for a cloud host, one chip with its tier and rate. */
 export function ProviderCell({ r, cloud }: { r: NodeRow; cloud: Cloud }) {
   const h = r.cloud;
-  const name = r.provider ?? (h ? providerName(cloud.config?.providers, h.provider) : null);
+  const name = rowProviderName(cloud.config?.providers, r);
   return (
     <Box>
       <Typography sx={{ fontSize: 13 }}>
