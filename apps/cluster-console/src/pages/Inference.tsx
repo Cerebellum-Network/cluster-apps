@@ -35,6 +35,7 @@ import { capacityByCard, poolCapacity, poolHosts, type CardCapacity } from './gp
 import {
   gpuName,
   instanceLine,
+  instanceState,
   meanUtilisation,
   modelControls,
   nodeRows,
@@ -596,7 +597,7 @@ function GpuCard({ g }: { g: GpuRow }) {
   const holders =
     g.holders === null
       ? null
-      : g.holders.map((h) => `${h.ambiguous ? `${h.name} ${h.version}` : h.name} · ${stateWords(h.status)}`);
+      : g.holders.map((h) => `${h.ambiguous ? `${h.name} ${h.version}` : h.name} · ${instanceState(h)}`);
   return (
     <Box sx={{ border: hairline, borderRadius: '10px', padding: '10px 12px', backgroundColor: color.surface }}>
       <Stack direction="row" justifyContent="space-between" alignItems="baseline">

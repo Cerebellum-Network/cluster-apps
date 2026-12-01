@@ -1,5 +1,8 @@
 import type { InferenceNodeMetrics } from '~/api/metricsTypes';
+import type { LoadProgress } from '~/api/modelControl';
 import type { InferenceModel, NodeView } from '~/api/types';
+
+import { phaseWords } from '~/modelControl/progress';
 
 import { cardsLine, gpuIds, metricsFor, poolHosts, type PoolHost } from './gpuPool';
 import { sumKnown } from './serviceMath';
@@ -17,6 +20,8 @@ export interface Instance {
   bucket: string;
   version: string;
   status: string;
+  /** Phase and download progress while it loads, when the node reports them. */
+  load: LoadProgress;
   /** The GPU ids it holds; null when the node does not say. */
   gpuIds: string[] | null;
   /** True when the node has the same name twice (another bucket or version), so the line adds both. */
@@ -90,6 +95,7 @@ function instances(n: NodeView, host: PoolHost): Instance[] {
       bucket: m.bucket,
       version: m.version,
       status: m.status,
+      load: { phase: m.phase, phase_started_at: m.phase_started_at, progress: m.progress },
       // A host that cannot say what each GPU holds does not say it per model either.
       gpuIds: host.known || ids ? ids : null,
       ambiguous: (names.get(m.name) ?? 0) > 1,
@@ -165,12 +171,17 @@ export function nodeRows(nodes: readonly NodeView[], metrics: readonly Inference
 const HOLDING = new Set(['loading', 'ready', 'unloading']);
 const holdsMemory = (status: string) => HOLDING.has(status);
 
+/** An instance's state in words: the load phase while it loads (when reported), else its status. */
+export function instanceState(i: Pick<Instance, 'status' | 'load'>): string {
+  return phaseWords(i.load) ?? stateWords(i.status);
+}
+
 /** A model instance as name, state and GPUs: "GPUs not reported" when the node does not say, none for a remote host or a model not placed yet. */
 export function instanceLine(i: Instance, gpuHost: boolean): { name: string; state: string; gpus: string | null } {
   const name = i.ambiguous ? `${i.name} ${i.version}` : i.name;
-  if (!gpuHost) return { name, state: stateWords(i.status), gpus: null };
+  if (!gpuHost) return { name, state: instanceState(i), gpus: null };
   const gpus = i.gpuIds ? `GPU ${gpuIds(i.gpuIds)}` : holdsMemory(i.status) ? 'GPUs not reported' : null;
-  return { name, state: stateWords(i.status), gpus };
+  return { name, state: instanceState(i), gpus };
 }
 
 /** "GPU 0" for the id the runtime gives the GPU. */
