@@ -24,13 +24,12 @@ import {
   RowsTable,
   Status,
   text,
-  UpStatus,
 } from '~/components/ui';
 import { ago, bytes, compact, num, percent, plural, shortKey } from '~/format';
 import { useView } from '~/hooks/useView';
 import { AddHostButton } from '~/cloud/AddHostButton';
-import { HostLine } from '~/cloud/HostLine';
-import { hostErrorLines, hostStatusWords, hostTone, mergeHosts, preloadWords, providerName } from '~/cloud/hosts';
+import { Dim, HostActions, HostNoticeToast, ProviderCell, StatusCell, isStoppedRow } from '~/cloud/HostCells';
+import { hostAddress, hostErrorLines, mergeHosts, minutesWords, money, preloadWords } from '~/cloud/hosts';
 import { useCloud } from '~/cloud/useCloud';
 import { InstanceActions } from '~/modelControl/InstanceActions';
 import { LoadModelButton } from '~/modelControl/LoadModelButton';
@@ -211,7 +210,16 @@ export function Inference() {
 
           <Panel
             flush
-            actions={cloud.config && <AddHostButton config={cloud.config} onStarted={refreshHosts} />}
+            actions={
+              cloud.config && (
+                <AddHostButton
+                  config={cloud.config}
+                  onStarted={refreshHosts}
+                  open={cloud.addOpen}
+                  onOpenChange={cloud.setAddOpen}
+                />
+              )
+            }
             title="Inference nodes"
             subtitle="Each host with its GPU cards, the models it runs and the GPUs they hold. A loaded model holds its GPUs even when idle. Open a node for its GPUs."
           >
@@ -235,27 +243,76 @@ export function Inference() {
                   {
                     label: 'Node',
                     width: 280,
-                    render: (r) => <NodeName r={r} cloud={cloud} onHostChanged={refreshHosts} />,
+                    render: (r) => (
+                      <Dim on={isStoppedRow(r)}>
+                        <NodeName r={r} />
+                      </Dim>
+                    ),
                   },
                   {
                     label: 'Provider',
-                    render: (r) =>
-                      r.provider ??
-                      (r.cloud ? providerName(cloud.config?.providers, r.cloud.provider) : <Quiet>Not reported</Quiet>),
+                    render: (r) => (
+                      <Dim on={isStoppedRow(r)}>
+                        <ProviderCell r={r} cloud={cloud} />
+                      </Dim>
+                    ),
                   },
                   {
                     label: 'GPU cards',
-                    render: (r) =>
-                      r.cards || (r.remote ? <Quiet>No GPU · remote API</Quiet> : <Quiet>No GPU reported</Quiet>),
+                    render: (r) => (
+                      <Dim on={isStoppedRow(r)}>
+                        {r.cards ? (
+                          <Box sx={{ whiteSpace: r.cloud ? 'nowrap' : undefined }}>{r.cards}</Box>
+                        ) : r.remote ? (
+                          <Quiet>No GPU · remote API</Quiet>
+                        ) : (
+                          <Quiet>No GPU reported</Quiet>
+                        )}
+                      </Dim>
+                    ),
                   },
-                  { label: 'Status', render: (r) => <NodeStatus r={r} /> },
-                  { label: 'Model instances', width: 260, render: (r, open) => <Instances r={r} open={open} /> },
-                  { label: 'GPU utilisation', render: (r) => <Utilisation r={r} /> },
-                  { label: 'VRAM', width: 300, render: (r) => <Vram gpus={r.gpus} /> },
+                  { label: 'Status', render: (r) => <StatusCell r={r} cloud={cloud} /> },
+                  {
+                    label: 'Model instances',
+                    width: 260,
+                    render: (r, open) => (
+                      <Dim on={isStoppedRow(r)}>
+                        <Instances r={r} open={open} />
+                      </Dim>
+                    ),
+                  },
+                  {
+                    label: 'GPU utilisation',
+                    render: (r) => (
+                      <Dim on={isStoppedRow(r)}>{isStoppedRow(r) ? <Quiet>—</Quiet> : <Utilisation r={r} />}</Dim>
+                    ),
+                  },
+                  {
+                    label: 'VRAM',
+                    width: 300,
+                    render: (r) => (
+                      <Dim on={isStoppedRow(r)}>{isStoppedRow(r) ? <Quiet>—</Quiet> : <Vram gpus={r.gpus} />}</Dim>
+                    ),
+                  },
+                  {
+                    label: (
+                      <Box component="span" sx={VISUALLY_HIDDEN}>
+                        Actions
+                      </Box>
+                    ),
+                    width: 124,
+                    render: (r) => <HostActions r={r} cloud={cloud} onChanged={refreshHosts} />,
+                  },
                 ]}
                 openKey={rowToOpen(nodes, openNode)}
                 detail={(r) =>
-                  r.pending && r.cloud ? <PendingHost h={r.cloud} /> : <NodeDetail r={r} onChanged={refreshNodes} />
+                  r.cloud?.status === 'stopped' && r.pending ? (
+                    <StoppedHost h={r.cloud} />
+                  ) : r.pending && r.cloud ? (
+                    <PendingHost h={r.cloud} />
+                  ) : (
+                    <NodeDetail r={r} onChanged={refreshNodes} />
+                  )
                 }
               />
             )}
@@ -312,6 +369,7 @@ export function Inference() {
           </Stack>
         </Stack>
       )}
+      <HostNoticeToast cloud={cloud} onChanged={refreshHosts} />
     </>
   );
 }
@@ -344,6 +402,15 @@ function Load({ r }: { r: ModelRow }) {
     </Stack>
   );
 }
+
+const VISUALLY_HIDDEN = {
+  position: 'absolute',
+  width: 1,
+  height: 1,
+  overflow: 'hidden',
+  clip: 'rect(0 0 0 0)',
+  whiteSpace: 'nowrap',
+} as const;
 
 const NODE_GRID = {
   display: 'grid',
@@ -468,39 +535,16 @@ function cardHolding(c: CardCapacity): string {
   return c.unknown > 0 ? `${line} (+${num(c.unknown, 0)} not reported)` : line;
 }
 
-function NodeName({
-  r,
-  cloud,
-  onHostChanged,
-}: {
-  r: NodeRow;
-  cloud: ReturnType<typeof useCloud>;
-  onHostChanged: () => void;
-}) {
+function NodeName({ r }: { r: NodeRow }) {
+  // A cloud host shows its public IP like other nodes show their key.
+  const address = r.cloud && !r.sub ? hostAddress(r.cloud) : null;
   return (
     <Box>
       <Typography sx={{ fontSize: 13, fontWeight: 600, whiteSpace: 'nowrap' }}>{r.name}</Typography>
       {r.sub && <Mono title={r.sub}>{shortKey(r.sub, 8, 6)}</Mono>}
-      {r.cloud && (
-        <Box sx={{ marginTop: '6px' }}>
-          <HostLine
-            host={r.cloud}
-            providerName={providerName(cloud.config?.providers, r.cloud.provider)}
-            joined={!r.pending}
-            inColumns={r.pending}
-            now={cloud.now}
-            onChanged={onHostChanged}
-          />
-        </Box>
-      )}
+      {address && <Mono>{address}</Mono>}
     </Box>
   );
-}
-
-/** A pending cloud host has no node to read yet: the provider's status stands in for Up or Down. */
-function NodeStatus({ r }: { r: NodeRow }) {
-  if (r.pending && r.cloud) return <Status tone={hostTone(r.cloud, false)}>{hostStatusWords(r.cloud, false)}</Status>;
-  return <UpStatus up={r.up} />;
 }
 
 /** An opened pending host: what was ordered, until its node reports. */
@@ -522,11 +566,48 @@ function PendingHost({ h }: { h: CloudHost }) {
   );
 }
 
+/** An opened stopped host: what it was and what it cost, until it starts again. */
+function StoppedHost({ h }: { h: CloudHost }) {
+  return (
+    <Stack spacing={1}>
+      <Typography sx={text.secondary}>
+        This host is stopped and does not bill for its GPUs. Its weights volume is kept; start it again to bring the
+        same node back.
+      </Typography>
+      <Facts
+        items={[
+          ['Machine', h.label],
+          ['Stopped', ago(h.stopped_at)],
+          ['Ran', `${minutesWords(h.ran_minutes)} · ${money(h.total_cost)} in total`],
+          ['Model that was loaded', preloadWords(h.preload)],
+          ['Weights volume', h.volume_id || '—'],
+          ['Node ID', h.node_id ? <Mono title={h.node_id}>{shortKey(h.node_id, 8, 6)}</Mono> : '—'],
+          ...(h.key_released
+            ? ([['Node key', 'Given to another host; starting again may use a different node ID']] as [
+                string,
+                string,
+              ][])
+            : []),
+        ]}
+      />
+    </Stack>
+  );
+}
+
 /**
  * Each model on the node with its state and the GPUs it holds. An open row
  * lists them in its detail (with Settings and Unload), so this cell then steps aside.
  */
 function Instances({ r, open }: { r: NodeRow; open: boolean }) {
+  if (r.cloud?.status === 'stopped') {
+    const loaded = preloadWords(r.cloud.preload);
+    return (
+      <Box>
+        <Quiet>—</Quiet>
+        {loaded !== 'None' && <Typography sx={text.caption}>{loaded} was loaded</Typography>}
+      </Box>
+    );
+  }
   const controls = modelControls(r).show;
   if (open && controls) return null;
   if (r.instances.length === 0) return <Quiet>No model</Quiet>;

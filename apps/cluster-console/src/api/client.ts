@@ -87,6 +87,14 @@ export class ConsoleApi {
     return parse<T>(res);
   }
 
+  async del<T>(path: string): Promise<T> {
+    const headers: Record<string, string> = { Accept: 'application/json' };
+    const t = this.token();
+    if (t) headers.Authorization = `Bearer ${t}`;
+    const res = await this.fetchImpl(`${this.baseUrl}/api/v1${path}`, { method: 'DELETE', headers });
+    return parse<T>(res);
+  }
+
   challenge(account: string) {
     return this.post<Challenge>('/auth/challenge', { account });
   }

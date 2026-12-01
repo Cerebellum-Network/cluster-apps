@@ -8,8 +8,8 @@ export const MINUTE = 60_000;
 export const HOUR = 60 * MINUTE;
 
 /** Milliseconds until the host auto-stops; 0 once past, null when the time is not a date. */
-export function timeLeftMs(expiresAt: string, now: number): number | null {
-  const t = Date.parse(expiresAt);
+export function timeLeftMs(expiresAt: string | null | undefined, now: number): number | null {
+  const t = expiresAt ? Date.parse(expiresAt) : NaN;
   return Number.isNaN(t) ? null : Math.max(0, t - now);
 }
 
@@ -22,6 +22,16 @@ export function formatTimeLeft(ms: number | null): string {
   const h = Math.floor(m / 60);
   return h > 0 ? (m % 60 > 0 ? `${h}h ${m % 60}m` : `${h}h`) : `${m}m`;
 }
+
+/** "51 min", "1 h 05": a span of minutes in the chips of the status cell. */
+export function minutesWords(minutes: number): string {
+  const m = Math.max(0, Math.round(minutes));
+  if (m < 60) return `${m} min`;
+  return `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}`;
+}
+
+/** The auto-stop chip turns to warning under this many minutes, and Extend becomes the primary action. */
+export const LOW_MINUTES = 10;
 
 /** "$1.84": money to the cent; a price under 10 cents shows a third digit so it does not read as zero. */
 export function money(v: number | null | undefined): string {
@@ -65,13 +75,56 @@ export function isTransitional(h: Pick<CloudHost, 'status' | 'node_id'>): boolea
 export const anyTransitional = (hosts: readonly Pick<CloudHost, 'status' | 'node_id'>[] | null | undefined) =>
   !!hosts?.some(isTransitional);
 
-/** Stopped hosts are gone from the table; a failed one stays with its error. */
-export const isShown = (h: Pick<CloudHost, 'status'>) => h.status !== 'stopped';
-
 /** Whether the host can be extended or stopped now. */
 export const canExtend = (h: Pick<CloudHost, 'status'>) =>
   h.status === 'provisioning' || h.status === 'booting' || h.status === 'running';
 export const canStop = (h: Pick<CloudHost, 'status'>) => h.status !== 'stopping' && h.status !== 'stopped';
+/** A stopped host can start again; a stopped or failed one can be removed from the list. */
+export const canStart = (h: Pick<CloudHost, 'status'>) => h.status === 'stopped';
+export const canRemove = (h: Pick<CloudHost, 'status'>) => h.status === 'stopped' || h.status === 'failed';
+
+/** The pricing tier of an offer: Verda's spot offers end in ":spot", every other offer is on-demand. */
+export const isSpot = (offerId: string) => offerId.endsWith(':spot');
+
+/** "Spot · $14.23/h": the tier and the rate, the chip under the provider's name. */
+export const tierChip = (h: Pick<CloudHost, 'offer_id' | 'price_per_hour'>) =>
+  `${isSpot(h.offer_id) ? 'Spot' : 'On-demand'} · ${money(h.price_per_hour)}/h`;
+
+/** The on-demand offer of the host's own provider to start a spot host on, or null when it is on-demand already or the provider does not offer it. */
+export function onDemandOffer(
+  providers: readonly CloudProvider[] | undefined,
+  h: Pick<CloudHost, 'provider' | 'offer_id'>,
+): CloudOffer | null {
+  if (!isSpot(h.offer_id)) return null;
+  const id = h.offer_id.slice(0, -':spot'.length);
+  return providers?.find((p) => p.id === h.provider)?.offers.find((o) => o.id === id) ?? null;
+}
+
+/** The chip under a host's status: time to auto-stop and cost while it runs, what it cost once stopped. */
+export function statusChip(
+  h: Pick<CloudHost, 'status' | 'expires_at' | 'total_cost' | 'cost_so_far' | 'ran_minutes'>,
+  now: number,
+): { text: string; warn: boolean; clock: boolean } | null {
+  if (h.status === 'stopped') {
+    return { text: `Ran ${minutesWords(h.ran_minutes)} · ${money(h.total_cost)}`, warn: false, clock: false };
+  }
+  if (!canExtend(h)) return null;
+  const left = timeLeftMs(h.expires_at, now);
+  const text = `${left === null ? '—' : minutesWords(Math.ceil(left / MINUTE))} · ${money(h.cost_so_far)}`;
+  return { text, warn: left !== null && left < LOW_MINUTES * MINUTE, clock: true };
+}
+
+/** The address under a host's name: its public IP, or what is known while it has none. */
+export function hostAddress(h: Pick<CloudHost, 'endpoint' | 'status'>): string | null {
+  if (h.endpoint) {
+    try {
+      return new URL(h.endpoint).hostname;
+    } catch {
+      return h.endpoint;
+    }
+  }
+  return h.status === 'provisioning' || h.status === 'booting' || h.status === 'running' ? 'Assigning address' : null;
+}
 
 /** The host's status in words; a running host joins the cluster when its node reports. */
 export function hostStatusWords(h: Pick<CloudHost, 'status' | 'node_id'>, joined: boolean): string {
@@ -81,7 +134,7 @@ export function hostStatusWords(h: Pick<CloudHost, 'status' | 'node_id'>, joined
     case 'booting':
       return 'Booting';
     case 'running':
-      return joined ? 'Running' : 'Running, waiting for its node';
+      return joined ? 'Up' : 'Booting';
     case 'stopping':
       return 'Stopping';
     case 'stopped':
@@ -117,10 +170,11 @@ export const offerCards = (o: Pick<CloudOffer, 'gpu' | 'gpu_count' | 'vram_gb'>)
 /**
  * Cloud hosts in the Inference nodes rows. A host whose `node_id` matches a
  * row is merged into it (`cloud`); the rest become pending rows, newest first,
- * on top: they are what a manager just started. Stopped hosts are left out.
+ * on top: they are what a manager just started. A stopped host stays: it is
+ * merged into the row of its node (same node id), or listed like a pending one.
  */
 export function mergeHosts(rows: readonly NodeRow[], hosts: readonly CloudHost[] | null | undefined): NodeRow[] {
-  const shown = (hosts ?? []).filter(isShown);
+  const shown = hosts ?? [];
   const byNode = new Map<string, CloudHost>();
   for (const h of shown) if (h.node_id) byNode.set(h.node_id, h);
   const joined = new Set<string>();
@@ -168,6 +222,20 @@ const CLOUD_CODES: Record<string, { title: string; hint?: string }> = {
   ttl_at_max: { title: 'Already at the longest auto-stop', hint: 'This host cannot be extended further.' },
   offer_not_allowed: { title: 'This machine is not allowed on this cluster', hint: 'Choose another machine.' },
   provider_error: { title: 'The cloud provider returned an error' },
+  no_capacity: {
+    title: 'No capacity right now',
+    hint: 'The provider has no free machine of this kind. Try on-demand, or another provider.',
+  },
+  host_stopped: { title: 'This host is stopped', hint: 'Start it again first.' },
+  host_not_stopped: { title: 'This host is not stopped', hint: 'It is already starting or running.' },
+  host_not_removable: { title: 'Only a stopped or failed host can be removed', hint: 'Stop it first.' },
+  key_released: {
+    title: 'Its node key now belongs to another host',
+    hint: 'This machine cannot start again. Remove it and add a new host.',
+  },
+  key_in_use: { title: 'Its node key is in use by another host', hint: 'Stop that host first.' },
+  offer_locked: { title: 'A stopped machine keeps its shape', hint: 'Start it as it is, or remove it and add a host.' },
+  state_write_failed: { title: 'The backend could not save the host’s state', hint: 'Nothing was changed. Try again.' },
 };
 
 /**
@@ -181,7 +249,7 @@ export function describeCloudError(e: unknown): { title: string; detail?: string
   if (known) return { title: known.title, detail: [known.hint, e.message].filter(Boolean).join(' ') || undefined };
   switch (e.status) {
     case 409:
-      return { title: 'Host limit reached', detail: e.message };
+      return { title: 'The host cannot do that now', detail: e.message };
     case 503:
       return { title: 'The cloud provider is not available', detail: e.message };
     case 400:

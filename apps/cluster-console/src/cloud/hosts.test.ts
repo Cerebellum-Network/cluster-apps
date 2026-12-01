@@ -12,10 +12,17 @@ import {
   offersUnavailable,
   estimateCost,
   formatTimeLeft,
+  canRemove,
+  canStart,
+  hostAddress,
   hostStatusWords,
   initialTtl,
   isTransitional,
   mergeHosts,
+  minutesWords,
+  onDemandOffer,
+  statusChip,
+  tierChip,
   preloadWords,
   money,
   timeLeftMs,
@@ -38,6 +45,11 @@ const host = (o: Partial<CloudHost> = {}): CloudHost => ({
   cost_so_far: 0,
   preload: null,
   error: null,
+  stopped_at: null,
+  ran_minutes: 0,
+  total_cost: 0,
+  volume_id: 'vol-1',
+  key_released: false,
   ...o,
 });
 
@@ -126,9 +138,11 @@ describe('transitional hosts', () => {
     expect(anyTransitional(null)).toBe(false);
     expect(anyTransitional([])).toBe(false);
   });
-  it('says running only once joined', () => {
-    expect(hostStatusWords(host({ status: 'running' }), false)).toMatch(/waiting/);
-    expect(hostStatusWords(host({ status: 'running' }), true)).toBe('Running');
+  it('says Up only once joined, Booting until then', () => {
+    expect(hostStatusWords(host({ status: 'running' }), false)).toBe('Booting');
+    expect(hostStatusWords(host({ status: 'running' }), true)).toBe('Up');
+    expect(hostStatusWords(host({ status: 'stopped' }), false)).toBe('Stopped');
+    expect(hostStatusWords(host({ status: 'failed' }), false)).toBe('Failed');
   });
 });
 
@@ -156,13 +170,19 @@ describe('mergeHosts', () => {
     expect(out[0].pending).toBe(true);
     expect(out).toHaveLength(2);
   });
-  it('leaves stopped hosts out and keeps failed ones with their error', () => {
+  it('keeps stopped hosts listed, and failed ones with their error', () => {
     const out = mergeHosts(
       [],
       [host({ id: 's', status: 'stopped' }), host({ id: 'f', status: 'failed', error: 'no capacity' })],
     );
-    expect(out.map((r) => r.key)).toEqual(['cloud:f']);
-    expect(out[0].cloud?.error).toBe('no capacity');
+    expect(out.map((r) => r.key).sort()).toEqual(['cloud:f', 'cloud:s']);
+    expect(out.find((r) => r.key === 'cloud:f')?.cloud?.error).toBe('no capacity');
+  });
+  it('merges a stopped host into the row of its node, the same row it had while it ran', () => {
+    const out = mergeHosts([row('n1')], [host({ node_id: 'n1', status: 'stopped' })]);
+    expect(out.map((r) => r.key)).toEqual(['n1']);
+    expect(out[0].cloud?.status).toBe('stopped');
+    expect(out[0].pending).toBeUndefined();
   });
   it('does not change the rows it was given', () => {
     const rows = [row('n1')];
@@ -239,5 +259,107 @@ describe('preloadWords', () => {
   it('says None for no models', () => {
     expect(preloadWords(null)).toBe('None');
     expect(preloadWords([])).toBe('None');
+  });
+});
+
+describe('the status chip', () => {
+  const now = Date.parse('2026-12-01T11:09:00Z');
+  it('says time to auto-stop and cost while the host runs, warning under 10 minutes', () => {
+    const run = host({ status: 'running', cost_so_far: 2.14 });
+    expect(statusChip(run, now)).toEqual({ text: '51 min · $2.14', warn: false, clock: true });
+    expect(statusChip(run, Date.parse('2026-12-01T11:51:00Z'))).toMatchObject({ text: '9 min · $2.14', warn: true });
+    expect(statusChip(run, Date.parse('2026-12-01T11:50:00Z'))?.warn).toBe(false);
+  });
+  it('says what a stopped host ran and cost, all runs together', () => {
+    expect(statusChip(host({ status: 'stopped', ran_minutes: 65, total_cost: 15.42, expires_at: null }), now)).toEqual({
+      text: 'Ran 1 h 05 · $15.42',
+      warn: false,
+      clock: false,
+    });
+  });
+  it('has no chip while stopping or failed', () => {
+    expect(statusChip(host({ status: 'stopping' }), now)).toBeNull();
+    expect(statusChip(host({ status: 'failed' }), now)).toBeNull();
+  });
+  it('words minutes', () => {
+    expect(minutesWords(0)).toBe('0 min');
+    expect(minutesWords(59.6)).toBe('1 h 00');
+    expect(minutesWords(125)).toBe('2 h 05');
+  });
+});
+
+describe('what a host can do', () => {
+  it('starts only a stopped host and removes only a stopped or failed one', () => {
+    for (const status of ['provisioning', 'booting', 'running', 'stopping', 'stopped', 'failed'] as const) {
+      expect(canStart({ status })).toBe(status === 'stopped');
+      expect(canRemove({ status })).toBe(status === 'stopped' || status === 'failed');
+    }
+  });
+});
+
+describe('the provider chip and on-demand offer', () => {
+  const providers = [
+    {
+      id: 'verda',
+      name: 'Verda',
+      offers: [
+        {
+          id: '4H200@FIN-03',
+          label: '4 × H200',
+          gpu: 'H200',
+          gpu_count: 4,
+          vram_gb: 141,
+          region: 'FIN-03',
+          price_per_hour: 28.45,
+        },
+        {
+          id: '4H200@FIN-03:spot',
+          label: '4 × H200 spot',
+          gpu: 'H200',
+          gpu_count: 4,
+          vram_gb: 141,
+          region: 'FIN-03',
+          price_per_hour: 14.23,
+        },
+      ],
+    },
+  ];
+  it('names the tier and the rate', () => {
+    expect(tierChip({ offer_id: '4H200@FIN-03:spot', price_per_hour: 14.23 })).toBe('Spot · $14.23/h');
+    expect(tierChip({ offer_id: '4H200@FIN-03', price_per_hour: 28.45 })).toBe('On-demand · $28.45/h');
+  });
+  it('finds the on-demand offer of the same provider for a spot host', () => {
+    expect(onDemandOffer(providers, { provider: 'verda', offer_id: '4H200@FIN-03:spot' })?.id).toBe('4H200@FIN-03');
+  });
+  it('has none for an on-demand host, another provider, or an offer the provider no longer lists', () => {
+    expect(onDemandOffer(providers, { provider: 'verda', offer_id: '4H200@FIN-03' })).toBeNull();
+    expect(onDemandOffer(providers, { provider: 'zettabyte', offer_id: '4H200@FIN-03:spot' })).toBeNull();
+    expect(onDemandOffer(providers, { provider: 'verda', offer_id: '8H100@FIN-03:spot' })).toBeNull();
+  });
+});
+
+describe('hostAddress', () => {
+  it('reads the IP from the endpoint, or says it is being assigned, or nothing once stopped', () => {
+    expect(hostAddress({ endpoint: 'http://198.51.100.40:8000', status: 'running' })).toBe('198.51.100.40');
+    expect(hostAddress({ endpoint: null, status: 'booting' })).toBe('Assigning address');
+    expect(hostAddress({ endpoint: null, status: 'stopped' })).toBeNull();
+  });
+});
+
+describe('the new error codes', () => {
+  it('words no_capacity with the provider message', () => {
+    const e = describeCloudError(new ApiError(409, 'no_capacity', 'Verda has no 4 × H200 spot capacity'));
+    expect(e.title).toBe('No capacity right now');
+    expect(e.detail).toMatch(/Verda has no 4 × H200 spot capacity$/);
+  });
+  it('words each state error', () => {
+    const t = (status: number, code: string) => describeCloudError(new ApiError(status, code, 'm')).title;
+    expect(t(409, 'host_stopped')).toMatch(/stopped/);
+    expect(t(409, 'host_not_stopped')).toMatch(/not stopped/);
+    expect(t(409, 'host_not_removable')).toMatch(/stopped or failed/);
+    expect(t(409, 'key_released')).toMatch(/node key/);
+    expect(t(409, 'key_in_use')).toMatch(/node key/);
+    expect(t(400, 'offer_locked')).toMatch(/keeps its shape/);
+    expect(t(500, 'state_write_failed')).toMatch(/save/);
   });
 });
