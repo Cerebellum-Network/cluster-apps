@@ -78,10 +78,10 @@ function PlanCard({
       <Button
         variant={isPaid(plan) ? 'contained' : 'outlined'}
         color={isPaid(plan) ? 'primary' : 'secondary'}
-        disabled={busy}
+        disabled={busy || plan.sold_out}
         onClick={onChoose}
       >
-        {`Choose ${plan.name}`}
+        {plan.sold_out ? 'Sold out' : `Choose ${plan.name}`}
       </Button>
     </Box>
   );

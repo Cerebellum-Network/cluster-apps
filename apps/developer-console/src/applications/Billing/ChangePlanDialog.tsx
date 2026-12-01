@@ -113,6 +113,13 @@ export function ChangePlanDialog({
         </Button>
       );
     }
+    if (p.sold_out) {
+      return (
+        <Button variant="outlined" color="secondary" fullWidth disabled>
+          Sold out
+        </Button>
+      );
+    }
     // A dearer plan goes through the confirm step (its Checkout, or the
     // difference charged to the card on file); a cheaper paid plan starts on
     // the 1st, like a free one.

@@ -20,6 +20,8 @@ export interface Plan {
   /** Credited to the balance at each month's start. */
   included_cents: number;
   limits: PlanLimits;
+  /** As many accounts are on it as the cluster allows: no account can move onto it now. */
+  sold_out?: boolean;
 }
 
 /** The credits to try the cluster gives (GET /v1/plans `trials`); 0 is none. */

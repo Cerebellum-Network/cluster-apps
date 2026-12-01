@@ -11,6 +11,7 @@ import { useSession } from '~/wallet/session';
 import {
   paymentApi,
   normalizeAccount,
+  ApiError,
   type Account,
   type Payment,
   type PaymentApi,
@@ -143,27 +144,36 @@ export function useProfile(): Loadable<Account | null> {
  * and the wallet's verified email. `register` is an upsert; this fires once per
  * account, and a failure lets a later load retry rather than looping.
  */
-export function useEnsureRegistered(profile: Loadable<Account | null>, onRegistered?: () => void): void {
+export function useEnsureRegistered(
+  profile: Loadable<Account | null>,
+  onRegistered?: () => void,
+): { refused: string | null } {
   const account = useAccount();
   const pubkey = account.account ? normalizeAccount(account.account) : null;
   const { email } = useSession();
   const api = usePaymentApi();
   const registeredFor = useRef<string | null>(null);
+  const [refused, setRefused] = useState<string | null>(null);
   const { settled, error, data, reload } = profile;
   useEffect(() => {
     const terms = billingConfig.termsVersion;
     if (!pubkey || !terms || !shouldRegister({ settled, error, data }, pubkey, terms, registeredFor.current)) return;
     registeredFor.current = pubkey;
+    setRefused(null);
     api.register(pubkey, terms, email).then(
       () => {
         reload();
         onRegistered?.();
       },
-      () => {
+      (e: unknown) => {
         registeredFor.current = null; // deps unchanged → no re-run now; a later reload retries
+        // The cluster takes no new accounts (its default plan is at its cap):
+        // say so, instead of a top-up failing later with not_registered.
+        if (e instanceof ApiError && e.code === 'sold_out') setRefused(SIGNUPS_CLOSED);
       },
     );
   }, [pubkey, settled, error, data, reload, api, email, onRegistered]);
+  return { refused };
 }
 
 /**
@@ -194,6 +204,10 @@ export function usePrices(): Loadable<Prices | null> {
   }, [api, tick]);
   return { ...state, loading: !state.settled, reload };
 }
+
+/** What a refused sign-up (409 sold_out) says. */
+export const SIGNUPS_CLOSED =
+  'This cluster takes no new accounts right now, so billing can’t be set up for this account. Try again later.';
 
 /** The account's payments and credits, newest first. */
 export const usePayments = (): Loadable<Payment[]> => useAccountResource(loadPayments);

@@ -59,7 +59,7 @@ const Billing = () => {
   const plans = usePlans();
   // Register the account on first visit so a top-up doesn't fail with
   // not_registered (#190 follow-up); the account reads again once it is registered.
-  useEnsureRegistered(profile);
+  const registration = useEnsureRegistered(profile);
   const [addOpen, setAddOpen] = useState(false);
   const [planOpen, setPlanOpen] = useState(false);
   const [planNote, setPlanNote] = useState<string | null>(null);
@@ -252,6 +252,7 @@ const Billing = () => {
         </Typography>
       )}
 
+      {registration.refused && <Alert severity="warning">{registration.refused}</Alert>}
       {cardStatus === 'saving' && <Alert severity="info">Card saved, updating…</Alert>}
       {cardStatus === 'updated' && (
         <Alert severity="success" onClose={() => setCardReturn(null)}>
