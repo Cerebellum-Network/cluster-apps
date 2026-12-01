@@ -8,7 +8,15 @@ import { useSearchParams } from 'react-router-dom';
 import { useAccount } from '~/hooks';
 import { PageHeader, Section } from '~/components';
 import { text } from '~/theme/tokens';
-import { useStatements, useProfile, usePayments, usePrices, useEnsureRegistered, usePlans } from '~/billing/useBilling';
+import {
+  useStatements,
+  useProfile,
+  usePayments,
+  usePrices,
+  useEnsureRegistered,
+  usePlans,
+  notifyProfileChanged,
+} from '~/billing/useBilling';
 import { money, num, usdExact, brandName, runway } from '~/billing/format';
 import { balanceUsd, normalizeAccount, newIdempotencyKey, toCents } from '~/billing/api';
 import { cereOf } from '~/billing/model';
@@ -81,7 +89,9 @@ const Billing = () => {
   };
 
   const reloadPayments = () => {
-    profile.reload();
+    // Every profile on screen, not only this page's: the header's plan badge
+    // follows a plan that starts once its fee is paid.
+    notifyProfileChanged();
     payments.reload();
   };
 
@@ -391,7 +401,7 @@ const Billing = () => {
           onChanged={(msg) => {
             closePlan();
             setPlanNote(msg);
-            profile.reload();
+            notifyProfileChanged();
           }}
         />
       )}

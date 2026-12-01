@@ -113,8 +113,27 @@ export const useStatements = (): Loadable<Statement[] | null> => useAccountResou
 /** The active on-chain deposit in USD; null data for an account not registered yet. */
 export const useBalance = (): Loadable<number | null> => useAccountResource(loadBalance);
 
+const PROFILE_CHANGED = 'dc-billing:profile-changed';
+
+/**
+ * Tell every profile on screen (the header's plan badge, the account menu, the
+ * page) that the account changed — a plan moved, a card was saved — so each
+ * reloads; they load apart, so a page's reload alone leaves the header stale.
+ */
+export const notifyProfileChanged = (): void => {
+  window.dispatchEvent(new Event(PROFILE_CHANGED));
+};
+
 /** The payment-service account; null data when it is not registered yet (distinct from "loading"). */
-export const useProfile = (): Loadable<Account | null> => useAccountResource(loadAccount);
+export function useProfile(): Loadable<Account | null> {
+  const r = useAccountResource(loadAccount);
+  const { reload } = r;
+  useEffect(() => {
+    window.addEventListener(PROFILE_CHANGED, reload);
+    return () => window.removeEventListener(PROFILE_CHANGED, reload);
+  }, [reload]);
+  return r;
+}
 
 /**
  * Register the connected account in payment-service the first time it shows up
