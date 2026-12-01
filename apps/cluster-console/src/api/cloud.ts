@@ -20,6 +20,8 @@ export interface CloudProvider {
   id: string;
   name: string;
   offers: CloudOffer[];
+  /** Set when this provider's offers could not be read; `offers` is then empty. */
+  error?: string;
 }
 
 /** `{enabled: false}` alone means the cluster has no cloud hosts: the console hides the feature. */
@@ -59,10 +61,16 @@ export interface StartHostBody {
   preload: { model: ModelRef }[];
 }
 
+/** `errors` maps a provider id to why its hosts could not be listed; its hosts are then absent from `hosts`. */
+export interface CloudHosts {
+  hosts: CloudHost[];
+  errors?: Record<string, string>;
+}
+
 export const getCloud = (api: ConsoleApi, signal?: AbortSignal) => api.get<CloudConfig>('/cloud', undefined, signal);
 
 export const getHosts = (api: ConsoleApi, signal?: AbortSignal) =>
-  api.get<{ hosts: CloudHost[] }>('/cloud/hosts', undefined, signal);
+  api.get<CloudHosts>('/cloud/hosts', undefined, signal);
 
 export const startHost = (api: ConsoleApi, body: StartHostBody) => api.post<CloudHost>('/cloud/hosts', body);
 

@@ -158,9 +158,27 @@ export function mergeHosts(rows: readonly NodeRow[], hosts: readonly CloudHost[]
 export const cloudEnabled = (c: CloudConfig | null | undefined): c is CloudConfig & { enabled: true } =>
   c?.enabled === true;
 
-/** An error from a cloud call, in words: the limit (409) and the provider being down (503) say what to do. */
+/** What each backend error code says and what to do, in words. */
+const CLOUD_CODES: Record<string, { title: string; hint?: string }> = {
+  host_limit: { title: 'Host limit reached', hint: 'Stop a host, or wait for one to expire, then try again.' },
+  no_free_key: {
+    title: 'No node key is free',
+    hint: 'Every key in the pool is on a live host. Stop a host first.',
+  },
+  ttl_at_max: { title: 'Already at the longest auto-stop', hint: 'This host cannot be extended further.' },
+  offer_not_allowed: { title: 'This machine is not allowed on this cluster', hint: 'Choose another machine.' },
+  provider_error: { title: 'The cloud provider returned an error' },
+};
+
+/**
+ * An error from a cloud call, in words: by the backend's `code` when it has
+ * one of ours, else by status (the limit 409, the provider being down 503).
+ * The backend's own message follows as the detail.
+ */
 export function describeCloudError(e: unknown): { title: string; detail?: string } {
   if (!(e instanceof ApiError)) return { title: e instanceof Error ? e.message : String(e) };
+  const known = CLOUD_CODES[e.code];
+  if (known) return { title: known.title, detail: [known.hint, e.message].filter(Boolean).join(' ') || undefined };
   switch (e.status) {
     case 409:
       return { title: 'Host limit reached', detail: e.message };
@@ -171,6 +189,36 @@ export function describeCloudError(e: unknown): { title: string; detail?: string
   }
   return { title: e.message };
 }
+
+/**
+ * The hosts to show after a read: the new list, plus the earlier hosts of any
+ * provider whose list failed this time (the backend leaves them out; they did
+ * not stop).
+ */
+export function keepFailedProviders(
+  previous: readonly CloudHost[],
+  next: readonly CloudHost[],
+  errors: Record<string, string> | undefined,
+): CloudHost[] {
+  const failed = new Set(Object.keys(errors ?? {}));
+  if (failed.size === 0) return [...next];
+  const have = new Set(next.map((h) => h.id));
+  return [...next, ...previous.filter((h) => failed.has(h.provider) && !have.has(h.id))];
+}
+
+/** One line per provider whose hosts could not be read: "Couldn't read hosts from Zettabyte: …". */
+export function hostErrorLines(
+  errors: Record<string, string> | undefined,
+  providers: readonly CloudProvider[] | undefined,
+): string[] {
+  return Object.entries(errors ?? {})
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([id, why]) => `Couldn’t read hosts from ${providerName(providers, id)}: ${why}`);
+}
+
+/** "Offers unavailable: <error>" for a provider whose offers could not be read; null when they could. */
+export const offersUnavailable = (p: Pick<CloudProvider, 'error'> | undefined): string | null =>
+  p?.error ? `Offers unavailable: ${p.error}` : null;
 
 /** The models a host preloads, as "name version, name version"; "None" when there are none. */
 export function preloadWords(preload: CloudHost['preload']): string {

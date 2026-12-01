@@ -30,7 +30,7 @@ import { ago, bytes, compact, num, percent, plural, shortKey } from '~/format';
 import { useView } from '~/hooks/useView';
 import { AddHostButton } from '~/cloud/AddHostButton';
 import { HostLine } from '~/cloud/HostLine';
-import { hostStatusWords, hostTone, mergeHosts, preloadWords, providerName } from '~/cloud/hosts';
+import { hostErrorLines, hostStatusWords, hostTone, mergeHosts, preloadWords, providerName } from '~/cloud/hosts';
 import { useCloud } from '~/cloud/useCloud';
 import { InstanceActions } from '~/modelControl/InstanceActions';
 import { LoadModelButton } from '~/modelControl/LoadModelButton';
@@ -215,6 +215,11 @@ export function Inference() {
             title="Inference nodes"
             subtitle="Each host with its GPU cards, the models it runs and the GPUs they hold. A loaded model holds its GPUs even when idle. Open a node for its GPUs."
           >
+            {hostErrorLines(cloud.hostErrors, cloud.config?.providers).map((line) => (
+              <Typography key={line} role="status" sx={{ fontSize: 12.5, color: color.warning, padding: '8px 22px 0' }}>
+                {line}
+              </Typography>
+            ))}
             {nv.error && fv.error && !nodes?.length ? (
               <Box sx={{ padding: '16px 22px' }}>
                 <CouldNotRead error={nv.error} what="the inference nodes" />

@@ -17,7 +17,7 @@ import { color, text } from '~/components/ui';
 import { ErrorNote } from '~/modelControl/ConfirmDialog';
 import { useSession } from '~/session/SessionProvider';
 
-import { describeCloudError, estimateCost, initialTtl, money, ttlLabel, ttlOptions } from './hosts';
+import { describeCloudError, estimateCost, initialTtl, money, offersUnavailable, ttlLabel, ttlOptions } from './hosts';
 
 const refKey = (m: { bucket: string; name: string; version: string }) => `${m.bucket}/${m.name}/${m.version}`;
 
@@ -92,6 +92,10 @@ function AddHostBody({
           ))}
         </ToggleButtonGroup>
 
+        {offersUnavailable(provider) && (
+          <Typography sx={{ ...text.secondary, marginTop: 1 }}>{offersUnavailable(provider)}</Typography>
+        )}
+
         <Typography sx={{ fontSize: 13, fontWeight: 600, margin: '20px 0 8px' }}>Machine</Typography>
         <Box
           role="radiogroup"
@@ -139,7 +143,7 @@ function AddHostBody({
               </Box>
             );
           })}
-          {provider && provider.offers.length === 0 && (
+          {provider && provider.offers.length === 0 && !provider.error && (
             <Typography sx={text.secondary}>This provider has no machine on offer.</Typography>
           )}
         </Box>
