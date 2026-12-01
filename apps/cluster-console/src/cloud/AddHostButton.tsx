@@ -17,7 +17,16 @@ import { color, text } from '~/components/ui';
 import { ErrorNote } from '~/modelControl/ConfirmDialog';
 import { useSession } from '~/session/SessionProvider';
 
-import { describeCloudError, estimateCost, initialTtl, money, offersUnavailable, ttlLabel, ttlOptions } from './hosts';
+import {
+  accountLine,
+  describeCloudError,
+  estimateCost,
+  initialTtl,
+  money,
+  offersUnavailable,
+  ttlLabel,
+  ttlOptions,
+} from './hosts';
 
 const refKey = (m: { bucket: string; name: string; version: string }) => `${m.bucket}/${m.name}/${m.version}`;
 
@@ -92,6 +101,12 @@ function AddHostBody({
           ))}
         </ToggleButtonGroup>
 
+        {accountLine(provider, offer?.price_per_hour ?? null) && (
+          <Typography sx={{ ...text.caption, marginTop: 1 }}>
+            {accountLine(provider, offer?.price_per_hour ?? null)}
+          </Typography>
+        )}
+
         {offersUnavailable(provider) && (
           <Typography sx={{ ...text.secondary, marginTop: 1 }}>{offersUnavailable(provider)}</Typography>
         )}
@@ -104,6 +119,7 @@ function AddHostBody({
         >
           {(provider?.offers ?? []).map((o) => {
             const on = o.id === offerId;
+            const gone = o.available === false;
             return (
               <Box
                 key={o.id}
@@ -114,7 +130,8 @@ function AddHostBody({
                   gap: 0.5,
                   padding: '10px 12px 10px 4px',
                   borderRadius: '10px',
-                  cursor: 'pointer',
+                  cursor: gone ? 'not-allowed' : 'pointer',
+                  opacity: gone ? 0.55 : 1,
                   border: `1px solid ${on ? color.primary : color.border}`,
                   backgroundColor: on ? color.primaryTint : color.surface,
                   '&:focus-within': { outline: `2px solid ${color.primary}`, outlineOffset: '1px' },
@@ -123,6 +140,7 @@ function AddHostBody({
                 <Radio
                   size="small"
                   checked={on}
+                  disabled={gone}
                   onChange={() => setOfferId(o.id)}
                   value={o.id}
                   inputProps={{ 'aria-label': `${o.label}, ${money(o.price_per_hour)} per hour` }}
@@ -139,6 +157,7 @@ function AddHostBody({
                     {o.gpu_count} × {o.gpu} · {o.vram_gb} GB VRAM each
                   </Typography>
                   <Typography sx={text.caption}>{o.region}</Typography>
+                  {gone && <Typography sx={{ ...text.caption, color: color.danger }}>No capacity right now</Typography>}
                 </Box>
               </Box>
             );

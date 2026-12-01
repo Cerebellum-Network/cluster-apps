@@ -5,7 +5,9 @@ import type { CloudHost } from '~/api/cloud';
 import type { NodeRow } from '~/pages/inferenceNodes';
 
 import {
+  accountLine,
   anyTransitional,
+  canExtendBy,
   describeCloudError,
   hostErrorLines,
   keepFailedProviders,
@@ -361,5 +363,30 @@ describe('the new error codes', () => {
     expect(t(409, 'key_in_use')).toMatch(/node key/);
     expect(t(400, 'offer_locked')).toMatch(/keeps its shape/);
     expect(t(500, 'state_write_failed')).toMatch(/save/);
+  });
+});
+
+describe('canExtendBy', () => {
+  it('allows what stays within the cap, and anything with no cap', () => {
+    const left = 90 * 60_000;
+    expect(canExtendBy(30, left, 240)).toBe(true);
+    expect(canExtendBy(120, left, 240)).toBe(true);
+    expect(canExtendBy(180, left, 240)).toBe(false);
+    expect(canExtendBy(120, left, 200)).toBe(false);
+    expect(canExtendBy(120, left, undefined)).toBe(true);
+  });
+});
+
+describe('accountLine', () => {
+  it('words the balance at the offer price and the quota', () => {
+    expect(accountLine({ account: { balance_usd: 286 } }, 14.23)).toBe('Balance $286 · ≈ 20 h at this price');
+    expect(accountLine({ account: { balance_usd: 286 } }, null)).toBe('Balance $286');
+    expect(accountLine({ account: { quota_gpus: 8, gpus_in_use: 0 } }, 3)).toBe('GPU quota 8 · 0 in use');
+    expect(accountLine({ account: { quota_gpus: 8 } }, 3)).toBe('GPU quota 8');
+  });
+  it('is null with no account or an empty one', () => {
+    expect(accountLine({}, 3)).toBeNull();
+    expect(accountLine({ account: {} }, 3)).toBeNull();
+    expect(accountLine(undefined, 3)).toBeNull();
   });
 });

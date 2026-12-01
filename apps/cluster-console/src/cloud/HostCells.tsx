@@ -1,11 +1,11 @@
 import { useState, type ReactNode } from 'react';
 import { Box, Stack, Typography } from '@cluster-apps/ui';
 import { AccessTime, MoreHoriz, MoreTime, PlayArrow, Stop } from '@mui/icons-material';
-import { Button, IconButton, Menu, MenuItem, Snackbar, Tooltip } from '@mui/material';
+import { Button, IconButton, Menu, MenuItem, Snackbar, ToggleButton, ToggleButtonGroup, Tooltip } from '@mui/material';
 
 import { ApiError } from '~/api/client';
 import { extendHost, removeHost, startHostAgain, stopHost, type CloudHost } from '~/api/cloud';
-import { Status, UpStatus, color } from '~/components/ui';
+import { Status, UpStatus, color, text } from '~/components/ui';
 import { ConfirmDialog, Note } from '~/modelControl/ConfirmDialog';
 import type { NodeRow } from '~/pages/inferenceNodes';
 import { useSession } from '~/session/SessionProvider';
@@ -13,7 +13,13 @@ import { useSession } from '~/session/SessionProvider';
 import {
   canExtend,
   canRemove,
+  canExtendBy,
   canStart,
+  clockTime,
+  estimateCost,
+  EXTEND_CHOICES,
+  EXTEND_DEFAULT,
+  ttlLabel,
   describeCloudError,
   hostStatusWords,
   hostTone,
@@ -24,10 +30,9 @@ import {
   timeLeftMs,
   LOW_MINUTES,
   MINUTE,
+  money,
 } from './hosts';
 import type { Cloud } from './useCloud';
-
-const EXTEND_MINUTES = 60;
 
 /** A row of a stopped host reads dimmer than the rest; its actions do not. */
 export const isStoppedRow = (r: NodeRow) => r.cloud?.status === 'stopped';
@@ -186,7 +191,8 @@ function IconAction({
 export function HostActions({ r, cloud, onChanged }: { r: NodeRow; cloud: Cloud; onChanged: () => void }) {
   const host = r.cloud;
   const { api } = useSession();
-  const [confirm, setConfirm] = useState<'stop' | 'remove' | null>(null);
+  const [confirm, setConfirm] = useState<'stop' | 'remove' | 'extend' | null>(null);
+  const [extendBy, setExtendBy] = useState(EXTEND_DEFAULT);
   const [busy, setBusy] = useState<'extend' | 'stop' | 'start' | 'remove' | null>(null);
   const [error, setError] = useState<{ title: string; detail?: string } | null>(null);
   const [done, setDone] = useState<string | null>(null);
@@ -198,8 +204,9 @@ export function HostActions({ r, cloud, onChanged }: { r: NodeRow; cloud: Cloud;
     setError(null);
     try {
       if (kind === 'extend') {
-        await extendHost(api, host.id, EXTEND_MINUTES);
-        setDone(`Extended ${host.name} by 1 h`);
+        await extendHost(api, host.id, extendBy);
+        setConfirm(null);
+        setDone(`Extended ${host.name} by ${ttlLabel(extendBy)}`);
       } else if (kind === 'stop') {
         await stopHost(api, host.id);
         setConfirm(null);
@@ -232,7 +239,15 @@ export function HostActions({ r, cloud, onChanged }: { r: NodeRow; cloud: Cloud;
     }
   };
 
-  const low = (timeLeftMs(host.expires_at, cloud.now) ?? Infinity) < LOW_MINUTES * MINUTE;
+  const leftMs = timeLeftMs(host.expires_at, cloud.now);
+  const low = (leftMs ?? Infinity) < LOW_MINUTES * MINUTE;
+  const maxMinutes = cloud.config?.max_ttl_minutes;
+  const allowed = EXTEND_CHOICES.filter((m) => canExtendBy(m, leftMs, maxMinutes));
+  const openExtend = () => {
+    setExtendBy(allowed.includes(EXTEND_DEFAULT) ? EXTEND_DEFAULT : (allowed[allowed.length - 1] ?? EXTEND_DEFAULT));
+    setError(null);
+    setConfirm('extend');
+  };
   const copyNodeId = async () => {
     setAnchor(null);
     if (!host.node_id) return;
@@ -249,15 +264,10 @@ export function HostActions({ r, cloud, onChanged }: { r: NodeRow; cloud: Cloud;
       <Stack direction="row" gap="6px" justifyContent="flex-end" alignItems="center">
         {canExtend(host) && (
           <>
-            <IconAction
-              label="Extend 1 h"
-              tone={low ? 'primary' : 'plain'}
-              disabled={busy !== null}
-              onClick={() => run('extend')}
-            >
+            <IconAction label="Extend" tone={low ? 'primary' : 'plain'} disabled={busy !== null} onClick={openExtend}>
               <MoreTime />
             </IconAction>
-            <IconAction label="Stop host" tone="danger" disabled={busy !== null} onClick={() => setConfirm('stop')}>
+            <IconAction label="Stop" tone="danger" disabled={busy !== null} onClick={() => setConfirm('stop')}>
               <Stop />
             </IconAction>
           </>
@@ -287,7 +297,7 @@ export function HostActions({ r, cloud, onChanged }: { r: NodeRow; cloud: Cloud;
               }}
               sx={{ color: color.danger, fontSize: 13 }}
             >
-              Remove from list
+              Remove
             </MenuItem>
           </span>
         </Tooltip>
@@ -314,8 +324,51 @@ export function HostActions({ r, cloud, onChanged }: { r: NodeRow; cloud: Cloud;
         <Note title="Calls to models on this host fail until it starts again." />
       </ConfirmDialog>
       <ConfirmDialog
+        open={confirm === 'extend'}
+        title={`Extend ${host.name}`}
+        confirmLabel="Extend"
+        busy={busy === 'extend'}
+        disabled={allowed.length === 0}
+        error={error}
+        onCancel={() => {
+          setConfirm(null);
+          setError(null);
+        }}
+        onConfirm={() => run('extend')}
+      >
+        <ToggleButtonGroup
+          size="small"
+          exclusive
+          value={extendBy}
+          onChange={(_, v: number | null) => v && setExtendBy(v)}
+          aria-label="Extend by"
+        >
+          {EXTEND_CHOICES.map((m) => (
+            <ToggleButton key={m} value={m} disabled={!allowed.includes(m)}>
+              +{ttlLabel(m)}
+            </ToggleButton>
+          ))}
+        </ToggleButtonGroup>
+        {allowed.length < EXTEND_CHOICES.length && (
+          <Typography sx={{ ...text.caption, marginTop: 1 }}>
+            {allowed.length === 0
+              ? 'This host is at the longest auto-stop.'
+              : `Longer choices would pass the ${ttlLabel(maxMinutes ?? 0)} limit.`}
+          </Typography>
+        )}
+        <Typography sx={{ fontSize: 14, marginTop: 1.5 }}>
+          {allowed.includes(extendBy) && (
+            <>
+              Stops at{' '}
+              <b>{clockTime((host.expires_at ? Date.parse(host.expires_at) : cloud.now) + extendBy * MINUTE)}</b> ·{' '}
+              <b>≈ +{money(estimateCost(host.price_per_hour, extendBy))}</b>
+            </>
+          )}
+        </Typography>
+      </ConfirmDialog>
+      <ConfirmDialog
         open={confirm === 'remove'}
-        title="Remove stopped host"
+        title={`Remove ${host.name}?`}
         confirmLabel="Remove"
         danger
         busy={busy === 'remove'}
@@ -327,8 +380,7 @@ export function HostActions({ r, cloud, onChanged }: { r: NodeRow; cloud: Cloud;
         onConfirm={() => run('remove')}
       >
         <Typography sx={{ fontSize: 14 }}>
-          Remove {host.name} from the list? Nothing is running; the weights volume stays at the provider and the next
-          host can use it.
+          It is deleted at the provider and removed from this list. The weights volume is kept for the next host.
         </Typography>
       </ConfirmDialog>
       {error && !confirm && (
