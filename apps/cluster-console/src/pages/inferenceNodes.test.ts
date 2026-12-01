@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { InferenceNodeMetrics } from '~/api/metricsTypes';
 import type { ModelOnNode, NodeView } from '~/api/types';
 
-import { instanceLine, meanUtilisation, nodeRows, nodeUp, stateWords, vramTotals } from './inferenceNodes';
+import { instanceLine, isInstance, meanUtilisation, nodeRows, nodeUp, stateWords, vramTotals } from './inferenceNodes';
 import { joinModels, mergeNodes } from './serviceMath';
 
 const dev = (device_id: string, used = 0) => ({
@@ -179,5 +179,29 @@ describe('model nodes', () => {
     const [row] = joinModels([view('v1'), view('v2')], null);
     expect(row.nodes).toHaveLength(2);
     expect(row.ceiling).toBe(16);
+  });
+});
+
+describe('a real report: the catalogue next to the loaded models', () => {
+  const catalogue = Array.from({ length: 18 }, (_, i) => mod(`catalogue-${i}`, null, 'pending'));
+  const real = node('real', {
+    provider: 'zb',
+    devices: [dev('0'), dev('1')],
+    models: [...catalogue, mod('glm', ['0'], 'ready'), mod('broken', null, 'error')],
+  });
+  it('lists only the loaded and the failed as instances', () => {
+    const r = nodeRows([real], [])[0];
+    expect(r.instances.map((i) => [i.name, i.status])).toEqual([
+      ['glm', 'ready'],
+      ['broken', 'error'],
+    ]);
+    expect(r.gpus.map((g) => g.holders?.map((h) => h.name))).toEqual([['glm'], []]);
+  });
+  it('tells instances from catalogue entries', () => {
+    expect(isInstance(mod('x', null, 'pending'))).toBe(false);
+    expect(isInstance(mod('x', [], 'pending'))).toBe(false);
+    expect(isInstance(mod('x', ['1'], 'pending'))).toBe(true);
+    expect(isInstance(mod('x', null, 'loading'))).toBe(true);
+    expect(isInstance(mod('x', null, 'error'))).toBe(true);
   });
 });
