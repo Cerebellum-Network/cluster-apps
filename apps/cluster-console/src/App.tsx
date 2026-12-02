@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { createBrowserRouter, Navigate, Outlet, RouterProvider, useLocation } from 'react-router-dom';
+import { createBrowserRouter, Navigate, Outlet, RouterProvider, useLocation, useOutletContext } from 'react-router-dom';
 import { Provider as UIProvider } from '@cluster-apps/ui';
 import { CircularProgress, GlobalStyles, Stack, ThemeProvider } from '@mui/material';
 import { developerConsoleTheme } from '@cluster-apps/developer-console/src/theme';
@@ -42,6 +42,7 @@ function RequireSession() {
 /** A page of one role's area: a wallet without that role goes to the area it has. */
 function RequireArea({ area }: { area: Area }) {
   const { info } = useSession();
+  const shell = useOutletContext();
   const a = roleAreas(info, loadRole());
   const allowed = area === 'manager' ? a.manager : a.provider;
   // A manager opens in the area it used last.
@@ -49,7 +50,8 @@ function RequireArea({ area }: { area: Area }) {
     if (a.switcher && allowed) saveRole(area);
   }, [a.switcher, allowed, area]);
   if (!allowed) return <Navigate to={homeOf(a.home)} replace />;
-  return <Outlet />;
+  // The shell's context (selected provider, node count) reaches the pages through this Outlet.
+  return <Outlet context={shell} />;
 }
 
 /** The first page: the area the wallet has, or the one it used last when it has both. */
