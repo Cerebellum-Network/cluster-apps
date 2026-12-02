@@ -135,7 +135,7 @@ describe('transactions (board dv_13_bill)', () => {
     );
     const cere = transactionRow({ ...charge, usd_cents: 0, direct_planck: '125000000000' });
     expect(cere.amount).toBe('−12.5 CERE');
-    expect(cere.details).toBe('Usage 11:20–11:40 · from CERE deposited directly');
+    expect(cere.details).toBe('Usage 11:20–11:40');
     expect(transactionRow({ ...charge, direct_planck: '10000000000' }).details).toBe('Usage 11:20–11:40 · and 1 CERE');
   });
 

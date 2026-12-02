@@ -144,7 +144,7 @@ export function transactionRow(t: Transaction, index = 0): TransactionRow {
   }
   // The service's top-ups are dollars; CERE deposited directly stays in CERE (no rate here).
   const onlyCere = usd === 0 && cere > 0;
-  const extra = onlyCere ? ' · from CERE deposited directly' : cere > 0 ? ` · and ${num(cere, 2)} CERE` : '';
+  const extra = onlyCere ? '' : cere > 0 ? ` · and ${num(cere, 2)} CERE` : '';
   return {
     key: `charge:${t.at}:${index}`,
     when,
