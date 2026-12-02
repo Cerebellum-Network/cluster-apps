@@ -88,7 +88,15 @@ export function pricingByModel(cards: ModelCard[]): Map<string, Pricing | undefi
 }
 
 /** The COMPUTE token the meters are read with, or why there is none. */
-export function useMeterKey(): { key: string | null; down: Part<never> | null; onAuthError: () => void } {
+export interface MeterKey {
+  key: string | null;
+  down: Part<never> | null;
+  /** The wallet has no bucket yet: nothing can have been used, so it is $0, not "not on this network". */
+  noBucket?: boolean;
+  onAuthError: () => void;
+}
+
+export function useMeterKey(): MeterKey {
   const compute = useCompute();
   const { state, onAuthError } = useUsageKey(compute.status === 'not-configured' ? null : compute.bucketId);
   if (compute.status === 'not-configured')
@@ -101,6 +109,7 @@ export function useMeterKey(): { key: string | null; down: Part<never> | null; o
     return {
       key: null,
       down: { kind: 'unavailable', message: 'Nothing used yet: you have no bucket to bill.' },
+      noBucket: true,
       onAuthError,
     };
   if (compute.status === 'buckets-error')
@@ -123,7 +132,7 @@ export function useMeterKey(): { key: string | null; down: Part<never> | null; o
 export function useMonthInference(
   month: string,
   live: boolean,
-  meter: { key: string | null; down: Part<never> | null; onAuthError: () => void },
+  meter: MeterKey,
   manifests: Map<string, Pricing | undefined>,
   prices: Part<UnitPrices>,
 ): Part<InferenceUsage & { from: string | null }> {
@@ -193,13 +202,14 @@ export function useMonthInference(
     if (read.kind === 'future') return { kind: 'unavailable', message: 'This month hasn’t started.' };
     // The meters keep METRICS_KEPT_MS: say so rather than show $0.
     if (read.kind === 'expired') return { kind: 'unavailable', message: 'Usage older than 31 days isn’t kept.' };
+    if (meter.noBucket) return { kind: 'ready', data: { models: [], gpuUnits: 0, usd: 0, from: null }, at: Date.now() };
     if (!key) return meter.down ?? { kind: 'loading' };
     if (!state || state.tag !== tag) return { kind: 'loading' };
     return withPrices(state.value, prices, ({ from, ...meters }, p) => ({
       ...priceInference(meters, manifests, p),
       from: from == null ? null : shortDay(from),
     }));
-  }, [key, meter.down, month, state, tag, manifests, prices]);
+  }, [key, meter.down, meter.noBucket, month, state, tag, manifests, prices]);
 }
 
 export type PricedSandboxes = SandboxUsage & ReturnType<typeof priceSandboxes>;
