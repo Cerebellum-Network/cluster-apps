@@ -48,7 +48,8 @@ describe('draft and change', () => {
     expect(draftOf(pro)).toEqual({
       fee: '50',
       included: '10',
-      inference: '20',
+      inference: '',
+      perModel: '20',
       storage: '500',
       delivery: '500',
       offered: true,
@@ -60,11 +61,19 @@ describe('draft and change', () => {
   });
 
   it('a term is a new version; the other model limits stay', () => {
-    const c = changeOf(pro, { ...draftOf(pro), inference: '24' });
+    const c = changeOf(pro, { ...draftOf(pro), perModel: '24' });
     expect(c.lines).toEqual(['Pro: Requests per model 20 at once → 24 at once']);
     expect(c.terms?.limits.inference?.models).toEqual({ 'qwen*': { maxInFlight: 12 }, '*': { maxInFlight: 24 } });
     expect(c.settings).toBeUndefined();
     expect(c.less).toBe(false);
+  });
+
+  it("the whole account's number is its own term", () => {
+    const c = changeOf(pro, { ...draftOf(pro), inference: '30' });
+    expect(c.lines).toEqual(['Pro: Requests, all models no limit → 30 at once']);
+    expect(c.terms?.limits.inference_max_in_flight).toBe(30);
+    expect(c.less).toBe(true);
+    expect(changeOf(pro, { ...draftOf(pro), inference: '0' }).errors.inference).toMatch(/At least 1/);
   });
 
   it('a blank field leaves the line out of the plan; less is flagged', () => {
@@ -95,10 +104,13 @@ describe('capacity', () => {
     { model: 'remote', capacity: null },
   ];
 
-  it('limit on a model: its own, a pattern, then "*"', () => {
+  it('limit on a model: its own, a pattern, then "*"; never above the whole account\'s', () => {
     expect(limitFor(pro.limits, 'qwen3-32b-awq')).toBe(12);
     expect(limitFor(pro.limits, 'glm-5.3')).toBe(20);
     expect(limitFor({}, 'glm-5.3')).toBeUndefined();
+    expect(limitFor({ inference_max_in_flight: 20 }, 'glm-5.3')).toBe(20);
+    expect(limitFor({ ...pro.limits, inference_max_in_flight: 10 }, 'qwen3-32b-awq')).toBe(10);
+    expect(limitFor({ ...pro.limits, inference_max_in_flight: 16 }, 'glm-5.3')).toBe(16);
   });
 
   it('counts paying plans only: Free is best effort', () => {

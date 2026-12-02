@@ -12,14 +12,17 @@ export function feeLabel(p: Pick<PlanTerms, 'fee_cents'>): string {
   return p.fee_cents === 0 ? 'No fee' : `${usd(p.fee_cents)} a month`;
 }
 
-/** The limits a plan sets, one line each, the catch-all model first. */
+/** The limits a plan sets, one line each: the whole account first, then the catch-all model. */
 export function limitLines(l: PlanLimits | undefined): string[] {
   const out: string[] = [];
+  const total = l?.inference_max_in_flight;
+  if (total !== undefined) out.push(`${intFmt.format(total)} requests at once, all models`);
   const models = l?.inference?.models ?? {};
   const patterns = Object.keys(models).sort((a, b) => (a === '*' ? -1 : b === '*' ? 1 : a.localeCompare(b)));
   for (const m of patterns) {
     const n = intFmt.format(models[m].maxInFlight);
-    out.push(m === '*' ? `${n} requests at once per model` : `${m}: ${n} at once`);
+    if (m !== '*') out.push(`${m}: ${n} at once`);
+    else out.push(total !== undefined ? `${n} at most on each model` : `${n} requests at once per model`);
   }
   if (l?.storage_gb !== undefined) out.push(`${intFmt.format(l.storage_gb)} GB storage`);
   if (l?.delivery_gb_month !== undefined) out.push(`${intFmt.format(l.delivery_gb_month)} GB delivery a month`);
@@ -111,6 +114,7 @@ export function unpinImpact(p: AdminPlan, now: Date): string {
 export function givesLess(from: PlanTerms, to: PlanTerms): boolean {
   if (to.fee_cents > from.fee_cents || to.included_cents < from.included_cents) return true;
   const lower = (a: number | undefined, b: number | undefined) => b !== undefined && (a === undefined || b < a);
+  if (lower(from.limits.inference_max_in_flight, to.limits.inference_max_in_flight)) return true;
   const fm = from.limits.inference?.models ?? {};
   const tm = to.limits.inference?.models ?? {};
   // A model with no limit of its own falls under "*", or under nothing.
@@ -130,6 +134,8 @@ export function termsDiff(from: PlanTerms, to: PlanTerms): { what: string; from:
   const add = (what: string, a: string, b: string) => a !== b && out.push({ what, from: a, to: b });
   add('Monthly fee', feeLabel(from), feeLabel(to));
   add('Included use a month', usd(from.included_cents), usd(to.included_cents));
+  const atOnce = (n?: number) => (n === undefined ? 'no limit' : `${intFmt.format(n)} at once`);
+  add('Requests, all models', atOnce(from.limits.inference_max_in_flight), atOnce(to.limits.inference_max_in_flight));
   const fm = from.limits.inference?.models ?? {};
   const tm = to.limits.inference?.models ?? {};
   const patterns = [...new Set([...Object.keys(fm), ...Object.keys(tm)])].sort((a, b) =>
@@ -149,6 +155,9 @@ export function termsDiff(from: PlanTerms, to: PlanTerms): { what: string; from:
 export interface TermsForm {
   fee: string;
   included: string;
+  /** Requests at once for the whole account. */
+  atOnce: string;
+  /** A cap per model under it (optional). */
   models: { pattern: string; max: string }[];
   storage: string;
   delivery: string;
@@ -162,9 +171,8 @@ export function formFromTerms(t: PlanTerms): TermsForm {
   return {
     fee: dollars(t.fee_cents),
     included: dollars(t.included_cents),
-    models: patterns.length
-      ? patterns.map((p) => ({ pattern: p, max: `${models[p].maxInFlight}` }))
-      : [{ pattern: '*', max: '' }],
+    atOnce: t.limits.inference_max_in_flight === undefined ? '' : `${t.limits.inference_max_in_flight}`,
+    models: patterns.map((p) => ({ pattern: p, max: `${models[p].maxInFlight}` })),
     storage: t.limits.storage_gb === undefined ? '' : `${t.limits.storage_gb}`,
     delivery: t.limits.delivery_gb_month === undefined ? '' : `${t.limits.delivery_gb_month}`,
   };
@@ -173,13 +181,16 @@ export function formFromTerms(t: PlanTerms): TermsForm {
 export const emptyTerms: TermsForm = {
   fee: '0',
   included: '0',
-  models: [{ pattern: '*', max: '' }],
+  atOnce: '',
+  models: [],
   storage: '',
   delivery: '',
 };
 
 /** Field → what's wrong with it. Empty when the form is good. */
-export type FormErrors = Partial<Record<'fee' | 'included' | 'storage' | 'delivery' | `model${number}`, string>>;
+export type FormErrors = Partial<
+  Record<'fee' | 'included' | 'atOnce' | 'storage' | 'delivery' | `model${number}`, string>
+>;
 
 const MONEY = /^\d+(\.\d{1,2})?$/;
 const WHOLE = /^\d+$/;
@@ -202,6 +213,11 @@ export function termsFromForm(f: TermsForm): { terms: PlanTerms } | { errors: Fo
   const included = cents(f.included);
   if (included === null) errors.included = 'A dollar amount, such as 10 or 0.';
   const limits: PlanLimits = {};
+  const atOnce = f.atOnce.trim();
+  if (atOnce !== '') {
+    if (!WHOLE.test(atOnce) || Number(atOnce) < 1) errors.atOnce = 'At least 1 request at once, or blank for no limit.';
+    else limits.inference_max_in_flight = Number(atOnce);
+  }
   const models: Record<string, { maxInFlight: number }> = {};
   f.models.forEach((m, i) => {
     const pattern = m.pattern.trim();

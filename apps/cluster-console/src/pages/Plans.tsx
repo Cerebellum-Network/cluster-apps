@@ -447,6 +447,9 @@ function Catalogue({
     Object.entries(p.limits.inference?.models ?? {})
       .filter(([m]) => m !== '*')
       .map(([m, l]) => `${m}: ${l.maxInFlight}`);
+  // A cap per model is shown only where a plan sets one: the design keeps the
+  // per-model caps apart from the plans, so this row is for plans made before.
+  const perModelRow = columns.some((p) => p.limits.inference?.models || draft(p).perModel !== '');
 
   return (
     <Box sx={{ overflowX: 'auto' }}>
@@ -494,16 +497,22 @@ function Catalogue({
           {row('Monthly fee', 'charged on the 1st, prorated in the first month', field('fee', 'monthly fee', '0', '$'))}
           {row('Included use', 'spent before the balance, any service', field('included', 'included use', 'none', '$'))}
           {section('Limits, for the whole account')}
-          {row('Inference', 'requests at once on each model', (p) => (
-            <Stack alignItems="flex-end">
-              {field('inference', 'requests at once', 'no limit')(p)}
-              {otherModels(p).length > 0 && (
-                <Typography sx={{ ...text.caption, color: color.textTertiary, marginTop: 0.5 }}>
-                  {otherModels(p).join(' · ')}
-                </Typography>
-              )}
-            </Stack>
-          ))}
+          {row(
+            'Inference',
+            'requests at once, all models together',
+            field('inference', 'requests at once', 'no limit'),
+          )}
+          {perModelRow &&
+            row('On one model', 'at most, under the whole account’s', (p) => (
+              <Stack alignItems="flex-end">
+                {field('perModel', 'at most on one model', 'no cap')(p)}
+                {otherModels(p).length > 0 && (
+                  <Typography sx={{ ...text.caption, color: color.textTertiary, marginTop: 0.5 }}>
+                    {otherModels(p).join(' · ')}
+                  </Typography>
+                )}
+              </Stack>
+            ))}
           {row('Storage', 'quota', field('storage', 'storage', 'not in plan', undefined, 'GB'))}
           {row('Delivery', 'a month', field('delivery', 'delivery', 'not in plan', undefined, 'GB'))}
           {section('Selling')}
@@ -756,8 +765,17 @@ function TermsFields({ form, set, errors }: { form: TermsForm; set: (f: TermsFor
         {field('fee', 'Monthly fee', 'Charged on the 1st; 0 for a free plan.', '$')}
         {field('included', 'Included use a month', 'Credited when the fee is paid.', '$')}
       </Stack>
+      <TextField
+        size="small"
+        label="Requests at once, all models together"
+        value={form.atOnce}
+        onChange={(e) => set({ ...form, atOnce: e.target.value })}
+        error={!!errors.atOnce}
+        helperText={errors.atOnce ?? 'For the whole account, across its models and keys. Blank: no limit.'}
+        fullWidth
+      />
       <Box>
-        <Typography sx={{ ...text.label, marginBottom: 1 }}>Requests at once</Typography>
+        <Typography sx={{ ...text.label, marginBottom: 1 }}>A cap per model (optional)</Typography>
         <Stack spacing={1}>
           {form.models.map((m, i) => (
             <Stack key={i} direction="row" spacing={1} alignItems="flex-start">
@@ -795,7 +813,7 @@ function TermsFields({ form, set, errors }: { form: TermsForm; set: (f: TermsFor
           startIcon={<Add />}
           onClick={() => set({ ...form, models: [...form.models, { pattern: '', max: '' }] })}
         >
-          Add a model
+          Add a model cap
         </Button>
       </Box>
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>

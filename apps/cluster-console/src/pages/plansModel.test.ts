@@ -170,6 +170,7 @@ describe('the terms form', () => {
     expect(f).toEqual({
       fee: '50',
       included: '10',
+      atOnce: '',
       models: [
         { pattern: '*', max: '20' },
         { pattern: 'llama-*', max: '4' },
@@ -193,6 +194,7 @@ describe('the terms form', () => {
     const r = termsFromForm({
       fee: '50.999',
       included: '-1',
+      atOnce: '0',
       models: [
         { pattern: '*', max: '0' },
         { pattern: '', max: '3' },
@@ -202,6 +204,7 @@ describe('the terms form', () => {
       delivery: 'lots',
     });
     expect('errors' in r && Object.keys(r.errors).sort()).toEqual([
+      'atOnce',
       'delivery',
       'fee',
       'included',
@@ -217,6 +220,29 @@ describe('the terms form', () => {
       ],
     });
     expect('errors' in dup && dup.errors.model1).toBe('* is listed twice.');
+  });
+});
+
+describe("the whole account's limit", () => {
+  const team = { ...pro, limits: { inference_max_in_flight: 20, storage_gb: 500 } };
+  it('is a line, a term, a field', () => {
+    expect(limitLines(team.limits)).toEqual(['20 requests at once, all models', '500 GB storage']);
+    expect(limitLines({ inference_max_in_flight: 20, inference: { models: { '*': { maxInFlight: 8 } } } })).toEqual([
+      '20 requests at once, all models',
+      '8 at most on each model',
+    ]);
+    expect(termsDiff(team, { ...team, limits: { ...team.limits, inference_max_in_flight: 24 } })).toEqual([
+      { what: 'Requests, all models', from: '20 at once', to: '24 at once' },
+    ]);
+    const f = formFromTerms(team);
+    expect(f.atOnce).toBe('20');
+    expect(f.models).toEqual([]);
+    const back = termsFromForm(f);
+    expect('terms' in back && back.terms.limits).toEqual(team.limits);
+  });
+  it('lower is less', () => {
+    expect(givesLess(team, { ...team, limits: { ...team.limits, inference_max_in_flight: 10 } })).toBe(true);
+    expect(givesLess(team, { ...team, limits: { ...team.limits, inference_max_in_flight: 30 } })).toBe(false);
   });
 });
 
