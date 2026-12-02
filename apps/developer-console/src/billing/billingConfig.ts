@@ -23,7 +23,7 @@ type BillingRuntime = {
 };
 
 const DEV_FALLBACK: Record<keyof BillingRuntime, string> = {
-  paymentUrl: 'https://payment-service.compute.dev.ddcdragon.com',
+  paymentUrl: 'https://payments.compute.dev.ddcdragon.com',
   termsVersion: 'dev',
 };
 

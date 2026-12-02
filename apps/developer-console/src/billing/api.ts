@@ -29,9 +29,14 @@ export interface Account {
   auto_topup: AutoTopup | null;
   spend_alert_cents: number | null;
   plan: string;
-  /** The active on-chain deposit, read live; omitted when the chain read fails. */
-  balance?: { cere_planck: string; usd_cents: number; usd_micros?: number };
-  month_so_far_cents?: number;
+  /**
+   * The active on-chain deposit, read live; omitted when the chain read fails.
+   * `usd_*` is what is left of the service's top-ups at the price paid;
+   * `direct_planck` is CERE put on the deposit any other way.
+   */
+  balance?: { cere_planck: string; usd_cents: number; usd_micros?: number; direct_planck?: string };
+  /** What one top-up (auto top-up included) may take; the service refuses others with invalid_amount. */
+  topup_limits?: { min_cents: number; max_cents: number };
   attention: string[];
 }
 

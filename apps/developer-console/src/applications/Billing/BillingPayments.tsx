@@ -32,7 +32,8 @@ const PAUSED: Record<NonNullable<Account['auto_topup']>['paused'] & string, stri
   requires_action: 'Paused: your bank asked to confirm an automatic charge. Top up once by card, then resume.',
   cap: 'Paused: a spending cap was reached. Resume to charge again.',
 };
-const MAX = 1000;
+/** One top-up's range until the account says (Account.topup_limits): the service's defaults, $5 to $1,000. */
+const DEFAULT_LIMITS = { min_cents: 500, max_cents: 100_000 };
 const DEFAULT_THRESHOLD = 10;
 const DEFAULT_AMOUNT = 20;
 
@@ -92,12 +93,19 @@ export function BillingPayments({
   const [status, setStatus] = useState<TopUpStatus>({ kind: 'idle' });
   const [redirecting, setRedirecting] = useState(false);
 
+  // The service refuses an amount outside the account's limits (invalid_amount), so the form does first.
+  const limits = profile?.topup_limits ?? DEFAULT_LIMITS;
+  const min = limits.min_cents / 100;
+  const max = limits.max_cents / 100;
+  const inRange = (n: number) => Number.isFinite(n) && n >= min && n <= max;
+  const range = `${usd(min)} to ${usd(max)}`;
+
   const amount = Number(input);
-  const tooMuch = amount > MAX;
-  const valid = input !== '' && Number.isFinite(amount) && amount >= 0.01 && !tooMuch;
+  const outOfRange = input !== '' && Number.isFinite(amount) && !inRange(amount);
+  const valid = input !== '' && inRange(amount);
 
   const edit = (next: string) => {
-    if (!/^\d{0,4}(\.\d{0,2})?$/.test(next)) return;
+    if (!/^\d{0,6}(\.\d{0,2})?$/.test(next)) return;
     setInput(next);
     if (status.kind !== 'processing') setStatus({ kind: 'idle' });
   };
@@ -176,8 +184,8 @@ export function BillingPayments({
 
   const thrNum = Number(thr);
   const amtNum = Number(amt);
-  const autoValid =
-    Number.isFinite(thrNum) && thrNum > 0 && thrNum <= MAX && Number.isFinite(amtNum) && amtNum > 0 && amtNum <= MAX;
+  // The threshold is any positive amount; what auto top-up adds is one top-up, so within the limits.
+  const autoValid = Number.isFinite(thrNum) && thrNum > 0 && inRange(amtNum);
 
   return (
     <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} alignItems="stretch">
@@ -191,7 +199,7 @@ export function BillingPayments({
         </Typography>
 
         <Stack direction="row" spacing={1} marginTop="16px">
-          {PRESETS.map((p) => {
+          {PRESETS.filter(inRange).map((p) => {
             const selected = valid && amount === p;
             return (
               <Button
@@ -220,8 +228,8 @@ export function BillingPayments({
           label="Custom amount (USD)"
           value={input}
           onChange={(e) => edit(e.target.value)}
-          error={tooMuch}
-          helperText={tooMuch ? 'Maximum top-up is $1,000.00' : 'Up to $1,000.00, two decimals'}
+          error={outOfRange}
+          helperText={outOfRange ? `A top-up is ${range}` : `${range}, two decimals`}
           inputMode="decimal"
           sx={{ marginTop: '16px' }}
         />
@@ -335,14 +343,16 @@ export function BillingPayments({
               <TextField
                 label="Below (USD)"
                 value={thr}
-                onChange={(e) => /^\d{0,4}(\.\d{0,2})?$/.test(e.target.value) && setThr(e.target.value)}
+                onChange={(e) => /^\d{0,6}(\.\d{0,2})?$/.test(e.target.value) && setThr(e.target.value)}
                 inputMode="decimal"
                 size="small"
               />
               <TextField
                 label="Add (USD)"
                 value={amt}
-                onChange={(e) => /^\d{0,4}(\.\d{0,2})?$/.test(e.target.value) && setAmt(e.target.value)}
+                onChange={(e) => /^\d{0,6}(\.\d{0,2})?$/.test(e.target.value) && setAmt(e.target.value)}
+                error={amt !== '' && !inRange(amtNum)}
+                helperText={range}
                 inputMode="decimal"
                 size="small"
               />
