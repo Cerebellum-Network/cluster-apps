@@ -12,7 +12,18 @@ import { useStatements, useProfile, usePayments, usePrices, useEnsureRegistered 
 import { money, num, brandName, runway } from '~/billing/format';
 import { balanceUsd, normalizeAccount, newIdempotencyKey, toCents } from '~/billing/api';
 import { cereOf } from '~/billing/model';
-import { cardReturnStatus, readCardBefore, readCheckoutAmount } from '~/billing/checkout';
+import {
+  cardReturnStatus,
+  readCardBefore,
+  readCheckoutAmount,
+  topUpProgress,
+  TOPUP_POLL_MS,
+  TOPUP_GIVE_UP_MS,
+  TOPUP_ADDED_SHOW_MS,
+  type PendingTopUp,
+  topUpAdding,
+  topUpBanner,
+} from '~/billing/checkout';
 import { isBillingConfigured } from '~/billing/billingConfig';
 import { ComputeProvider } from '~/compute/ComputeProvider';
 import { BillingPayments } from './BillingPayments';
@@ -59,6 +70,49 @@ const Billing = () => {
     payments.reload();
   };
 
+  // A top-up that is paid but not yet on the balance (the CERE deposit takes a
+  // few minutes to finalize): poll until the balance rises by the amount.
+  const [topUp, setTopUp] = useState<PendingTopUp | null>(null);
+  const [txReload, setTxReload] = useState(0);
+  const balanceCents = profile.data?.balance ? profile.data.balance.usd_cents : null;
+  const startTopUp = (cents: number, base: number | null) => setTopUp({ cents, base, phase: 'adding' });
+  const onPaid = (paidCents?: number) => {
+    reloadPayments();
+    if (paidCents != null) startTopUp(paidCents, balanceCents);
+  };
+  const adding = topUp?.phase === 'adding';
+  useEffect(() => {
+    if (!adding) return;
+    const reloadAll = () => {
+      reloadPayments();
+      statements.reload();
+      setTxReload((n) => n + 1);
+    };
+    reloadAll();
+    const t = setInterval(reloadAll, TOPUP_POLL_MS);
+    const stop = setTimeout(() => {
+      clearInterval(t);
+      setTopUp((c) => (c && c.phase === 'adding' ? { ...c, phase: 'slow' } : c));
+    }, TOPUP_GIVE_UP_MS);
+    return () => {
+      clearInterval(t);
+      clearTimeout(stop);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [adding]);
+  // Each read of the balance: remember where it started, and notice when it has risen.
+  useEffect(() => {
+    if (!topUp || topUp.phase === 'added' || balanceCents == null) return;
+    const next = topUpProgress(topUp, balanceCents);
+    if (next !== topUp) setTopUp(next);
+  }, [topUp, balanceCents]);
+  const added = topUp?.phase === 'added';
+  useEffect(() => {
+    if (!added) return;
+    const t = setTimeout(() => setTopUp(null), TOPUP_ADDED_SHOW_MS);
+    return () => clearTimeout(t);
+  }, [added]);
+
   // Idempotency key for a top-up, held by the page (not the dialog) so closing
   // and reopening Add funds cannot mint a new key for the same charge and
   // double-charge. Tied to the body — editing the amount or switching to a new
@@ -80,7 +134,6 @@ const Billing = () => {
   // the Add funds dialog closed, so the page — not the dialog, which is
   // unmounted — shows the confirmation and polls the reload while the webhook
   // lands (#190 review).
-  const [checkoutOk, setCheckoutOk] = useState<number | null>(null);
   // Back from Replace card: the card on file before Stripe (see checkout.ts), until dismissed.
   const [cardReturn, setCardReturn] = useState<{ before: string | null } | null>(null);
   const [pollDone, setPollDone] = useState(false);
@@ -91,11 +144,12 @@ const Billing = () => {
     if (!result) return;
     if (result === 'card') setCardReturn({ before: readCardBefore() });
     const paid = result === 'card' ? null : readCheckoutAmount();
-    if (result === 'success') setCheckoutOk(paid ?? 0);
+    if (result === 'success') startTopUp(paid != null ? toCents(paid) : 0, null);
     q.delete('checkout');
     const rest = q.toString();
     window.history.replaceState(null, '', window.location.pathname + (rest ? `?${rest}` : '') + window.location.hash);
     reloadPayments();
+    if (result !== 'card') return;
     const t = setInterval(reloadPayments, 3000);
     const stop = setTimeout(() => {
       clearInterval(t);
@@ -180,9 +234,12 @@ const Billing = () => {
         </Alert>
       )}
 
-      {checkoutOk != null && (
-        <Alert severity="success" onClose={() => setCheckoutOk(null)}>
-          {checkoutOk > 0 ? `${money(checkoutOk)} paid.` : 'Payment received.'} Your balance updates in a minute or two.
+      {topUp && (
+        <Alert
+          severity={topUp.phase === 'added' ? 'success' : topUp.phase === 'slow' ? 'warning' : 'info'}
+          onClose={topUp.phase === 'adding' ? undefined : () => setTopUp(null)}
+        >
+          {topUpBanner(topUp)}
         </Alert>
       )}
 
@@ -197,6 +254,9 @@ const Billing = () => {
       >
         <Section title="Balance" fill>
           <Typography sx={{ ...text.amount, fontVariantNumeric: 'tabular-nums' }}>{money(bal)}</Typography>
+          {topUp?.phase === 'adding' && (
+            <Typography sx={{ ...text.secondary, marginTop: '4px' }}>{topUpAdding(topUp.cents)}</Typography>
+          )}
           {direct > 0 && (
             <Typography
               sx={{ ...text.secondary, marginTop: '4px' }}
@@ -265,7 +325,7 @@ const Billing = () => {
               profile={profile.data}
               payments={payments.data}
               balance={bal ?? null}
-              onPaid={reloadPayments}
+              onPaid={onPaid}
               onCancel={closeAdd}
               idemKeyFor={idemKeyFor}
               clearIdem={clearIdem}
@@ -282,7 +342,7 @@ const Billing = () => {
       </ComputeProvider>
 
       {/* Transactions: top-ups and charges, from payment-service's /transactions. */}
-      <BillingTransactions />
+      <BillingTransactions reloadSignal={txReload} />
     </Stack>
   );
 };

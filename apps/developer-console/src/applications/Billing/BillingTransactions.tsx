@@ -1,6 +1,6 @@
 import { Box, Button, Stack, Typography, Table, TableHead, TableBody, TableRow, TableCell } from '@cluster-apps/ui';
 import { ToggleButton, ToggleButtonGroup } from '@mui/material';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { useAccount } from '~/hooks';
 import { Pill, Section } from '~/components';
@@ -23,9 +23,14 @@ const FILTERS: { value: Filter; label: string; empty: string }[] = [
  * A charge is what the chain took from the balance in one balance reading, so
  * the charges add up to the months' Charged. Times are UTC, as the months are.
  */
-export function BillingTransactions() {
+export function BillingTransactions({ reloadSignal = 0 }: { reloadSignal?: number }) {
   const [filter, setFilter] = useState<Filter>('all');
   const { page, index, hasNext, hasPrevious, next, previous } = useTransactions(filter === 'all' ? null : filter);
+  // The page bumps this while it waits for a top-up to land, so the row shows up as soon as it is listed.
+  const reloadPage = page.reload;
+  useEffect(() => {
+    if (reloadSignal > 0) reloadPage();
+  }, [reloadSignal, reloadPage]);
   const api = usePaymentApi();
   const account = useAccount();
   const pubkey = account.account ? normalizeAccount(account.account) : null;

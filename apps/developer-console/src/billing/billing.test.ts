@@ -4,7 +4,7 @@ import { usd, usdBalance, money, signedMoney, monthLabel, brandName, runway } fr
 import { paymentStatus, topupNote, transactionRow, transactionsToCsv } from './model';
 import type { Account, Payment, Transaction } from './api';
 import { ApiError, balanceUsd, isUnconfirmed, paymentApi, toCents, type BillingAuth, type CardSummary } from './api';
-import { cardReturnStatus, cardSignature } from './checkout';
+import { cardReturnStatus, cardSignature, topUpProgress, topUpBanner, topUpAdding } from './checkout';
 import { shouldRegister } from './register';
 
 /**
@@ -451,5 +451,29 @@ describe('topupNote', () => {
       ),
     ).toBeNull();
     expect(topupNote(null, '2026-12')).toBeNull();
+  });
+});
+
+describe('top-up landing', () => {
+  const t = (over = {}) => ({ cents: 500, base: 0, phase: 'adding' as const, ...over });
+  it('takes the first balance read as the base', () => {
+    expect(topUpProgress(t({ base: null }), 1200)).toEqual(t({ base: 1200 }));
+  });
+  it('stays adding until the balance rises by the amount', () => {
+    expect(topUpProgress(t(), 0).phase).toBe('adding');
+    expect(topUpProgress(t(), 499).phase).toBe('adding');
+    expect(topUpProgress(t(), 500).phase).toBe('added');
+    expect(topUpProgress(t({ base: 300 }), 700).phase).toBe('adding');
+    expect(topUpProgress(t({ base: 300 }), 800).phase).toBe('added');
+  });
+  it('counts any rise when the amount is unknown, and still lands after a slow notice', () => {
+    expect(topUpProgress(t({ cents: 0 }), 1).phase).toBe('added');
+    expect(topUpProgress(t({ phase: 'slow' }), 500).phase).toBe('added');
+  });
+  it('words the states plainly', () => {
+    expect(topUpAdding(500)).toBe('Adding $5.00…');
+    expect(topUpBanner(t())).toBe('$5.00 paid — adding to your balance…');
+    expect(topUpBanner(t({ phase: 'added' }))).toBe('$5.00 added.');
+    expect(topUpBanner(t({ phase: 'slow' }))).toBe('Still adding $5.00 — refresh in a few minutes.');
   });
 });

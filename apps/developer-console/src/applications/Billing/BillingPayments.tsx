@@ -72,7 +72,8 @@ export function BillingPayments({
   /** Current balance in USD, for the "Balance after" preview; null while loading. */
   balance: number | null;
   /** Reload balance + profile + payments after a charge or a settings change. */
-  onPaid: () => void;
+  /** A top-up was paid (`paidCents`) or a setting saved (no amount). */
+  onPaid: (paidCents?: number) => void;
   /** Close the Add funds dialog (the Cancel button). */
   onCancel: () => void;
   /** Idempotency key for a top-up of `amount` (and `newCard`), held by the page
@@ -131,7 +132,7 @@ export function BillingPayments({
       if (p.status === 'succeeded') setStatus({ kind: 'ok', amount: paid });
       else if (p.status === 'processing') setStatus({ kind: 'pending', amount: paid });
       else setStatus({ kind: 'failed', message: p.failure ?? `the payment is ${p.status.replace(/_/g, ' ')}` });
-      onPaid();
+      onPaid(p.status === 'succeeded' || p.status === 'processing' ? p.amount_cents : undefined);
     } catch (e) {
       setRedirecting(false);
       if (e instanceof ApiError && (e.code === 'card_declined' || e.status === 402)) {
