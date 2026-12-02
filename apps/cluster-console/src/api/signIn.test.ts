@@ -152,3 +152,11 @@ describe('isNoRole', () => {
     expect(isNoRole(new Error('no_role'))).toBe(false);
   });
 });
+
+describe('isNoRole', () => {
+  it('is true only for the backend refusing a wallet with no role', () => {
+    expect(isNoRole(new ApiError(403, 'no_role', 'no role'))).toBe(true);
+    expect(isNoRole(new ApiError(403, 'manager_only', 'managers only'))).toBe(false);
+    expect(isNoRole(new Error('no_role'))).toBe(false);
+  });
+});
