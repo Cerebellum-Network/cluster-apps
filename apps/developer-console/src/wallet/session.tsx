@@ -1,7 +1,8 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { createDelegationHandle, type CefSigner, type DelegationHandle } from '@cef-ai/wallet';
+import { type CefSigner, type DelegationHandle } from '@cef-ai/wallet';
 import { useWalletConnect } from '@cef-ai/wallet-react';
 import { config } from '../config';
+import { clearDelegations, createCachedDelegation } from './delegationCache';
 import { clearUsageTokens } from '../inference/usageToken';
 import { forgetKey } from '../inference/sessionKey';
 import { BOOT_GRACE_MS, nextBootPhase, type BootPhase } from './bootPhase';
@@ -53,6 +54,7 @@ export interface Session {
  * charge, and re-minting needs no keys and no prompt.
  */
 const DELEGATION_TTL = '1h';
+const DELEGATION_TTL_MS = 60 * 60 * 1000;
 
 /** Exported for render tests, which provide a fixed session. */
 export const SessionContext = createContext<Session | null>(null);
@@ -84,8 +86,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const delegation = useMemo(
     () =>
       wallet
-        ? createDelegationHandle(() =>
-            wallet.requestDelegation({ capabilities: ['ddc-read'], appId: config.appId, ttl: DELEGATION_TTL }),
+        ? createCachedDelegation(
+            normalizeAccount(wallet.publicKeyHex),
+            () => wallet.requestDelegation({ capabilities: ['ddc-read'], appId: config.appId, ttl: DELEGATION_TTL }),
+            DELEGATION_TTL_MS,
           )
         : null,
     [wallet],
@@ -108,6 +112,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     } else if (wasConnected.current && !signingOut.current && w.status !== 'resuming') {
       // The usage token is a COMPUTE bearer for the bucket: it must not outlive the session.
       clearUsageTokens();
+      clearDelegations();
       forgetKey();
       setExpired(true);
     }
@@ -151,6 +156,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         setExpired(false);
         setLastAccount(null);
         clearUsageTokens();
+        clearDelegations();
         forgetKey();
         void w.logout().catch(() => {});
       },

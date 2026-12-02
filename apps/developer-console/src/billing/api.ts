@@ -221,7 +221,8 @@ async function call<T>(url: string, init?: RequestInit, auth?: BillingAuth | nul
   let res = await send(url, init, auth ? await token(() => auth.getToken()) : null);
   // A token that expired or was revoked between mint and use: re-mint once.
   // Safe to repeat — every call that creates something carries an Idempotency-Key.
-  if (res.status === 401 && auth) res = await send(url, init, await token(() => auth.refresh()));
+  if ((res.status === 401 || res.status === 403) && auth)
+    res = await send(url, init, await token(() => auth.refresh()));
   if (!res.ok) throw await readError(res);
   return res.json() as Promise<T>;
 }
