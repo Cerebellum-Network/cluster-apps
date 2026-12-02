@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { Fragment, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Alert, Box, LoadingButton, Stack, Typography } from '@cluster-apps/ui';
 import {
   Button,
@@ -9,46 +9,47 @@ import {
   DialogTitle,
   FormControlLabel,
   IconButton,
-  Radio,
-  RadioGroup,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableRow,
   TextField,
   Tooltip,
 } from '@mui/material';
 import { Add, Close, DeleteOutline, TuneOutlined } from '@mui/icons-material';
 
 import { ApiError } from '~/api/client';
-import { plansApi, type AdminPlan, type ApplyTo, type PlanSettings, type PlanTerms } from '~/api/plans';
-import {
-  color,
-  CouldNotRead,
-  Figure,
-  Figures,
-  Loading,
-  Mono,
-  NotYet,
-  PageHeader,
-  Panel,
-  Pill,
-  RowsTable,
-  text,
-} from '~/components/ui';
-import { num } from '~/format';
+import type { StorageView } from '~/api/metricsTypes';
+import { plansApi, type AdminPlan, type PlanSettings, type PlanTerms } from '~/api/plans';
+import type { InferenceView } from '~/api/types';
+import { color, CouldNotRead, hairline, Loading, NotYet, PageHeader, Panel, Pill, text } from '~/components/ui';
+import { bytes, num } from '~/format';
 import { useView } from '~/hooks/useView';
 import { useSession } from '~/session/SessionProvider';
 
 import {
+  capacityCheck,
+  changeOf,
+  counted,
+  dirty,
+  DISK_COPIES,
+  draftOf,
+  SELL_UP_TO,
+  type CapacityCheck,
+  type Draft,
+  type Field,
+  type Load,
+  type PlanChange,
+} from './plansEdit';
+import {
   emptyTerms,
   feeLabel,
-  formFromTerms,
-  givesLess,
   holders,
   idFromName,
   limitLines,
   PLAN_ID,
-  planStatus,
   publishImpact,
-  seats,
-  termsDiff,
   termsFromForm,
   unpinImpact,
   usd,
@@ -60,19 +61,29 @@ const newKey = () => crypto.randomUUID();
 
 const failure = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
+/** Public plans by fee, then the private ones (deals). */
+const order = (a: AdminPlan, b: AdminPlan) =>
+  Number(b.public) - Number(a.public) || a.fee_cents - b.fee_cents || a.name.localeCompare(b.name);
+
+/** The latest disk total the storage view has. */
+function diskTotal(v: StorageView | null): number | null {
+  for (let i = (v?.series.length ?? 0) - 1; i >= 0; i--) {
+    const t = v!.series[i].total_bytes;
+    if (t !== null) return t;
+  }
+  return null;
+}
+
 /**
- * Plans (M15): the cluster's plan catalogue as its manager runs it. A change
- * is never an edit: it publishes the plan's next version, and the manager
- * chooses whether the accounts on it follow or keep the version they have.
+ * Plans (M15, canvas e0): what customers can buy, a column per plan edited in
+ * place, saved together; and the plans against the cluster's capacity.
  */
 export function Plans() {
   const v = useView<{ plans: AdminPlan[] }>('/plans', undefined, 60_000);
+  const inf = useView<InferenceView>('/inference', undefined, 60_000);
+  const disk = useView<StorageView>('/storage', { days: 1 }, 300_000);
   const [dialog, setDialog] = useState<
-    | { kind: 'create' }
-    | { kind: 'publish'; plan: AdminPlan }
-    | { kind: 'unpin'; plan: AdminPlan }
-    | { kind: 'settings'; plan: AdminPlan }
-    | null
+    { kind: 'create' } | { kind: 'unpin'; plan: AdminPlan } | { kind: 'settings'; plan: AdminPlan } | null
   >(null);
   const plans = v.data?.plans ?? null;
   const notServed = v.error instanceof ApiError && v.error.status === 404;
@@ -85,14 +96,13 @@ export function Plans() {
     <>
       <PageHeader
         title="Plans"
-        subtitle="What accounts on this cluster pay each month, what that includes and what they may run. A change publishes the plan’s next version."
         updatedAt={v.updatedAt}
         onRefresh={notServed ? undefined : v.refresh}
         refreshing={v.loading}
         actions={
           plans && (
-            <Button variant="contained" startIcon={<Add />} onClick={() => setDialog({ kind: 'create' })}>
-              New plan
+            <Button variant="outlined" color="secondary" onClick={() => setDialog({ kind: 'create' })}>
+              Add plan
             </Button>
           )
         }
@@ -104,10 +114,19 @@ export function Plans() {
       )}
       {v.error && !notServed && !plans && <CouldNotRead error={v.error} what="plans" />}
       {!plans && !v.error && <Loading />}
-      {plans && <Catalogue plans={plans} open={setDialog} />}
+      {plans && (
+        <Board
+          plans={plans}
+          models={inf.data?.models.map((m) => ({ model: m.model, capacity: m.ceiling })) ?? null}
+          modelsError={inf.error}
+          disk={diskTotal(disk.data)}
+          diskError={disk.error}
+          refresh={v.refresh}
+          open={setDialog}
+        />
+      )}
 
-      {dialog?.kind === 'create' && <PlanDialog onClose={() => setDialog(null)} onDone={done} />}
-      {dialog?.kind === 'publish' && <PlanDialog plan={dialog.plan} onClose={() => setDialog(null)} onDone={done} />}
+      {dialog?.kind === 'create' && <CreateDialog onClose={() => setDialog(null)} onDone={done} />}
       {dialog?.kind === 'unpin' && <UnpinDialog plan={dialog.plan} onClose={() => setDialog(null)} onDone={done} />}
       {dialog?.kind === 'settings' && (
         <SettingsDialog plan={dialog.plan} onClose={() => setDialog(null)} onDone={done} />
@@ -116,151 +135,573 @@ export function Plans() {
   );
 }
 
-function Catalogue({
+function Board({
   plans,
+  models,
+  modelsError,
+  disk,
+  diskError,
+  refresh,
   open,
 }: {
   plans: AdminPlan[];
-  open: (d: { kind: 'publish' | 'unpin' | 'settings'; plan: AdminPlan }) => void;
+  models: { model: string; capacity: number | null }[] | null;
+  modelsError: Error | null;
+  disk: number | null;
+  diskError: Error | null;
+  refresh: () => void;
+  open: (d: { kind: 'unpin' | 'settings'; plan: AdminPlan }) => void;
 }) {
-  const onSale = plans.filter((p) => planStatus(p).label === 'On sale').length;
-  const accounts = plans.reduce((n, p) => n + holders(p), 0);
-  const byDefault = plans.find((p) => p.default);
-  const pinned = plans.reduce((n, p) => n + p.pinned, 0);
+  const { api } = useSession();
+  const calls = useMemo(() => plansApi(api), [api]);
+  const [drafts, setDrafts] = useState<Record<string, Draft>>({});
+  const [onlyNew, setOnlyNew] = useState<Record<string, boolean>>({});
+  const [sellUpTo, setSellUpTo] = useState(`${SELL_UP_TO}`);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState<string[]>([]);
+  // One Idempotency-Key per change, held across retries of that same change.
+  const keys = useRef(new Map<string, string>());
+  const keyFor = (what: string) => {
+    if (!keys.current.has(what)) keys.current.set(what, newKey());
+    return keys.current.get(what)!;
+  };
+  const now = useMemo(() => new Date(), []);
+
+  const columns = plans.filter((p) => !p.retired_at).sort(order);
+  const retired = plans.filter((p) => p.retired_at);
+  const draft = (p: AdminPlan) => drafts[p.id] ?? draftOf(p);
+  const set = (p: AdminPlan, field: Field, value: string | boolean) =>
+    setDrafts((d) => ({ ...d, [p.id]: { ...draft(p), [field]: value } }));
+  const changes = columns.map((p) => changeOf(p, draft(p)));
+  const byId = Object.fromEntries(changes.map((c) => [c.plan.id, c]));
+  const pending = changes.filter(dirty);
+  const invalid = changes.some((c) => Object.keys(c.errors).length > 0);
+  const newOnly = (c: PlanChange) => onlyNew[c.plan.id] ?? c.less;
+
+  // The check runs on the plans as edited, so the manager sees a change's
+  // effect before saving it.
+  const sell = Number(sellUpTo) > 0 ? Number(sellUpTo) : SELL_UP_TO;
+  const edited = plans.map((p) => {
+    const c = byId[p.id];
+    return c?.terms ? { ...p, ...c.terms } : p;
+  });
+  const check = models ? capacityCheck(edited, models, disk, sell) : null;
+  const over = check ? [...check.models, ...(check.storage ? [check.storage] : [])].filter((l) => l.over) : [];
+
+  const save = async () => {
+    setBusy(true);
+    const errors: string[] = [];
+    for (const c of pending) {
+      try {
+        if (c.settings)
+          await calls.update(c.plan.id, c.settings, keyFor(`${c.plan.id}:s:${JSON.stringify(c.settings)}`));
+        if (c.terms) {
+          const applyTo = newOnly(c) ? 'new_accounts' : 'all';
+          await calls.publish(
+            c.plan.id,
+            c.terms,
+            applyTo,
+            keyFor(`${c.plan.id}:v:${applyTo}:${JSON.stringify(c.terms)}`),
+          );
+        }
+        setDrafts((d) => {
+          const rest = { ...d };
+          delete rest[c.plan.id];
+          return rest;
+        });
+      } catch (e) {
+        errors.push(`${c.plan.name}: ${failure(e)}`);
+      }
+    }
+    setFailed(errors);
+    setBusy(false);
+    refresh();
+  };
+
   return (
     <Stack spacing={2}>
-      <Figures columns={3}>
-        <Figure label="Plans on sale" value={num(onSale, 0)} sub={`of ${num(plans.length, 0)} in the catalogue`} />
-        <Figure
-          label="Accounts"
-          value={num(accounts, 0)}
-          sub={
-            byDefault
-              ? `${num(byDefault.default_accounts, 0)} on ${byDefault.name} without choosing a plan`
-              : 'on the plans below'
-          }
-        />
-        <Figure
-          label="Pinned to an older version"
-          value={num(pinned, 0)}
-          sub={pinned ? 'they keep the terms they took' : 'every account follows its plan'}
-        />
-      </Figures>
-      <Panel flush title="Every plan" subtitle="At its current version. Accounts pinned to an older one keep theirs.">
-        <RowsTable
-          rows={plans}
-          rowKey={(p) => p.id}
-          empty="No plans yet: every account is on the cluster's default plan."
-          columns={[
-            {
-              label: 'Plan',
-              render: (p) => (
-                <Stack>
-                  <Stack direction="row" spacing={1} alignItems="center" sx={{ whiteSpace: 'nowrap' }}>
-                    <b>{p.name}</b>
-                    {p.default && (
-                      <Pill title="Every account with no plan of its own is on it, and every new account starts on it.">
-                        Default
-                      </Pill>
-                    )}
-                  </Stack>
-                  <Typography sx={{ ...text.caption, color: color.textTertiary }}>
-                    <Mono>{p.id}</Mono> · version {p.version}
-                  </Typography>
-                </Stack>
-              ),
-            },
-            {
-              label: 'Status',
-              render: (p) => {
-                const s = planStatus(p);
-                return (
-                  <Pill tone={s.tone} title={s.why}>
-                    {s.label}
-                  </Pill>
-                );
-              },
-            },
-            { label: 'Fee', align: 'right', render: (p) => <Box sx={{ whiteSpace: 'nowrap' }}>{feeLabel(p)}</Box> },
-            {
-              label: 'Included',
-              align: 'right',
-              render: (p) => (
-                <Box sx={{ whiteSpace: 'nowrap' }}>{p.included_cents ? `${usd(p.included_cents)} a month` : '—'}</Box>
-              ),
-            },
-            {
-              label: 'Limits',
-              render: (p) => {
-                const ls = limitLines(p.limits);
-                return ls.length ? (
-                  <Stack sx={{ minWidth: 170 }}>
-                    {ls.map((l) => (
-                      <span key={l}>{l}</span>
-                    ))}
-                  </Stack>
-                ) : (
-                  <span style={{ color: color.textTertiary }}>No limits</span>
-                );
-              },
-            },
-            {
-              label: (
-                <Tooltip title="Accounts on the plan now, against its cap. The default plan counts the accounts on it without choosing it, as sign-up does.">
-                  <span>Accounts</span>
-                </Tooltip>
-              ),
-              align: 'right',
-              render: (p) => (
-                <Stack alignItems="flex-end" sx={{ whiteSpace: 'nowrap' }}>
-                  <span>{seats(p).text}</span>
-                  {p.default_accounts > 0 && (
-                    <Typography sx={{ ...text.caption, color: color.textTertiary }}>
-                      {num(p.default_accounts, 0)} by default
+      {pending.length > 0 && (
+        <Box
+          role="status"
+          sx={{
+            border: `1px solid ${color.primary}`,
+            backgroundColor: color.primaryTint,
+            borderRadius: '12px',
+            padding: '12px 16px',
+          }}
+        >
+          <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} justifyContent="space-between">
+            <Box minWidth={0}>
+              <Typography sx={{ fontSize: 14, fontWeight: 700 }}>
+                {pending.reduce((n, c) => n + c.lines.length, 0) === 1
+                  ? '1 unsaved change'
+                  : `${pending.reduce((n, c) => n + c.lines.length, 0)} unsaved changes`}
+                :{' '}
+                <Box component="span" sx={{ fontWeight: 400 }}>
+                  {pending.flatMap((c) => c.lines).join('; ')}.
+                </Box>
+              </Typography>
+              {pending
+                .filter((c) => c.terms)
+                .map((c) => (
+                  <Box key={c.plan.id} sx={{ marginTop: 0.5 }}>
+                    <Typography sx={{ ...text.secondary }}>
+                      {publishImpact(c.plan, newOnly(c) ? 'new_accounts' : 'all', now).join(' ')}
                     </Typography>
-                  )}
-                  {p.pinned > 0 && (
-                    <Typography sx={{ ...text.caption, color: color.textTertiary }}>{p.pinned} pinned</Typography>
-                  )}
-                </Stack>
-              ),
-            },
-            {
-              label: '',
-              align: 'right',
-              render: (p) => (
-                <Stack direction="row" spacing={1} justifyContent="flex-end" sx={{ whiteSpace: 'nowrap' }}>
-                  {p.pinned > 0 && !p.retired_at && (
-                    <Button
-                      size="small"
-                      variant="text"
-                      color="secondary"
-                      onClick={() => open({ kind: 'unpin', plan: p })}
+                    {holders(c.plan) > 0 && (
+                      <FormControlLabel
+                        sx={{ '& .MuiFormControlLabel-label': { fontSize: 13 } }}
+                        control={
+                          <Checkbox
+                            size="small"
+                            checked={newOnly(c)}
+                            onChange={(e) => setOnlyNew((o) => ({ ...o, [c.plan.id]: e.target.checked }))}
+                          />
+                        }
+                        label={`Only accounts that take ${c.plan.name} from now${c.less ? ' (it costs more or gives less: tell the accounts on it before you move them)' : ''}`}
+                      />
+                    )}
+                  </Box>
+                ))}
+              {invalid && (
+                <Typography sx={{ fontSize: 13, color: color.danger, marginTop: 0.5 }}>
+                  Fix the fields in red first.
+                </Typography>
+              )}
+            </Box>
+            <Stack direction="row" spacing={1} alignItems="flex-start" flexShrink={0}>
+              <Button
+                variant="outlined"
+                color="secondary"
+                disabled={busy}
+                onClick={() => {
+                  setDrafts({});
+                  setOnlyNew({});
+                  setFailed([]);
+                }}
+              >
+                Discard
+              </Button>
+              <LoadingButton variant="contained" loading={busy} disabled={invalid} onClick={save}>
+                Save plans
+              </LoadingButton>
+            </Stack>
+          </Stack>
+        </Box>
+      )}
+      {failed.length > 0 && (
+        <Alert severity="error" onClose={() => setFailed([])}>
+          {failed.join(' · ')}
+        </Alert>
+      )}
+      {over.length > 0 && (
+        <Alert severity="warning">
+          The plans sell more than {sell}% of {over.map((l) => `${l.name} (${Math.round(l.share!)}%)`).join(', ')}. A
+          check, not a rule: nothing is refused.
+        </Alert>
+      )}
+
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: 'minmax(0, 1fr) 340px' }, gap: 2 }}>
+        <Panel flush>
+          <Catalogue columns={columns} byId={byId} draft={draft} set={set} check={check} open={open} />
+          <Box sx={{ padding: '12px 22px 16px', borderTop: hairline }}>
+            <Typography sx={{ ...text.caption, color: color.textSecondary }}>
+              Leave a field empty to keep it out of the plan; the Developer Console hides that line. Every plan pays per
+              use at the cluster’s prices. A change reaches the accounts on a plan at their next fee, on the 1st, limits
+              too; accounts that take it from now get it at once.
+            </Typography>
+            <Typography sx={{ ...text.caption, color: color.textTertiary, marginTop: 0.5 }}>
+              Requests at once are per model for now: one number for all models together needs the inference gateway to
+              count per account.
+            </Typography>
+            {retired.length > 0 && (
+              <Typography sx={{ ...text.caption, color: color.textSecondary, marginTop: 1 }}>
+                Retired:{' '}
+                {retired.map((p, i) => (
+                  <Fragment key={p.id}>
+                    {i > 0 && ', '}
+                    <Box
+                      component="button"
+                      onClick={() => open({ kind: 'settings', plan: p })}
+                      sx={{ all: 'unset', cursor: 'pointer', color: color.primary }}
                     >
-                      Move pinned
-                    </Button>
+                      {p.name}
+                    </Box>{' '}
+                    ({num(holders(p), 0)} on it)
+                  </Fragment>
+                ))}
+              </Typography>
+            )}
+          </Box>
+        </Panel>
+        <CapacityPanel
+          check={check}
+          modelsError={modelsError}
+          diskError={diskError}
+          disk={disk}
+          sellUpTo={sellUpTo}
+          setSellUpTo={setSellUpTo}
+          sell={sell}
+        />
+      </Box>
+    </Stack>
+  );
+}
+
+/** One editable cell. */
+function Cell({
+  value,
+  onChange,
+  changed,
+  error,
+  placeholder,
+  prefix,
+  suffix,
+  label,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  changed: boolean;
+  error?: string;
+  placeholder: string;
+  prefix?: string;
+  suffix?: string;
+  label: string;
+}) {
+  return (
+    <Tooltip title={error ?? ''} open={error ? undefined : false}>
+      <TextField
+        size="small"
+        value={value}
+        placeholder={placeholder}
+        onChange={(e) => onChange(e.target.value)}
+        error={!!error}
+        inputProps={{ 'aria-label': label, style: { textAlign: 'right' } }}
+        InputProps={{
+          startAdornment: prefix ? <Box sx={{ color: color.textTertiary, marginRight: 0.5 }}>{prefix}</Box> : null,
+          endAdornment: suffix ? <Box sx={{ color: color.textTertiary, marginLeft: 0.5 }}>{suffix}</Box> : null,
+        }}
+        sx={{
+          width: 120,
+          '& .MuiOutlinedInput-root': { fontSize: 14, backgroundColor: color.surface },
+          ...(changed && !error && { '& fieldset': { borderColor: `${color.primary} !important`, borderWidth: 2 } }),
+        }}
+      />
+    </Tooltip>
+  );
+}
+
+function Catalogue({
+  columns,
+  byId,
+  draft,
+  set,
+  check,
+  open,
+}: {
+  columns: AdminPlan[];
+  byId: Record<string, PlanChange>;
+  draft: (p: AdminPlan) => Draft;
+  set: (p: AdminPlan, field: Field, value: string | boolean) => void;
+  check: CapacityCheck | null;
+  open: (d: { kind: 'unpin' | 'settings'; plan: AdminPlan }) => void;
+}) {
+  const row = (label: string, caption: string, cell: (p: AdminPlan) => ReactNode) => (
+    <TableRow>
+      <TableCell sx={{ verticalAlign: 'top' }}>
+        <Typography sx={{ fontSize: 13.5, fontWeight: 600 }}>{label}</Typography>
+        <Typography sx={{ ...text.caption, color: color.textTertiary, maxWidth: 160 }}>{caption}</Typography>
+      </TableCell>
+      {columns.map((p) => (
+        <TableCell key={p.id} align="right" sx={{ verticalAlign: 'top' }}>
+          {cell(p)}
+        </TableCell>
+      ))}
+    </TableRow>
+  );
+  const section = (label: string) => (
+    <TableRow>
+      <TableCell colSpan={columns.length + 1} sx={{ paddingTop: '14px !important' }}>
+        <Typography sx={{ ...text.label, color: color.textSecondary }}>{label}</Typography>
+      </TableCell>
+    </TableRow>
+  );
+  const field =
+    (f: Exclude<Field, 'offered'>, label: string, placeholder: string, prefix?: string, suffix?: string) =>
+    (p: AdminPlan) => {
+      const d = draft(p);
+      return (
+        <Cell
+          label={`${p.name} ${label}`}
+          value={d[f]}
+          onChange={(v) => set(p, f, v)}
+          changed={d[f] !== draftOf(p)[f]}
+          error={byId[p.id]?.errors[f]}
+          placeholder={placeholder}
+          prefix={prefix}
+          suffix={suffix}
+        />
+      );
+    };
+  const otherModels = (p: AdminPlan) =>
+    Object.entries(p.limits.inference?.models ?? {})
+      .filter(([m]) => m !== '*')
+      .map(([m, l]) => `${m}: ${l.maxInFlight}`);
+
+  return (
+    <Box sx={{ overflowX: 'auto' }}>
+      <Table
+        size="small"
+        sx={{
+          '& td, & th': { borderColor: color.grid, paddingTop: '8px', paddingBottom: '8px' },
+          '& td:first-of-type, & th:first-of-type': { paddingLeft: '22px', minWidth: 170 },
+          '& td:last-of-type, & th:last-of-type': { paddingRight: '22px' },
+        }}
+      >
+        <TableHead>
+          <TableRow sx={{ backgroundColor: color.inset }}>
+            <TableCell sx={{ verticalAlign: 'bottom' }}>
+              <Typography sx={{ fontSize: 13.5, fontWeight: 700 }}>What customers can buy</Typography>
+            </TableCell>
+            {columns.map((p) => (
+              <TableCell key={p.id} align="right" sx={{ verticalAlign: 'bottom', minWidth: 140 }}>
+                <Stack direction="row" spacing={0.5} alignItems="center" justifyContent="flex-end">
+                  {p.default && (
+                    <Pill title="Every account with no plan of its own is on it, and every new account starts on it.">
+                      Default
+                    </Pill>
                   )}
-                  <Tooltip title="Name, offer, cap, retire">
+                  <Typography sx={{ fontSize: 15, fontWeight: 700, whiteSpace: 'nowrap' }}>{p.name}</Typography>
+                  <Tooltip title={`${p.name}: name, retire`}>
                     <IconButton
                       size="small"
                       aria-label={`${p.name} settings`}
                       onClick={() => open({ kind: 'settings', plan: p })}
                     >
-                      <TuneOutlined sx={{ fontSize: 18 }} />
+                      <TuneOutlined sx={{ fontSize: 16 }} />
                     </IconButton>
                   </Tooltip>
-                  {!p.retired_at && (
-                    <Button size="small" variant="outlined" onClick={() => open({ kind: 'publish', plan: p })}>
-                      New version
-                    </Button>
-                  )}
                 </Stack>
-              ),
-            },
-          ]}
-        />
-      </Panel>
-    </Stack>
+                <Typography sx={{ ...text.caption, color: color.textTertiary }}>
+                  {p.public ? 'public' : 'a deal, not offered'} · version {p.version}
+                </Typography>
+              </TableCell>
+            ))}
+          </TableRow>
+        </TableHead>
+        <TableBody>
+          {section('Price')}
+          {row('Monthly fee', 'charged on the 1st, prorated in the first month', field('fee', 'monthly fee', '0', '$'))}
+          {row('Included use', 'spent before the balance, any service', field('included', 'included use', 'none', '$'))}
+          {section('Limits, for the whole account')}
+          {row('Inference', 'requests at once on each model', (p) => (
+            <Stack alignItems="flex-end">
+              {field('inference', 'requests at once', 'no limit')(p)}
+              {otherModels(p).length > 0 && (
+                <Typography sx={{ ...text.caption, color: color.textTertiary, marginTop: 0.5 }}>
+                  {otherModels(p).join(' · ')}
+                </Typography>
+              )}
+            </Stack>
+          ))}
+          {row('Storage', 'quota', field('storage', 'storage', 'not in plan', undefined, 'GB'))}
+          {row('Delivery', 'a month', field('delivery', 'delivery', 'not in plan', undefined, 'GB'))}
+          {section('Selling')}
+          {row('Shown in the Developer Console', 'a deal is not: it is agreed one to one', (p) => {
+            const d = draft(p);
+            return (
+              <FormControlLabel
+                labelPlacement="end"
+                sx={{
+                  marginRight: 0,
+                  '& .MuiFormControlLabel-label': { fontSize: 13 },
+                  ...(d.offered !== p.public && { color: color.primary }),
+                }}
+                control={
+                  <Checkbox size="small" checked={d.offered} onChange={(e) => set(p, 'offered', e.target.checked)} />
+                }
+                label="On sale"
+              />
+            );
+          })}
+          {row('Sell up to', 'subscriptions; then the plan shows sold out', (p) => {
+            const d = draft(p);
+            const fits = check?.fits[p.id];
+            const cap = d.cap.trim() && /^\d+$/.test(d.cap.trim()) ? Number(d.cap) : null;
+            const short = fits && cap !== null && cap - holders(p) > fits.n;
+            return (
+              <Stack alignItems="flex-end">
+                {field('cap', 'sell up to', 'no limit')(p)}
+                <Typography
+                  sx={{
+                    ...text.caption,
+                    marginTop: 0.5,
+                    color: short ? color.warning : color.textTertiary,
+                    maxWidth: 140,
+                  }}
+                >
+                  {!counted(p) ? 'best effort, not counted' : fits ? `fits ${num(fits.n, 0)} more: ${fits.by}` : ''}
+                </Typography>
+              </Stack>
+            );
+          })}
+          {row('Customers on it', 'everyone with no plan of their own is on the default', (p) => (
+            <Stack alignItems="flex-end">
+              <Typography sx={{ fontSize: 14, fontWeight: 700 }}>{num(holders(p), 0)}</Typography>
+              {p.default && (
+                <Typography sx={{ ...text.caption, color: color.textTertiary }}>
+                  {num(p.default_accounts, 0)} by default
+                </Typography>
+              )}
+              {p.pinned > 0 && (
+                <Box
+                  component="button"
+                  onClick={() => open({ kind: 'unpin', plan: p })}
+                  sx={{ all: 'unset', cursor: 'pointer', ...text.caption, color: color.primary }}
+                >
+                  {num(p.pinned, 0)} on older terms · Move
+                </Box>
+              )}
+            </Stack>
+          ))}
+        </TableBody>
+      </Table>
+    </Box>
+  );
+}
+
+/** A load against capacity: the fill, and the sell-up-to mark. */
+function Bar({ load, sell }: { load: Load; sell: number }) {
+  const scale = Math.max(200, load.share ?? 0);
+  return (
+    <Box sx={{ position: 'relative', height: 6, borderRadius: 3, backgroundColor: color.grid, marginTop: '6px' }}>
+      <Box
+        sx={{
+          position: 'absolute',
+          inset: 0,
+          width: `${Math.min(100, ((load.share ?? 0) / scale) * 100)}%`,
+          borderRadius: 3,
+          backgroundColor: load.over ? color.warning : color.primary,
+        }}
+      />
+      <Box
+        aria-hidden
+        sx={{
+          position: 'absolute',
+          top: -3,
+          left: `${(sell / scale) * 100}%`,
+          width: 2,
+          height: 12,
+          backgroundColor: color.text,
+        }}
+      />
+    </Box>
+  );
+}
+
+function CapacityPanel({
+  check,
+  modelsError,
+  diskError,
+  disk,
+  sellUpTo,
+  setSellUpTo,
+  sell,
+}: {
+  check: CapacityCheck | null;
+  modelsError: Error | null;
+  diskError: Error | null;
+  disk: number | null;
+  sellUpTo: string;
+  setSellUpTo: (v: string) => void;
+  sell: number;
+}) {
+  const figure = (l: Load, unit?: (n: number) => string) =>
+    l.capacity === null
+      ? 'capacity not known'
+      : `${unit ? unit(l.sold) : num(l.sold, 0)} of ${unit ? unit(l.capacity) : num(l.capacity, 0)} · ${Math.round(l.share!)}%`;
+  const gb = (n: number) => bytes(n * 1e9);
+  return (
+    <Panel
+      title="Against the cluster’s capacity"
+      subtitle="If every paying customer ran all they may on one model at once. Free is best effort and not counted. A check, not a rule."
+    >
+      <Stack spacing={2}>
+        <Stack
+          direction="row"
+          alignItems="center"
+          justifyContent="space-between"
+          sx={{ padding: '8px 10px', borderRadius: '10px', backgroundColor: color.inset }}
+        >
+          <Box>
+            <Typography sx={{ fontSize: 13.5, fontWeight: 600 }}>Sell up to</Typography>
+            <Typography sx={{ ...text.caption, color: color.textTertiary }}>
+              of capacity; the black mark on each bar
+            </Typography>
+          </Box>
+          <TextField
+            size="small"
+            value={sellUpTo}
+            onChange={(e) => setSellUpTo(e.target.value.replace(/[^\d]/g, ''))}
+            inputProps={{ 'aria-label': 'Sell up to, percent of capacity', style: { textAlign: 'right' } }}
+            InputProps={{ endAdornment: <Box sx={{ color: color.textTertiary, marginLeft: 0.5 }}>%</Box> }}
+            sx={{ width: 90, '& .MuiOutlinedInput-root': { backgroundColor: color.surface } }}
+          />
+        </Stack>
+        {modelsError && !check && <CouldNotRead error={modelsError} what="model capacity" />}
+        {!modelsError && !check && <Loading />}
+        {check?.models.map((m) => (
+          <Box key={m.name}>
+            <Stack direction="row" justifyContent="space-between" spacing={1}>
+              <Typography sx={{ fontSize: 13.5, fontWeight: 600, wordBreak: 'break-all' }}>{m.name}</Typography>
+              <Typography
+                sx={{ fontSize: 12.5, whiteSpace: 'nowrap', color: m.over ? color.warning : color.textSecondary }}
+              >
+                {figure(m)}
+              </Typography>
+            </Stack>
+            {m.capacity !== null && <Bar load={m} sell={sell} />}
+          </Box>
+        ))}
+        {check && check.models.length === 0 && (
+          <Typography sx={text.secondary}>No model is serving: nothing to check against.</Typography>
+        )}
+        {check && (
+          <Box sx={{ borderTop: hairline, paddingTop: 1.5 }}>
+            {check.storage ? (
+              <>
+                <Stack direction="row" justifyContent="space-between" spacing={1}>
+                  <Typography sx={{ fontSize: 13.5, fontWeight: 600 }}>Storage quotas</Typography>
+                  <Typography
+                    sx={{
+                      fontSize: 12.5,
+                      whiteSpace: 'nowrap',
+                      color: check.storage.over ? color.warning : color.textSecondary,
+                    }}
+                  >
+                    {figure(check.storage, gb)}
+                  </Typography>
+                </Stack>
+                <Bar load={check.storage} sell={sell} />
+                <Typography sx={{ ...text.caption, color: color.textTertiary, marginTop: 1 }}>
+                  {gb(check.storage.capacity ?? 0)} usable = {bytes(disk)} of disk ÷ {DISK_COPIES} copies. Delivery has
+                  no capacity figure yet.
+                </Typography>
+              </>
+            ) : diskError ? (
+              <CouldNotRead error={diskError} what="the storage disk" />
+            ) : (
+              <Typography sx={text.secondary}>Reading the storage disk…</Typography>
+            )}
+          </Box>
+        )}
+        {check && check.unlimited.length > 0 && (
+          <Typography sx={{ ...text.caption, color: color.textSecondary }}>
+            Not counted: {check.unlimited.join(', ')} set{check.unlimited.length === 1 ? 's' : ''} no inference limit.
+          </Typography>
+        )}
+      </Stack>
+    </Panel>
   );
 }
 
@@ -385,44 +826,31 @@ function Rows({ rows }: { rows: [string, ReactNode][] }) {
   );
 }
 
-/**
- * A new plan (no `plan`) or a plan's next version: the form, then a confirm
- * step that says who the change reaches. One Idempotency-Key per dialog, held
- * across retries.
- */
-function PlanDialog({ plan, onClose, onDone }: { plan?: AdminPlan; onClose: () => void; onDone: () => void }) {
+/** A new plan: the form, then a summary. One Idempotency-Key per dialog, held across retries. */
+function CreateDialog({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
   const { api } = useSession();
   const calls = useMemo(() => plansApi(api), [api]);
   const key = useMemo(newKey, []);
-  const [form, setForm] = useState<TermsForm>(() => (plan ? formFromTerms(plan) : emptyTerms));
+  const [form, setForm] = useState<TermsForm>(emptyTerms);
   const [name, setName] = useState('');
   const [id, setId] = useState('');
   const [idTouched, setIdTouched] = useState(false);
   const [offered, setOffered] = useState(true);
   const [cap, setCap] = useState('');
-  const [applyTo, setApplyTo] = useState<ApplyTo>('all');
   const [errors, setErrors] = useState<FormErrors & { name?: string; id?: string; cap?: string }>({});
   const [terms, setTerms] = useState<PlanTerms | null>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
-  const now = useMemo(() => new Date(), []);
 
   const planId = idTouched ? id : idFromName(name);
   const review = () => {
     const r = termsFromForm(form);
     const errs: typeof errors = 'errors' in r ? { ...r.errors } : {};
-    if (!plan) {
-      if (!name.trim()) errs.name = 'Name the plan.';
-      if (!PLAN_ID.test(planId)) errs.id = 'Lower-case letters, digits, - or _, starting with a letter.';
-      if (cap.trim() && !/^\d+$/.test(cap.trim())) errs.cap = 'A whole number, or blank for no cap.';
-    }
+    if (!name.trim()) errs.name = 'Name the plan.';
+    if (!PLAN_ID.test(planId)) errs.id = 'Lower-case letters, digits, - or _, starting with a letter.';
+    if (cap.trim() && !/^\d+$/.test(cap.trim())) errs.cap = 'A whole number, or blank for no limit.';
     setErrors(errs);
     if (Object.keys(errs).length || !('terms' in r)) return;
-    if (plan && termsDiff(plan, r.terms).length === 0) {
-      setErrors({ fee: 'Nothing changed: a new version needs at least one different term.' });
-      return;
-    }
-    setApplyTo(plan && givesLess(plan, r.terms) ? 'new_accounts' : 'all');
     setTerms(r.terms);
   };
 
@@ -431,12 +859,10 @@ function PlanDialog({ plan, onClose, onDone }: { plan?: AdminPlan; onClose: () =
     setBusy(true);
     setFailed(null);
     try {
-      if (plan) await calls.publish(plan.id, terms, applyTo, key);
-      else
-        await calls.create(
-          { id: planId, name: name.trim(), public: offered, for_sale: cap.trim() ? Number(cap) : null, terms },
-          key,
-        );
+      await calls.create(
+        { id: planId, name: name.trim(), public: offered, for_sale: cap.trim() ? Number(cap) : null, terms },
+        key,
+      );
       onDone();
     } catch (e) {
       setFailed(failure(e));
@@ -444,12 +870,10 @@ function PlanDialog({ plan, onClose, onDone }: { plan?: AdminPlan; onClose: () =
     }
   };
 
-  const title = plan ? `New version of ${plan.name}` : 'New plan';
-
   if (terms) {
     return (
       <DialogFrame
-        title={title}
+        title="Add plan"
         onClose={onClose}
         busy={busy}
         actions={
@@ -458,52 +882,22 @@ function PlanDialog({ plan, onClose, onDone }: { plan?: AdminPlan; onClose: () =
               Back
             </Button>
             <LoadingButton variant="contained" onClick={submit} loading={busy}>
-              {plan ? `Publish version ${plan.version + 1}` : 'Create plan'}
+              Add plan
             </LoadingButton>
           </>
         }
       >
         <Stack spacing={2}>
-          {plan ? (
-            <>
-              <Rows rows={termsDiff(plan, terms).map((d) => [d.what, `${d.from} → ${d.to}`])} />
-              <Box>
-                <Typography sx={{ ...text.label, marginBottom: 0.5 }}>Who gets it</Typography>
-                {givesLess(plan, terms) && (
-                  <Typography sx={{ ...text.caption, color: color.textSecondary, marginBottom: 0.5 }}>
-                    It costs more or gives less, so only accounts that take it from now get it unless you choose
-                    otherwise. Tell the accounts on {plan.name} before you move them with Move pinned.
-                  </Typography>
-                )}
-                <RadioGroup value={applyTo} onChange={(e) => setApplyTo(e.target.value as ApplyTo)}>
-                  <FormControlLabel value="all" control={<Radio size="small" />} label="Every account on the plan" />
-                  <FormControlLabel
-                    value="new_accounts"
-                    control={<Radio size="small" />}
-                    label="Only accounts that take it from now"
-                  />
-                </RadioGroup>
-              </Box>
-              <Box sx={{ padding: '10px 12px', borderRadius: '10px', backgroundColor: color.inset }}>
-                {publishImpact(plan, applyTo, now).map((l) => (
-                  <Typography key={l} sx={{ fontSize: 13.5 }}>
-                    {l}
-                  </Typography>
-                ))}
-              </Box>
-            </>
-          ) : (
-            <Rows
-              rows={[
-                ['Plan', `${name.trim()} (${planId})`],
-                ['Monthly fee', feeLabel(terms)],
-                ['Included use', terms.included_cents ? `${usd(terms.included_cents)} a month` : 'None'],
-                ['Limits', limitLines(terms.limits).join(' · ') || 'No limits'],
-                ['Offered', offered ? 'To every account in the Developer Console' : 'Only by agreement'],
-                ['Cap', cap.trim() ? `${cap.trim()} accounts at most` : 'No cap'],
-              ]}
-            />
-          )}
+          <Rows
+            rows={[
+              ['Plan', `${name.trim()} (${planId})`],
+              ['Monthly fee', feeLabel(terms)],
+              ['Included use', terms.included_cents ? `${usd(terms.included_cents)} a month` : 'None'],
+              ['Limits', limitLines(terms.limits).join(' · ') || 'No limits'],
+              ['Shown', offered ? 'In the Developer Console' : 'No: a deal, agreed one to one'],
+              ['Sell up to', cap.trim() ? `${cap.trim()} subscriptions` : 'No limit'],
+            ]}
+          />
           {failed && <Alert severity="error">{failed}</Alert>}
         </Stack>
       </DialogFrame>
@@ -512,7 +906,7 @@ function PlanDialog({ plan, onClose, onDone }: { plan?: AdminPlan; onClose: () =
 
   return (
     <DialogFrame
-      title={title}
+      title="Add plan"
       onClose={onClose}
       actions={
         <>
@@ -526,54 +920,46 @@ function PlanDialog({ plan, onClose, onDone }: { plan?: AdminPlan; onClose: () =
       }
     >
       <Stack spacing={2} sx={{ paddingTop: 1 }}>
-        {plan ? (
-          <Typography sx={text.secondary}>
-            Version {plan.version + 1} of {plan.name}. Its name, whether it is offered and its cap stay as they are.
-          </Typography>
-        ) : (
-          <>
-            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
-              <TextField
-                size="small"
-                label="Name"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                error={!!errors.name}
-                helperText={errors.name ?? 'As accounts see it.'}
-                fullWidth
-                autoFocus
-              />
-              <TextField
-                size="small"
-                label="Id"
-                value={planId}
-                onChange={(e) => {
-                  setIdTouched(true);
-                  setId(e.target.value);
-                }}
-                error={!!errors.id}
-                helperText={errors.id ?? 'Fixed once created.'}
-                fullWidth
-              />
-            </Stack>
-            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} alignItems="flex-start">
-              <FormControlLabel
-                control={<Checkbox size="small" checked={offered} onChange={(e) => setOffered(e.target.checked)} />}
-                label="Offer it in the Developer Console"
-                sx={{ flex: 1 }}
-              />
-              <TextField
-                size="small"
-                label="Accounts at most"
-                value={cap}
-                onChange={(e) => setCap(e.target.value)}
-                error={!!errors.cap}
-                helperText={errors.cap ?? 'Blank: no cap.'}
-                sx={{ flex: 1 }}
-              />
-            </Stack>
-          </>
-        )}
+        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
+          <TextField
+            size="small"
+            label="Name"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            error={!!errors.name}
+            helperText={errors.name ?? 'As customers see it.'}
+            fullWidth
+            autoFocus
+          />
+          <TextField
+            size="small"
+            label="Id"
+            value={planId}
+            onChange={(e) => {
+              setIdTouched(true);
+              setId(e.target.value);
+            }}
+            error={!!errors.id}
+            helperText={errors.id ?? 'Fixed once created.'}
+            fullWidth
+          />
+        </Stack>
+        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} alignItems="flex-start">
+          <FormControlLabel
+            control={<Checkbox size="small" checked={offered} onChange={(e) => setOffered(e.target.checked)} />}
+            label="Show it in the Developer Console"
+            sx={{ flex: 1 }}
+          />
+          <TextField
+            size="small"
+            label="Sell up to"
+            value={cap}
+            onChange={(e) => setCap(e.target.value)}
+            error={!!errors.cap}
+            helperText={errors.cap ?? 'Blank: no limit.'}
+            sx={{ flex: 1 }}
+          />
+        </Stack>
         <TermsFields form={form} set={setForm} errors={errors} />
       </Stack>
     </DialogFrame>
@@ -601,7 +987,7 @@ function UnpinDialog({ plan, onClose, onDone }: { plan: AdminPlan; onClose: () =
   };
   return (
     <DialogFrame
-      title={`Move pinned accounts on ${plan.name}`}
+      title={`Move ${plan.name}’s accounts to its current terms`}
       onClose={onClose}
       busy={busy}
       actions={
@@ -628,38 +1014,23 @@ function UnpinDialog({ plan, onClose, onDone }: { plan: AdminPlan; onClose: () =
   );
 }
 
-/**
- * A plan's own settings, apart from its terms: its name, whether it is
- * offered, its cap, and whether it is retired. Only what changed is sent.
- */
+/** A plan's name and retirement; its terms, offer and cap are edited in its column. */
 function SettingsDialog({ plan, onClose, onDone }: { plan: AdminPlan; onClose: () => void; onDone: () => void }) {
   const { api } = useSession();
   const calls = useMemo(() => plansApi(api), [api]);
   const key = useMemo(newKey, []);
   const [name, setName] = useState(plan.name);
-  const [offered, setOffered] = useState(plan.public);
-  const [cap, setCap] = useState(plan.for_sale === null ? '' : `${plan.for_sale}`);
   const [retired, setRetired] = useState(!!plan.retired_at);
-  const [errors, setErrors] = useState<{ name?: string; cap?: string }>({});
+  const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
 
-  const changes = () => {
-    const out: PlanSettings = {};
-    if (name.trim() !== plan.name) out.name = name.trim();
-    if (offered !== plan.public) out.public = offered;
-    const forSale = cap.trim() === '' ? null : Number(cap.trim());
-    if (forSale !== plan.for_sale) out.for_sale = forSale;
-    if (retired !== !!plan.retired_at) out.retired = retired;
-    return out;
-  };
   const submit = async () => {
-    const errs: typeof errors = {};
-    if (!name.trim()) errs.name = 'Name the plan.';
-    if (cap.trim() && !/^\d+$/.test(cap.trim())) errs.cap = 'A whole number, or blank for no cap.';
-    setErrors(errs);
-    if (Object.keys(errs).length) return;
-    const ch = changes();
+    if (!name.trim()) return setError('Name the plan.');
+    setError(null);
+    const ch: PlanSettings = {};
+    if (name.trim() !== plan.name) ch.name = name.trim();
+    if (retired !== !!plan.retired_at) ch.retired = retired;
     if (Object.keys(ch).length === 0) return onClose();
     setBusy(true);
     setFailed(null);
@@ -688,37 +1059,15 @@ function SettingsDialog({ plan, onClose, onDone }: { plan: AdminPlan; onClose: (
       }
     >
       <Stack spacing={2} sx={{ paddingTop: 1 }}>
-        <Typography sx={text.secondary}>Its fee, included use and limits change only with a new version.</Typography>
         <TextField
           size="small"
           label="Name"
           value={name}
           onChange={(e) => setName(e.target.value)}
-          error={!!errors.name}
-          helperText={errors.name ?? 'As accounts see it.'}
+          error={!!error}
+          helperText={error ?? 'As customers see it.'}
           fullWidth
         />
-        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} alignItems="flex-start">
-          <FormControlLabel
-            control={<Checkbox size="small" checked={offered} onChange={(e) => setOffered(e.target.checked)} />}
-            label="Offer it in the Developer Console"
-            sx={{ flex: 1 }}
-          />
-          <TextField
-            size="small"
-            label="Accounts at most"
-            value={cap}
-            onChange={(e) => setCap(e.target.value)}
-            error={!!errors.cap}
-            helperText={
-              errors.cap ??
-              (plan.default
-                ? 'Blank: no cap. New sign-ups stop at the cap.'
-                : `Blank: no cap. ${holders(plan)} on it now.`)
-            }
-            sx={{ flex: 1 }}
-          />
-        </Stack>
         <Box>
           <FormControlLabel
             control={
@@ -734,7 +1083,7 @@ function SettingsDialog({ plan, onClose, onDone }: { plan: AdminPlan; onClose: (
           <Typography sx={{ ...text.caption, color: color.textTertiary, marginLeft: 4 }}>
             {plan.default
               ? 'The default plan can’t be retired: every new account starts on it.'
-              : 'The accounts on it keep it. It leaves the Developer Console’s list.'}
+              : `The ${num(holders(plan), 0)} on it keep it. It leaves the Developer Console and this table.`}
           </Typography>
         </Box>
         {failed && <Alert severity="error">{failed}</Alert>}

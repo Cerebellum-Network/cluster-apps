@@ -123,6 +123,22 @@ describe('publishImpact', () => {
   });
 });
 
+describe('one account', () => {
+  it('agrees with its verb', () => {
+    const one = { ...pro, accounts: 2, pinned: 1 };
+    expect(publishImpact(one, 'all', dec10)[0]).toBe(
+      '1 account on Pro keeps version 2 until its next fee on Jan 1, then moves to version 3: its limits, fee and included use.',
+    );
+    expect(publishImpact(one, 'all', dec10)[2]).toBe('1 account pinned to an older version stays on it.');
+    expect(unpinImpact(one, dec10)).toBe(
+      '1 account pinned to an older version of Pro moves to version 2 on Jan 1, at its next fee.',
+    );
+    expect(publishImpact({ ...one, accounts: 1, pinned: 0 }, 'new_accounts', dec10)[0]).toBe(
+      'The 1 account on Pro now keeps the version it has: it is pinned to it.',
+    );
+  });
+});
+
 describe('unpinImpact', () => {
   it('names how many move and when', () => {
     expect(unpinImpact(pro, dec10)).toBe(
