@@ -3,7 +3,7 @@ import { Box, Stack, Typography } from '@cluster-apps/ui';
 import { Autocomplete, Dialog, DialogContent, DialogTitle, IconButton, InputAdornment, TextField } from '@mui/material';
 import { Close, Search } from '@mui/icons-material';
 
-import { color, hairline, mono, text } from '~/components/ui';
+import { color, hairline, mono, Pill, text } from '~/components/ui';
 
 import { searchEntries, showArg, type Entry } from './engineSchema';
 
@@ -18,6 +18,9 @@ export function EntryLine({ e, type }: { e: Entry & { type?: string }; type?: st
         </Box>
         {(type || e.type) && <Typography sx={text.caption}>{type ?? e.type}</Typography>}
         {def !== '' && <Typography sx={text.caption}>default {def}</Typography>}
+        {e.source === 'backend' && (
+          <Pill title="Handled by the inference backend itself, not passed to the engine">backend</Pill>
+        )}
       </Stack>
       {e.help && (
         <Typography

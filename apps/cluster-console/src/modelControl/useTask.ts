@@ -8,8 +8,10 @@ export const POLL_MS = 2_000;
 
 export interface TaskState {
   task: ModelTask | null;
-  /** The last read failed (the task keeps what it had). A 404 means the resource manager forgot it. */
+  /** The last read failed (the task keeps what it had). */
   error: ApiError | Error | null;
+  /** The resource manager does not know the task (404): the model's own state is the place to follow it. */
+  gone: boolean;
   now: number;
 }
 
@@ -22,12 +24,14 @@ export function useTask(seed: ModelTask | null): TaskState {
   const { api } = useSession();
   const [task, setTask] = useState<ModelTask | null>(seed);
   const [error, setError] = useState<ApiError | Error | null>(null);
+  const [gone, setGone] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const id = seed?.task_id ?? null;
 
   useEffect(() => {
     setTask(seed);
     setError(null);
+    setGone(false);
     if (!id) return;
     const ctl = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -41,7 +45,10 @@ export function useTask(seed: ModelTask | null): TaskState {
       } catch (e) {
         if (ctl.signal.aborted) return;
         setError(e instanceof Error ? e : new Error(String(e)));
-        if (e instanceof ApiError && e.status === 404) return;
+        if (e instanceof ApiError && e.status === 404) {
+          setGone(true);
+          return;
+        }
       }
       timer = setTimeout(tick, POLL_MS);
     };
@@ -61,5 +68,5 @@ export function useTask(seed: ModelTask | null): TaskState {
     return () => clearInterval(t);
   }, [working]);
 
-  return { task, error, now };
+  return { task, error, gone, now };
 }

@@ -39,14 +39,17 @@ import { SettingsForm } from '~/modelControl/SettingsForm';
 import { describeError, phaseOf, revertBody } from '~/modelControl/task';
 import { StepsStrip, TaskPanel } from '~/modelControl/TaskPanel';
 import { EngineLog } from '~/modelControl/EngineLog';
+import { LastChangeNote } from '~/modelControl/LastChangeNote';
 import { EngineArgsPanel } from '~/modelControl/EngineArgsPanel';
 import {
   envFromRows,
   envRowsFrom,
-  resolvedText,
+  reservedNames,
+  resolvedValue,
   validateArgs,
   validateEnvRows,
   type EnvRow,
+  type Resolved,
 } from '~/modelControl/engineSchema';
 import { failed, ModelError } from '~/modelControl/ModelError';
 import { useEngineSchema } from '~/modelControl/useEngineSchema';
@@ -143,7 +146,7 @@ function Editor({
   );
   const fieldErrors = validateFields(fieldEdits);
   const adv = parseAdvanced(advanced);
-  const envErrors = validateEnvRows(envRows, schema.allowed_prefixes);
+  const envErrors = validateEnvRows(envRows, schema.allowed_prefixes, reservedNames(schema.env));
   const envOk = Object.keys(envErrors).length === 0;
   const next = adv.ok && envOk ? buildOverrides(values, adv.value, undefined, envFromRows(envRows)) : null;
   const framework = s.engine?.framework;
@@ -185,9 +188,9 @@ function Editor({
     }
   };
 
-  const resolved = (def: FieldDef) =>
-    resolvedText(s.engine_config_resolved, def.key) ??
-    (def.id === 'max_model_len' && s.max_model_len ? `${s.max_model_len}` : undefined);
+  const resolved = (def: FieldDef): Resolved | undefined =>
+    resolvedValue(s.engine_config_resolved, s.engine_config, def.key) ??
+    (def.id === 'max_model_len' && s.max_model_len ? { text: `${s.max_model_len}`, from: 'model' } : undefined);
   const applyBlock = loading ? 'Apply after the current load finishes' : null;
 
   return (
@@ -198,6 +201,7 @@ function Editor({
         subtitle="Left: what runs now. Right: your edit. Nothing changes until you apply."
         actions={edits > 0 ? <Pill tone="primary">{edits} edited</Pill> : undefined}
       >
+        <LastChangeNote change={s.last_change} log={s} />
         <Box sx={{ padding: '4px 22px 18px' }}>
           <Typography sx={{ fontSize: 13, fontWeight: 600, marginBottom: 1 }}>GPU mapping</Typography>
           <GpuChips
@@ -381,36 +385,40 @@ export function ModelSettings() {
   const ref = useMemo(() => ({ bucket, name, version }), [bucket, name, version]);
   const { api } = useSession();
   const navigate = useNavigate();
+  const [seed, setSeed] = useState<ModelTask | null>(null);
+  const state = useTask(seed);
+  const { gone } = state;
   // Read again every 10 s while the model loads, so the engine's step moves on this page.
   const [loadingNow, setLoadingNow] = useState(false);
   const sv = useView<Settings>(settingsPath(nodeId, ref), undefined, loadingNow ? 10_000 : 0);
   const s = sv.data;
   const isLoadingNow = s?.phase === 'loading' || s?.phase === 'downloading';
-  useEffect(() => setLoadingNow(isLoadingNow), [isLoadingNow]);
+  const followModel = isLoadingNow || (gone && s?.status !== 'ready' && s?.status !== 'error');
+  useEffect(() => setLoadingNow(followModel), [followModel]);
   // The settings carry only the node id; its host is in the nodes view.
   const nodes = useView<NodesView>('/nodes', undefined, 0);
   const nodeName = nodeLabel(nodeId, nodes.data?.items.find((n) => n.id === nodeId)?.host);
 
-  const [seed, setSeed] = useState<ModelTask | null>(null);
-  const state = useTask(seed);
   const [editorKey, setEditorKey] = useState(0);
   const [reverting, setReverting] = useState(false);
   const [revertError, setRevertError] = useState<{ title: string; detail?: string } | null>(null);
   const editorRef = useRef<HTMLDivElement>(null);
 
   // When a reload ends, read the instance again: the form then shows what runs now.
-  const phase = state.task ? phaseOf(state.task) : null;
+  // A task the resource manager no longer knows is not an error: the model's own state says how it went.
+  const task = gone ? null : state.task;
+  const phase = task ? phaseOf(task) : null;
   const { refresh } = sv;
   // The form is rebuilt from the answer that follows the end of a reload, not the one before it.
   const staleAt = useRef<Date | null | undefined>(undefined);
   useEffect(() => {
-    if (phase && phase !== 'working') {
+    if ((phase && phase !== 'working') || gone) {
       staleAt.current = sv.updatedAt;
       refresh();
     }
     // sv.updatedAt is read once, at the moment the reload ends.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [phase, refresh]);
+  }, [phase, gone, refresh]);
   useEffect(() => {
     if (staleAt.current !== undefined && sv.updatedAt !== staleAt.current) {
       staleAt.current = undefined;
@@ -503,7 +511,7 @@ export function ModelSettings() {
               Reports stopped {ago(s.last_seen)}. What follows is its last report; nothing can change until they resume.
             </Note>
           )}
-          {state.task && (
+          {task && (
             <TaskPanel
               state={state}
               progress={s}
@@ -514,7 +522,7 @@ export function ModelSettings() {
               onEdit={() => editorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
             />
           )}
-          {!state.task && isLoadingNow && <LoadingNow s={s} />}
+          {!task && isLoadingNow && <LoadingNow s={s} />}
           {failed(s) && !working && (
             <Box
               role="alert"

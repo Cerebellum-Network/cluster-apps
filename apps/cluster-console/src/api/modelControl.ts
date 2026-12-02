@@ -92,6 +92,8 @@ export interface EngineArg {
   help?: string;
   /** The values the argument accepts, when it is a fixed set. */
   choices?: unknown[] | null;
+  /** `backend`: the inference backend consumes it itself and does not pass it to the engine. */
+  source?: string;
 }
 
 /** One environment variable the engine reads, from the node's schema. */
@@ -101,6 +103,8 @@ export interface EngineEnvVar {
   help?: string;
   /** False when this node would refuse it (its name is outside the allowed prefixes). */
   allowed?: boolean;
+  /** True when the runtime sets it for the engine itself: this node refuses an override. */
+  reserved?: boolean;
 }
 
 /** `GET /nodes/:id/engines/:framework/args`: what can be configured for an engine and which env names this node accepts. */
@@ -120,6 +124,16 @@ export interface LastWorking {
   recorded_at: string;
 }
 
+/** The last settings change the node applied to a model, kept until the next one. */
+export interface LastChange {
+  /** RFC 3339. */
+  at: string;
+  requested?: { overrides?: Overrides | null; device_ids?: string[] | null } | null;
+  result: 'applied' | 'failed' | 'rolled_back';
+  error?: string;
+  error_detail?: string;
+}
+
 export interface ModelSettings extends LoadProgress, EngineReport {
   node_id: string;
   node_status: 'online' | 'offline';
@@ -136,6 +150,8 @@ export interface ModelSettings extends LoadProgress, EngineReport {
   can_reload: boolean;
   blocked_reason: string | null;
   last_working: LastWorking | null;
+  /** Absent on a node that does not record it. */
+  last_change?: LastChange | null;
 }
 
 export type TaskStatus = 'loading' | 'completed' | 'failed';

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Box, Stack, Typography } from '@cluster-apps/ui';
 import { Button, IconButton, TextField, Tooltip } from '@mui/material';
 import { AddCircleOutline, DeleteOutline, InfoOutlined } from '@mui/icons-material';
@@ -7,7 +7,7 @@ import type { EngineSchema } from '~/api/modelControl';
 import { color, hairline, mono, Pill, text } from '~/components/ui';
 
 import { BrowseDialog, EntryLine, NameInput } from './EntryPicker';
-import { envRowChanged, showArg, type EnvRow } from './engineSchema';
+import { envExamples, envRowChanged, showArg, type EnvRow } from './engineSchema';
 
 const EXAMPLES = 3;
 
@@ -52,18 +52,27 @@ export function EnvEditor({
   const [browse, setBrowse] = useState(false);
   const prefixes = schema.allowed_prefixes;
   const known = new Map(schema.env.map((e) => [e.name, e]));
+  const root = useRef<HTMLDivElement>(null);
+  // The row a click on "Add variable" made or reused: its name field takes focus once it is on screen.
+  const focusRow = useRef<number | null>(null);
+  useEffect(() => {
+    if (focusRow.current === null) return;
+    root.current?.querySelector<HTMLInputElement>(`[data-env-row="${focusRow.current}"] input`)?.focus();
+    focusRow.current = null;
+  }, [rows]);
   const set = (id: number, patch: Partial<EnvRow>) => onRows(rows.map((r) => (r.id === id ? { ...r, ...patch } : r)));
   const add = (name = '', value = '') => {
     // A name already in a row is not added twice: that row is the place to edit it.
     if (name && rows.some((r) => r.name.trim() === name)) return;
     const blank = rows.find((r) => r.name === '' && r.value === '');
-    onRows(
-      blank ? rows.map((r) => (r === blank ? { ...r, name, value } : r)) : [...rows, { id: nextId(), name, value }],
-    );
+    const id = blank ? blank.id : nextId();
+    if (!name) focusRow.current = id;
+    onRows(blank ? rows.map((r) => (r === blank ? { ...r, name, value } : r)) : [...rows, { id, name, value }]);
   };
+  const examples = envExamples(schema.env, EXAMPLES);
   const effect = Object.entries(inEffect ?? {});
   return (
-    <Box sx={{ borderTop: hairline, padding: '14px 22px 4px' }}>
+    <Box ref={root} sx={{ borderTop: hairline, padding: '14px 22px 4px' }}>
       <Stack direction="row" alignItems="center" gap={0.5}>
         <Typography sx={{ fontSize: 13, fontWeight: 600 }}>Engine environment</Typography>
         <Tooltip title={envStory(prefixes)} arrow>
@@ -83,6 +92,7 @@ export function EnvEditor({
         return (
           <Box
             key={r.id}
+            data-env-row={r.id}
             sx={{
               display: 'grid',
               gridTemplateColumns: { xs: 'minmax(0,1fr) 40px', md: 'minmax(0,1.2fr) minmax(0,1fr) 40px' },
@@ -130,10 +140,10 @@ export function EnvEditor({
         );
       })}
 
-      {rows.length === 0 && schema.env.length > 0 && (
+      {rows.length === 0 && examples.length > 0 && (
         <Box sx={{ marginBottom: 1 }}>
           <Typography sx={text.caption}>For example, from this engine:</Typography>
-          {schema.env.slice(0, EXAMPLES).map((e) => (
+          {examples.map((e) => (
             <Box
               key={e.name}
               component="button"
@@ -158,7 +168,7 @@ export function EnvEditor({
           ))}
         </Box>
       )}
-      {rows.length === 0 && schema.env.length === 0 && (
+      {rows.length === 0 && examples.length === 0 && (
         <Typography sx={{ ...text.caption, marginBottom: 1 }}>
           None set. Add a variable and type its name
           {prefixes.length > 0 ? `; it must start with ${prefixes.join(', ')}` : ''}.

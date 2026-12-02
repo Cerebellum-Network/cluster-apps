@@ -9,7 +9,7 @@ import type { EngineSchema } from '~/api/modelControl';
 
 import { AdvancedEditor } from './AdvancedEditor';
 import { EnvEditor } from './EnvEditor';
-import { EMPTY_SCHEMA, type ArgIssue } from './engineSchema';
+import { EMPTY_SCHEMA, RESOLVED_WORDS, type ArgIssue, type Resolved } from './engineSchema';
 import { FIELDS, type FieldDef, type FieldValues } from './overrides';
 
 const ENUM_LABEL: Record<string, string> = { true: 'On', false: 'Off' };
@@ -110,7 +110,7 @@ function Row({
   error?: string;
   showRunning: boolean;
   /** What the engine runs with where no override is set: shown as the value, with "default" beside it. */
-  resolved?: string;
+  resolved?: Resolved;
 }) {
   const keeps = showRunning && running !== undefined && running !== '';
   return (
@@ -143,13 +143,13 @@ function Row({
             resolved === undefined ? (
               'Not reported'
             ) : (
-              readable(def, resolved)
+              readable(def, resolved.text)
             )
           ) : running === '' && resolved !== undefined ? (
             <>
-              {readable(def, resolved)}
+              {readable(def, resolved.text)}
               <Box component="span" sx={{ ...text.caption, marginLeft: '6px' }}>
-                default
+                {RESOLVED_WORDS[resolved.from]}
               </Box>
             </>
           ) : (
@@ -216,8 +216,8 @@ export function SettingsForm({
   runningAdvanced?: string;
   disabled?: boolean;
   showRunning?: boolean;
-  /** What the engine runs a field with when no override is set (its resolved value), if the node says. */
-  resolvedText?: (def: FieldDef) => string | undefined;
+  /** What the engine runs a field with when no override is set (its resolved value and where it comes from), if the node says. */
+  resolvedText?: (def: FieldDef) => Resolved | undefined;
   /** What the node's engine accepts; empty when it cannot say, and the editors take free text. */
   schema?: EngineSchema;
   /** The engine's name, for where its arguments go in the JSON. */
