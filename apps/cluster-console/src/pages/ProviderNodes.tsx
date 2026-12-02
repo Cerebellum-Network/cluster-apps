@@ -1,18 +1,24 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useOutletContext } from 'react-router-dom';
-import { Box, Typography } from '@cluster-apps/ui';
+import { Box, Stack, Typography } from '@cluster-apps/ui';
 import { Button } from '@mui/material';
 
+import type { ConsoleApi } from '~/api/client';
+import type { FleetView } from '~/api/metricsTypes';
 import type { Operator } from '~/api/operators';
-import { HostActions, HostCell, HostDetail, HostNoticeToast, StatusCell, isStopped } from '~/cloud/HostCells';
-import { OperatorSignIn, useOperatorAccess, type OperatorAccess } from '~/cloud/OperatorAccess';
-import { accountLine, hostErrorLines } from '~/cloud/hosts';
-import { useCloud } from '~/cloud/useCloud';
-import { Loading, PageHeader, Panel, RowsTable, text } from '~/components/ui';
+import type { NodesView } from '~/api/types';
+import { HostActions, HostDetail, HostNoticeToast, StatusCell, TierChip } from '~/cloud/HostCells';
+import { hostErrorLines, providerName } from '~/cloud/hosts';
+import { OperatorSignIn, useOperatorAccess } from '~/cloud/OperatorAccess';
+import { useCloud, type Cloud } from '~/cloud/useCloud';
 import type { ShellContext } from '~/components/Shell';
-import { color } from '~/components/ui';
+import { color, Loading, PageHeader, Panel, Pill, RowsTable } from '~/components/ui';
+import { useView } from '~/hooks/useView';
+import { NodeDetail, GpuUse, Instances, Quiet, nodeColumns } from '~/pages/NodesTable';
 import { NoMachines } from '~/pages/NoMachines';
-import { hasNoMachines } from '~/session/role';
+import { nodeRows, type NodeRow } from '~/pages/inferenceNodes';
+import { providerRows, type ProviderRow } from '~/pages/providerRows';
+import { hasNoMachines, isManager } from '~/session/role';
 import { useSession } from '~/session/SessionProvider';
 
 const VISUALLY_HIDDEN = {
@@ -27,117 +33,208 @@ const VISUALLY_HIDDEN = {
   whiteSpace: 'nowrap',
 } as const;
 
-/** One operator's hosts, once the wallet is signed in to it. */
-function HostsPanel({ op, access, onCount }: { op: Operator; access: OperatorAccess; onCount: (n: number) => void }) {
-  const navigate = useNavigate();
-  const cloud = useCloud(access.apiFor(op), () => access.signOut(op));
-  const hosts = useMemo(
-    () => [...cloud.hosts].sort((a, b) => b.created_at.localeCompare(a.created_at) || a.id.localeCompare(b.id)),
-    [cloud.hosts],
-  );
-  useEffect(() => onCount(hosts.length), [hosts.length, onCount]);
-  const balance = (cloud.config?.providers ?? [])
-    .map((p) => accountLine(p, null))
-    .filter((l): l is string => !!l)
-    .join(' · ');
+/** Reads one signed-in operator's hosts and hands the page its cloud; draws nothing. */
+function CloudSource({
+  op,
+  api,
+  onCloud,
+  onUnauthorized,
+}: {
+  op: Operator;
+  api: ConsoleApi;
+  onCloud: (id: string, c: Cloud) => void;
+  onUnauthorized: (op: Operator) => void;
+}) {
+  const cloud = useCloud(api, () => onUnauthorized(op));
+  useEffect(() => onCloud(op.id, cloud), [op.id, cloud, onCloud]);
+  return null;
+}
 
+/** Whether a signed-in operator's first reads are done: its config, then its hosts when it has cloud hosts. */
+const settled = (c: Cloud | undefined) => !!c && c.ready && (!c.config || c.hostsLoaded);
+
+interface TableProps {
+  operators: Operator[];
+  clouds: Record<string, Cloud>;
+  /** The cluster's view of the nodes: null for a wallet that cannot read it (not a manager) or before it is read. */
+  nodes: NodeRow[] | null;
+  /** The cluster's view is still being read. */
+  nodesLoading: boolean;
+  onNodesChanged: () => void;
+  onCount: (n: number) => void;
+}
+
+/** My nodes: one table, the Inference nodes table's columns, a row per host of every operator. */
+function NodesTable({ operators, clouds, nodes, nodesLoading, onNodesChanged, onCount }: TableProps) {
+  const navigate = useNavigate();
+  const loading = nodesLoading || operators.some((o) => !settled(clouds[o.id]));
+  const hosts = useMemo(
+    () => operators.flatMap((o) => (clouds[o.id]?.hosts ?? []).map((host) => ({ operator: o.id, host }))),
+    [operators, clouds],
+  );
+  const rows = useMemo(() => providerRows(hosts, nodes), [hosts, nodes]);
+  useEffect(() => {
+    if (!loading) onCount(rows.length);
+  }, [loading, rows.length, onCount]);
+
+  const byOp = new Map(operators.map((o) => [o.id, o]));
+  const refreshAll = () => {
+    Object.values(clouds).forEach((c) => c.refresh());
+    onNodesChanged();
+  };
+  const lines = operators.flatMap((o) => hostErrorLines(clouds[o.id]?.hostErrors, clouds[o.id]?.config?.providers));
+
+  if (loading) return <Loading />;
   return (
-    <Panel flush title={op.name} subtitle={balance || undefined}>
-      {hostErrorLines(cloud.hostErrors, cloud.config?.providers).map((line) => (
+    <Panel flush>
+      {lines.map((line) => (
         <Typography key={line} role="status" sx={{ fontSize: 12.5, color: color.warning, padding: '8px 22px 0' }}>
           {line}
         </Typography>
       ))}
-      {!cloud.ready ? (
-        <Loading />
-      ) : !cloud.config ? (
-        <Box sx={{ padding: '4px 22px 18px' }}>
-          <Typography sx={text.secondary}>{op.name} has no cloud hosts to manage.</Typography>
-        </Box>
-      ) : (
-        <RowsTable
-          rows={hosts}
-          rowKey={(h) => h.id}
-          rowHeight={64}
-          tight
-          empty="No hosts yet. Add a machine to rent one."
-          columns={[
-            {
-              label: 'Host',
-              render: (h) => (
-                <Box sx={isStopped(h) ? { opacity: 0.55 } : undefined}>
-                  <HostCell h={h} />
-                </Box>
-              ),
+      <RowsTable
+        rows={rows}
+        rowKey={(r) => r.key}
+        rowHeight={64}
+        tight
+        empty="No machines yet. Use Add a machine to rent one."
+        columns={[
+          ...nodeColumns<ProviderRow>({
+            node: (r) => r.node,
+            nodeExtra: (r) => <TierChip h={r.host} />,
+            provider: (r) => {
+              const cloud = clouds[r.operator];
+              return (
+                <Stack spacing="3px" alignItems="flex-start">
+                  <Typography sx={{ fontSize: 13 }}>
+                    {providerName(cloud?.config?.providers, r.host.provider)}
+                  </Typography>
+                  <Pill title="Operator">{byOp.get(r.operator)?.name ?? r.operator}</Pill>
+                </Stack>
+              );
             },
-            { label: 'Status', render: (h) => <StatusCell h={h} cloud={cloud} /> },
-            {
-              label: (
-                <Box component="span" sx={VISUALLY_HIDDEN}>
-                  Actions
-                </Box>
+            status: (r) => (clouds[r.operator] ? <StatusCell h={r.host} cloud={clouds[r.operator]} /> : null),
+            instances: (r, open) =>
+              r.joined ? (
+                <Instances r={r.node} open={open} />
+              ) : (
+                <Quiet>{r.host.node_id ? 'Not reported' : 'No model'}</Quiet>
               ),
-              width: 124,
-              render: (h) => <HostActions host={h} cloud={cloud} onChanged={cloud.refresh} />,
-            },
-          ]}
-          detail={(h) => <HostDetail h={h} />}
-        />
+            gpuUse: (r) => (r.joined ? <GpuUse r={r.node} /> : <>—</>),
+          }),
+          {
+            label: (
+              <Box component="span" sx={VISUALLY_HIDDEN}>
+                Actions
+              </Box>
+            ),
+            width: 124,
+            render: (r) =>
+              clouds[r.operator] ? (
+                <HostActions host={r.host} cloud={clouds[r.operator]} onChanged={clouds[r.operator].refresh} />
+              ) : null,
+          },
+        ]}
+        detail={(r) => (
+          <Stack spacing={1.5}>
+            <HostDetail h={r.host} />
+            {r.joined && <NodeDetail r={r.node} onChanged={refreshAll} />}
+          </Stack>
+        )}
+      />
+      {operators.map(
+        (o) =>
+          clouds[o.id] && (
+            <HostNoticeToast
+              key={o.id}
+              cloud={clouds[o.id]}
+              onChanged={clouds[o.id].refresh}
+              onAddHost={() => navigate('/provider/add')}
+            />
+          ),
       )}
-      <HostNoticeToast cloud={cloud} onChanged={cloud.refresh} onAddHost={() => navigate('/provider/add')} />
     </Panel>
   );
 }
 
-function OperatorPanel({
-  op,
-  access,
-  onCount,
-}: {
-  op: Operator;
-  access: OperatorAccess;
-  onCount: (n: number) => void;
-}) {
-  if (access.signedIn(op)) return <HostsPanel op={op} access={access} onCount={onCount} />;
+/** A manager also reads the cluster's nodes, so a joined host shows its models and GPU use. */
+function WithClusterNodes(props: Omit<TableProps, 'nodes' | 'nodesLoading' | 'onNodesChanged'>) {
+  const nv = useView<NodesView>('/nodes', undefined, 30_000);
+  const fv = useView<FleetView>('/fleet', undefined, 60_000);
+  const nodes = useMemo(
+    () => (nv.data || fv.data ? nodeRows(nv.data?.items ?? [], fv.data?.inference ?? []) : null),
+    [nv.data, fv.data],
+  );
+  const reading = !nv.data && !fv.data && (nv.loading || fv.loading);
   return (
-    <Panel title={op.name}>
-      <OperatorSignIn op={op} access={access} />
-    </Panel>
+    <NodesTable
+      {...props}
+      nodes={nodes}
+      nodesLoading={reading}
+      onNodesChanged={() => {
+        nv.refresh();
+        fv.refresh();
+      }}
+    />
   );
 }
 
-/** My nodes: the provider's cloud hosts, one section per Inference Operator. */
+/** My nodes: the provider's machines, one row per host at every operator it uses. */
 export function ProviderNodes() {
   const { info } = useSession();
   const { setNodeCount, provider } = useOutletContext<ShellContext>();
   const access = useOperatorAccess();
   const operators = useMemo(() => provider?.operators ?? [], [provider]);
-  const [counts, setCounts] = useState<Record<string, number>>({});
-  const total = operators.reduce((a, op) => a + (counts[op.id] ?? 0), 0);
-  useEffect(() => setNodeCount(total), [total, setNodeCount]);
+  const signedIn = operators.filter((o) => access.signedIn(o));
+  const [clouds, setClouds] = useState<Record<string, Cloud>>({});
+  const onCloud = useMemo(
+    () => (id: string, c: Cloud) => setClouds((prev) => (prev[id] === c ? prev : { ...prev, [id]: c })),
+    [],
+  );
+  const noOperators = hasNoMachines(provider);
+
+  const props = {
+    operators: signedIn,
+    clouds,
+    onCount: setNodeCount,
+  };
 
   return (
     <>
       <PageHeader
         title="My nodes"
-        subtitle={`The cloud hosts you run${provider && !provider.self ? ` for ${provider.name}` : ''}, at each operator that provider uses.`}
+        subtitle={`The machines you run${provider && !provider.self ? ` for ${provider.name}` : ''}: every host at each operator that provider uses.`}
         actions={
           <Button component={Link} to="/provider/add" size="small" variant="contained">
             Add a machine
           </Button>
         }
       />
-      {hasNoMachines(provider) && <NoMachines account={provider?.account || info?.account || ''} />}
-      <Box sx={{ display: 'grid', gap: 2 }}>
-        {operators.map((op) => (
-          <OperatorPanel
-            key={op.id}
-            op={op}
-            access={access}
-            onCount={(n) => setCounts((c) => (c[op.id] === n ? c : { ...c, [op.id]: n }))}
-          />
-        ))}
-      </Box>
+      {noOperators && <NoMachines account={provider?.account || info?.account || ''} />}
+      {signedIn.map((o) => (
+        <CloudSource
+          key={o.id}
+          op={o}
+          api={access.apiFor(o)}
+          onCloud={onCloud}
+          onUnauthorized={(op) => access.signOut(op)}
+        />
+      ))}
+      <Stack spacing={2}>
+        {operators
+          .filter((o) => !access.signedIn(o))
+          .map((o) => (
+            <Panel key={o.id} title={o.name}>
+              <OperatorSignIn op={o} access={access} />
+            </Panel>
+          ))}
+        {signedIn.length > 0 &&
+          (isManager(info) ? (
+            <WithClusterNodes {...props} />
+          ) : (
+            <NodesTable {...props} nodes={null} nodesLoading={false} onNodesChanged={() => undefined} />
+          ))}
+      </Stack>
     </>
   );
 }

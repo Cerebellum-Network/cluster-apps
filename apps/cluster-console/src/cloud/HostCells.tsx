@@ -88,22 +88,9 @@ function Chip({
   return tip ? <Tooltip title={tip}>{chip}</Tooltip> : chip;
 }
 
-/** The Host cell: its name, then its address and machine, and one chip with its tier and rate. */
-export function HostCell({ h }: { h: CloudHost }) {
-  const address = hostAddress(h);
-  return (
-    <Box>
-      <Typography sx={{ fontSize: 13, fontWeight: 600, whiteSpace: 'nowrap' }}>{h.name}</Typography>
-      <Typography sx={{ ...text.caption, whiteSpace: 'nowrap' }}>
-        {address && <Mono>{address}</Mono>}
-        {address && ' · '}
-        {h.label}
-      </Typography>
-      <Box sx={{ marginTop: '3px' }}>
-        <Chip>{tierChip(h)}</Chip>
-      </Box>
-    </Box>
-  );
+/** The host's tier and rate, as the chip under its name. */
+export function TierChip({ h }: { h: CloudHost }) {
+  return <Chip>{tierChip(h)}</Chip>;
 }
 
 /** The Status cell: a dot and one word, and under it the host's chip (time and cost, what it ran, or why it did not start). */
@@ -481,6 +468,7 @@ export function HostDetail({ h }: { h: CloudHost }) {
       <Facts
         items={[
           ['Machine', h.label],
+          ['Address', hostAddress(h) ?? '—'],
           [stopped ? 'Stopped' : 'Started', ago(stopped ? h.stopped_at : h.created_at)],
           ...(stopped
             ? ([['Ran', `${minutesWords(h.ran_minutes)} · ${money(h.total_cost)} in total`]] as [string, string][])

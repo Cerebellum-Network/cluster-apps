@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { getCloud, getHosts, type CloudConfig, type CloudHost } from '~/api/cloud';
 import { ApiError, type ConsoleApi } from '~/api/client';
@@ -27,6 +27,8 @@ export interface Cloud {
   /** The config has been read (it may still be null: nothing to show). */
   ready: boolean;
   hosts: CloudHost[];
+  /** The first read of the hosts has finished (it may have failed), so an empty list is real. */
+  hostsLoaded: boolean;
   /** Providers whose hosts could not be listed, with why; their last known hosts stay in `hosts`. */
   hostErrors: Record<string, string>;
   /** A clock for the time to auto-stop, ticking while there are hosts. */
@@ -49,6 +51,7 @@ export function useCloud(api: ConsoleApi, onUnauthorized?: () => void): Cloud {
   const [config, setConfig] = useState<Cloud['config']>(null);
   const [ready, setReady] = useState(false);
   const [hosts, setHosts] = useState<CloudHost[]>([]);
+  const [hostsLoaded, setHostsLoaded] = useState(false);
   const [hostErrors, setHostErrors] = useState<Record<string, string>>({});
   const [tick, setTick] = useState(0);
   const [notice, setNotice] = useState<HostNotice | null>(null);
@@ -81,9 +84,12 @@ export function useCloud(api: ConsoleApi, onUnauthorized?: () => void): Cloud {
         if (ctl.signal.aborted) return;
         setHosts((prev) => keepFailedProviders(prev, r.hosts ?? [], r.errors));
         setHostErrors(r.errors ?? {});
+        setHostsLoaded(true);
       })
       .catch((e) => {
-        if (!ctl.signal.aborted && e instanceof ApiError && e.isUnauthorized) unauthorized.current?.();
+        if (ctl.signal.aborted) return;
+        if (e instanceof ApiError && e.isUnauthorized) unauthorized.current?.();
+        setHostsLoaded(true);
       });
     return () => ctl.abort();
   }, [api, enabled, tick]);
@@ -105,5 +111,9 @@ export function useCloud(api: ConsoleApi, onUnauthorized?: () => void): Cloud {
   }, [hasHosts]);
 
   const refresh = useCallback(() => setTick((n) => n + 1), []);
-  return { api, config, ready, hosts, hostErrors, now, refresh, notice, setNotice };
+  // One object per state, so a page collecting several operators' clouds does not re-render on every render.
+  return useMemo(
+    () => ({ api, config, ready, hosts, hostsLoaded, hostErrors, now, refresh, notice, setNotice }),
+    [api, config, ready, hosts, hostsLoaded, hostErrors, now, refresh, notice],
+  );
 }
