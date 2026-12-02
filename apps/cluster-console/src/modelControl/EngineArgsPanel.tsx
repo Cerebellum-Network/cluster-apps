@@ -125,7 +125,7 @@ export function EngineArgsPanel({
                     >
                       {r.value}
                     </TableCell>
-                    <TableCell sx={{ padding: '3px 22px 3px 8px', whiteSpace: 'nowrap', width: 1 }}>
+                    <TableCell sx={{ padding: '3px 22px 3px 8px', whiteSpace: 'nowrap', width: '1%' }}>
                       {r.marker && (
                         <Pill tone={MARKER[r.marker].tone} title={MARKER[r.marker].title}>
                           {MARKER[r.marker].words}

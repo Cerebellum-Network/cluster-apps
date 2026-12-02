@@ -4,7 +4,7 @@
  * autocomplete in the Advanced JSON and the "arguments in effect" table. It
  * knows no framework, provider or model.
  */
-import type { EngineArg, EngineArgs, EngineSchema, Overrides } from '~/api/modelControl';
+import type { EngineArg, EngineArgs, EngineEnvVar, EngineSchema, Overrides } from '~/api/modelControl';
 
 import { getPath, setPath } from './overrides';
 
@@ -15,6 +15,8 @@ export interface Entry {
   name: string;
   default?: unknown;
   help?: string;
+  /** `backend`: handled by the inference backend, not passed to the engine. */
+  source?: string;
 }
 
 /** `max-model-len` and `max_model_len` are the same argument. */
@@ -195,11 +197,24 @@ export interface EnvRow {
 export const envRowsFrom = (env: Record<string, string>, nextId = 0): EnvRow[] =>
   Object.entries(env).map(([name, value], i) => ({ id: nextId + i, name, value }));
 
+/** The names the runtime sets for the engine itself: an override of one is refused. */
+export const reservedNames = (env: readonly EngineEnvVar[]): Set<string> =>
+  new Set(env.filter((e) => e.reserved).map((e) => e.name));
+
+/** Variables worth offering as examples: the node accepts them and the runtime does not own them, in the schema's order. */
+export const envExamples = (env: readonly EngineEnvVar[], limit: number): EngineEnvVar[] =>
+  env.filter((e) => e.allowed !== false && !e.reserved).slice(0, limit);
+
 /** `Only VLLM_, NCCL_ are allowed on this node`; '' when the name is fine. */
-export function validateEnvName(name: string, prefixes: readonly string[]): string {
+export function validateEnvName(
+  name: string,
+  prefixes: readonly string[],
+  reserved: ReadonlySet<string> = new Set(),
+): string {
   const n = name.trim();
   if (n === '') return 'Enter a name';
   if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(n)) return 'Letters, digits and underscores only';
+  if (reserved.has(n)) return `${n} is set by the runtime`;
   if (prefixes.length > 0 && !prefixes.some((p) => n.startsWith(p))) {
     return `Only ${prefixes.join(', ')} are allowed on this node`;
   }
@@ -207,13 +222,17 @@ export function validateEnvName(name: string, prefixes: readonly string[]): stri
 }
 
 /** Errors by row id. A row with neither name nor value is a blank row and is ignored, not an error. */
-export function validateEnvRows(rows: readonly EnvRow[], prefixes: readonly string[]): Record<number, string> {
+export function validateEnvRows(
+  rows: readonly EnvRow[],
+  prefixes: readonly string[],
+  reserved: ReadonlySet<string> = new Set(),
+): Record<number, string> {
   const out: Record<number, string> = {};
   const seen = new Set<string>();
   for (const r of rows) {
     if (r.name.trim() === '' && r.value === '') continue;
     const name = r.name.trim();
-    const e = validateEnvName(r.name, prefixes) || (seen.has(name) ? 'Already set in another row' : '');
+    const e = validateEnvName(r.name, prefixes, reserved) || (seen.has(name) ? 'Already set in another row' : '');
     seen.add(name);
     if (e) out[r.id] = e;
     else if (r.value === '') out[r.id] = 'Enter a value';
@@ -317,3 +336,23 @@ export function resolvedText(resolved: EngineArgs | null | undefined, key: strin
   const v = resolved[key];
   return v === null || v === undefined ? undefined : showArg(v);
 }
+
+/** Where a default shown as "Running now" comes from: `model` (the model's own file or the runtime put it in the engine's config) or `engine` (only the engine's resolved defaults have it). */
+export type ResolvedFrom = 'model' | 'engine';
+
+export interface Resolved {
+  text: string;
+  from: ResolvedFrom;
+}
+
+export function resolvedValue(
+  resolved: EngineArgs | null | undefined,
+  config: EngineArgs | null | undefined,
+  key: string,
+): Resolved | undefined {
+  const text = resolvedText(resolved, key);
+  if (text === undefined) return undefined;
+  return { text, from: config && key in config ? 'model' : 'engine' };
+}
+
+export const RESOLVED_WORDS: Record<ResolvedFrom, string> = { model: 'model default', engine: 'engine default' };

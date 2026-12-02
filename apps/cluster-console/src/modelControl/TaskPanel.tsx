@@ -6,7 +6,6 @@ import { color, Facts, Mono, Panel, Pill } from '~/components/ui';
 
 import { ErrorNote } from './ConfirmDialog';
 import { flatten, formatDevices, showValue } from './overrides';
-import { ApiError } from '~/api/client';
 import { EngineLog } from './EngineLog';
 import { loadSteps, logTail, pickProgress, type LoadStep } from './progress';
 import { canRevert, elapsed, phaseOf } from './task';
@@ -221,8 +220,8 @@ export function TaskPanel({
         )}
         {error && (
           <Typography sx={{ fontSize: 12.5, color: color.warning }}>
-            {error instanceof ApiError && error.status === 404
-              ? 'The resource manager no longer knows this task (it restarted). Read the model’s state again.'
+            {state.gone
+              ? 'This task is no longer tracked, so its progress is not shown here. The model’s own state says whether it loaded.'
               : `Couldn’t read the task just now: ${error.message}. Trying again.`}
           </Typography>
         )}

@@ -5,13 +5,16 @@ import { engineSchemaFrom, type EngineSchema } from '../api/modelControl';
 import {
   argKind,
   engineArgRows,
+  envExamples,
   envFromRows,
   envRowChanged,
   envRowsFrom,
   insertKey,
   keyAtCursor,
   parseArgInput,
+  reservedNames,
   resolvedText,
+  resolvedValue,
   searchEntries,
   validateArgs,
   validateEnvName,
@@ -229,5 +232,37 @@ describe('engineArgRows / resolvedText', () => {
     expect(resolvedText({ a: 5, b: null, c: 'x' }, 'a')).toBe('5');
     expect(resolvedText({ b: null }, 'b')).toBeUndefined();
     expect(resolvedText(undefined, 'a')).toBeUndefined();
+  });
+});
+
+describe('reserved environment variables', () => {
+  const env = [
+    { name: 'CUDA_VISIBLE_DEVICES', reserved: true, allowed: false },
+    { name: 'FOO_LEVEL', allowed: true },
+    { name: 'FOO_OFF', allowed: false },
+    { name: 'FOO_OWNED', allowed: true, reserved: true },
+    { name: 'FOO_TWO' },
+  ];
+  it('examples are allowed and not reserved, in schema order', () => {
+    expect(envExamples(env, 3).map((e) => e.name)).toEqual(['FOO_LEVEL', 'FOO_TWO']);
+    expect(envExamples(env, 1).map((e) => e.name)).toEqual(['FOO_LEVEL']);
+  });
+  it('refuses a reserved name inline', () => {
+    const reserved = reservedNames(env);
+    expect(validateEnvName('FOO_OWNED', ['FOO_'], reserved)).toBe('FOO_OWNED is set by the runtime');
+    expect(validateEnvName('FOO_LEVEL', ['FOO_'], reserved)).toBe('');
+    expect(validateEnvRows([{ id: 1, name: 'FOO_OWNED', value: '1' }], ['FOO_'], reserved)).toEqual({
+      1: 'FOO_OWNED is set by the runtime',
+    });
+  });
+});
+
+describe('resolvedValue', () => {
+  it('says whether the value is in the engine config (model) or only resolved (engine)', () => {
+    const resolved = { a: 5, b: 7 };
+    expect(resolvedValue(resolved, { a: 5 }, 'a')).toEqual({ text: '5', from: 'model' });
+    expect(resolvedValue(resolved, { a: 5 }, 'b')).toEqual({ text: '7', from: 'engine' });
+    expect(resolvedValue(resolved, undefined, 'a')).toEqual({ text: '5', from: 'engine' });
+    expect(resolvedValue(resolved, {}, 'zz')).toBeUndefined();
   });
 });
