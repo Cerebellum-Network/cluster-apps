@@ -84,3 +84,14 @@ export const plansApi = (api: ConsoleApi) => ({
   unpin: (id: string, key: string) =>
     api.post<{ accounts: number; at: string }>(`/plans/${encodeURIComponent(id)}/unpin`, {}, once(key)),
 });
+
+/**
+ * The cluster's selling settings (console backend, GET /capacity): each
+ * model's capacity as the manager sells it, and how far past it the plans
+ * may sell. Config of the console backend, not read from the nodes.
+ */
+export interface CapacitySettings {
+  overcommit_percent: number;
+  models: { model: string; capacity: number }[];
+  source: string;
+}

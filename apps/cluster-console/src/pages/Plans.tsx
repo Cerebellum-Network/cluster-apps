@@ -21,7 +21,7 @@ import { Add, Close, DeleteOutline, TuneOutlined } from '@mui/icons-material';
 
 import { ApiError } from '~/api/client';
 import type { StorageView } from '~/api/metricsTypes';
-import { plansApi, type AdminPlan, type PlanSettings, type PlanTerms } from '~/api/plans';
+import { plansApi, type AdminPlan, type CapacitySettings, type PlanSettings, type PlanTerms } from '~/api/plans';
 import type { InferenceView } from '~/api/types';
 import { color, CouldNotRead, hairline, Loading, NotYet, PageHeader, Panel, Pill, text } from '~/components/ui';
 import { bytes, num } from '~/format';
@@ -30,6 +30,7 @@ import { useSession } from '~/session/SessionProvider';
 
 import {
   capacityCheck,
+  capacityModels,
   changeOf,
   counted,
   dirty,
@@ -82,6 +83,9 @@ export function Plans() {
   const v = useView<{ plans: AdminPlan[] }>('/plans', undefined, 60_000);
   const inf = useView<InferenceView>('/inference', undefined, 60_000);
   const disk = useView<StorageView>('/storage', { days: 1 }, 300_000);
+  // The cluster's selling settings (console backend); a backend without them
+  // answers 404, and the nodes' ceilings stand in.
+  const caps = useView<CapacitySettings>('/capacity', undefined, 300_000);
   const [dialog, setDialog] = useState<
     { kind: 'create' } | { kind: 'unpin'; plan: AdminPlan } | { kind: 'settings'; plan: AdminPlan } | null
   >(null);
@@ -117,7 +121,11 @@ export function Plans() {
       {plans && (
         <Board
           plans={plans}
-          models={inf.data?.models.map((m) => ({ model: m.model, capacity: m.ceiling })) ?? null}
+          models={capacityModels(
+            inf.data?.models.map((m) => ({ model: m.model, ceiling: m.ceiling })) ?? null,
+            caps.data ?? null,
+          )}
+          overcommit={caps.data?.overcommit_percent ?? null}
           modelsError={inf.error}
           disk={diskTotal(disk.data)}
           diskError={disk.error}
@@ -139,14 +147,16 @@ function Board({
   plans,
   models,
   modelsError,
+  overcommit,
   disk,
   diskError,
   refresh,
   open,
 }: {
   plans: AdminPlan[];
-  models: { model: string; capacity: number | null }[] | null;
+  models: { model: string; capacity: number | null; observed: number | null }[] | null;
   modelsError: Error | null;
+  overcommit: number | null;
   disk: number | null;
   diskError: Error | null;
   refresh: () => void;
@@ -180,7 +190,7 @@ function Board({
 
   // The check runs on the plans as edited, so the manager sees a change's
   // effect before saving it.
-  const sell = Number(sellUpTo) > 0 ? Number(sellUpTo) : SELL_UP_TO;
+  const sell = overcommit ?? (Number(sellUpTo) > 0 ? Number(sellUpTo) : SELL_UP_TO);
   const edited = plans.map((p) => {
     const c = byId[p.id];
     return c?.terms ? { ...p, ...c.terms } : p;
@@ -339,6 +349,8 @@ function Board({
           modelsError={modelsError}
           diskError={diskError}
           disk={disk}
+          observed={new Map((models ?? []).map((m) => [m.model, m.observed]))}
+          overcommit={overcommit}
           sellUpTo={sellUpTo}
           setSellUpTo={setSellUpTo}
           sell={sell}
@@ -447,9 +459,6 @@ function Catalogue({
     Object.entries(p.limits.inference?.models ?? {})
       .filter(([m]) => m !== '*')
       .map(([m, l]) => `${m}: ${l.maxInFlight}`);
-  // A cap per model is shown only where a plan sets one: the design keeps the
-  // per-model caps apart from the plans, so this row is for plans made before.
-  const perModelRow = columns.some((p) => p.limits.inference?.models || draft(p).perModel !== '');
 
   return (
     <Box sx={{ overflowX: 'auto' }}>
@@ -502,17 +511,16 @@ function Catalogue({
             'requests at once, all models together',
             field('inference', 'requests at once', 'no limit'),
           )}
-          {perModelRow &&
-            row('On one model', 'at most, under the whole account’s', (p) => (
-              <Stack alignItems="flex-end">
-                {field('perModel', 'at most on one model', 'no cap')(p)}
-                {otherModels(p).length > 0 && (
-                  <Typography sx={{ ...text.caption, color: color.textTertiary, marginTop: 0.5 }}>
-                    {otherModels(p).join(' · ')}
-                  </Typography>
-                )}
-              </Stack>
-            ))}
+          {row('On one model', 'a cap on each model, under the whole account’s', (p) => (
+            <Stack alignItems="flex-end">
+              {field('perModel', 'at most on one model', 'no cap')(p)}
+              {otherModels(p).length > 0 && (
+                <Typography sx={{ ...text.caption, color: color.textTertiary, marginTop: 0.5 }}>
+                  {otherModels(p).join(' · ')}
+                </Typography>
+              )}
+            </Stack>
+          ))}
           {row('Storage', 'quota', field('storage', 'storage', 'not in plan', undefined, 'GB'))}
           {row('Delivery', 'a month', field('delivery', 'delivery', 'not in plan', undefined, 'GB'))}
           {section('Selling')}
@@ -613,6 +621,8 @@ function CapacityPanel({
   modelsError,
   diskError,
   disk,
+  observed,
+  overcommit,
   sellUpTo,
   setSellUpTo,
   sell,
@@ -621,13 +631,17 @@ function CapacityPanel({
   modelsError: Error | null;
   diskError: Error | null;
   disk: number | null;
+  observed: Map<string, number | null>;
+  overcommit: number | null;
   sellUpTo: string;
   setSellUpTo: (v: string) => void;
   sell: number;
 }) {
   const figure = (l: Load, unit?: (n: number) => string) =>
     l.capacity === null
-      ? 'capacity not known'
+      ? overcommit !== null
+        ? `no capacity set${observed.get(l.name) ? ` · nodes report ${num(observed.get(l.name), 0)}` : ''}`
+        : 'capacity not known'
       : `${unit ? unit(l.sold) : num(l.sold, 0)} of ${unit ? unit(l.capacity) : num(l.capacity, 0)} · ${Math.round(l.share!)}%`;
   const gb = (n: number) => bytes(n * 1e9);
   return (
@@ -645,17 +659,23 @@ function CapacityPanel({
           <Box>
             <Typography sx={{ fontSize: 13.5, fontWeight: 600 }}>Sell up to</Typography>
             <Typography sx={{ ...text.caption, color: color.textTertiary }}>
-              of capacity; the black mark on each bar
+              {overcommit !== null
+                ? 'of capacity, set in the console backend; the black mark on each bar'
+                : 'of capacity; the black mark on each bar (not saved: the console backend has no setting)'}
             </Typography>
           </Box>
-          <TextField
-            size="small"
-            value={sellUpTo}
-            onChange={(e) => setSellUpTo(e.target.value.replace(/[^\d]/g, ''))}
-            inputProps={{ 'aria-label': 'Sell up to, percent of capacity', style: { textAlign: 'right' } }}
-            InputProps={{ endAdornment: <Box sx={{ color: color.textTertiary, marginLeft: 0.5 }}>%</Box> }}
-            sx={{ width: 90, '& .MuiOutlinedInput-root': { backgroundColor: color.surface } }}
-          />
+          {overcommit !== null ? (
+            <Typography sx={{ fontSize: 15, fontWeight: 700 }}>{overcommit}%</Typography>
+          ) : (
+            <TextField
+              size="small"
+              value={sellUpTo}
+              onChange={(e) => setSellUpTo(e.target.value.replace(/[^\d]/g, ''))}
+              inputProps={{ 'aria-label': 'Sell up to, percent of capacity', style: { textAlign: 'right' } }}
+              InputProps={{ endAdornment: <Box sx={{ color: color.textTertiary, marginLeft: 0.5 }}>%</Box> }}
+              sx={{ width: 90, '& .MuiOutlinedInput-root': { backgroundColor: color.surface } }}
+            />
+          )}
         </Stack>
         {modelsError && !check && <CouldNotRead error={modelsError} what="model capacity" />}
         {!modelsError && !check && <Loading />}
