@@ -4,8 +4,7 @@
  * Ported from ROC's `src/features/account/api/statsApi.ts`: the DAC exposes a
  * public, no-auth `GET /statistics/*` surface that returns per-bucket and
  * per-account storage usage (stored bytes, transferred bytes, PUT/GET counts) --
- * the "activity/metrics" source for the Developer Console's usage view, and NOT
- * the reconciliation-service (that is the Manykind boundary).
+ * the "activity/metrics" source for the Developer Console's usage view.
  *
  * The base URL is `storageConfig.statsEndpoint`, which is EMPTY until ops confirm
  * a live Dragon-1 host (see storageConfig.ts). Callers must treat an unset

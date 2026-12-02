@@ -1,17 +1,8 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 
 import { usd, usdBalance, money, signedMoney, monthLabel, brandName, runway } from './format';
-import {
-  kpis,
-  services,
-  burnPerDay,
-  billSections,
-  balanceBox,
-  monthFunding,
-  paymentStatus,
-  paymentsToCsv,
-} from './model';
-import type { Bills, Rates, Payment } from './api';
+import { paymentStatus, paymentsToCsv, topupNote } from './model';
+import type { Payment } from './api';
 import { ApiError, isUnconfirmed, paymentApi, toCents, type BillingAuth, type CardSummary } from './api';
 import { cardReturnStatus, cardSignature } from './checkout';
 import { shouldRegister } from './register';
@@ -21,6 +12,20 @@ import { shouldRegister } from './register';
  * from the billing-console prototype. If a refactor here drifts from the
  * prototype's output, these break — the port's contract, not an exhaustive suite.
  */
+const pay = (over: Partial<Payment>): Payment => ({
+  id: 'p',
+  account: 'abc',
+  kind: 'topup_card',
+  amount_cents: 1000,
+  currency: 'usd',
+  status: 'succeeded',
+  funding_status: 'finalized',
+  checkout_url: null,
+  failure: null,
+  created_at: '2026-11-05T00:00:00Z',
+  ...over,
+});
+
 describe('format', () => {
   it('usd: cents, sub-cent 3-sig-fig, zero, negative', () => {
     expect(usd('12.5')).toBe('$12.50');
@@ -64,166 +69,6 @@ describe('format', () => {
     expect(runway(100, 0).text).toBe('more than 12 months');
     expect(runway(1, 2).text).toBe('less than a day');
     expect(runway(30, 1).text).toBe('about 30 days');
-  });
-});
-
-const emptyBills: Bills = {
-  account: 'abc',
-  as_of: '2026-11-13T00:00:00Z',
-  current_month: { month: '2026-11', month_to_date_usd: '0', forecast_usd: null, days_covered: 0, days_in_month: 30 },
-  months: [],
-  days: [],
-  rates: null,
-};
-
-const bills: Bills = {
-  account: 'abc',
-  as_of: '2026-11-13T00:00:00Z',
-  current_month: {
-    month: '2026-11',
-    month_to_date_usd: '12.00',
-    forecast_usd: '30.00',
-    days_covered: 12,
-    days_in_month: 30,
-  },
-  months: [
-    {
-      month: '2026-11',
-      status: 'estimated',
-      eras: 12,
-      lines: { compute_usd: '6', storage_usd: '3', transfer_usd: '2', put_usd: '0.5', get_usd: '0.5' },
-      usage: {
-        stored_byte_months: '0',
-        transferred_bytes: '0',
-        put_requests: '0',
-        get_requests: '0',
-        cpu_units: '0',
-        ram_units: '0',
-        gpu_units: '0',
-      },
-      total_usd: '12.00',
-    },
-    {
-      month: '2026-10',
-      status: 'settled',
-      eras: 31,
-      lines: { compute_usd: '20', storage_usd: '5', transfer_usd: '4', put_usd: '0.5', get_usd: '0.5' },
-      usage: {
-        stored_byte_months: '0',
-        transferred_bytes: '0',
-        put_requests: '0',
-        get_requests: '0',
-        cpu_units: '0',
-        ram_units: '0',
-        gpu_units: '0',
-      },
-      total_usd: '30.00',
-    },
-  ],
-  days: [],
-  rates: null,
-};
-
-describe('model', () => {
-  it('kpis on an empty account', () => {
-    const rows = kpis(emptyBills, 0);
-    expect(rows.map((r) => r.label)).toEqual(['Month to date', 'Forecast', 'Last month', 'Balance']);
-    expect(rows[0].value).toBe('$0.00');
-  });
-
-  it('kpis with usage + a prior month', () => {
-    const rows = kpis(bills, 100);
-    expect(rows[0].value).toBe('$12.00');
-    expect(rows[2].value).toBe('$30.00'); // last month total
-    expect(rows[1].value).toBe('$30.00'); // forecast
-  });
-
-  it('burnPerDay = month-to-date / days covered', () => {
-    expect(burnPerDay(bills)).toBeCloseTo(1, 6);
-  });
-
-  it('services: largest first, sums to the month', () => {
-    const s = services(bills)!;
-    expect(s.rows[0].name).toBe('Compute');
-    expect(s.rows.map((r) => r.name)).toEqual(['Compute', 'Storage', 'Data transfer', 'Requests']);
-  });
-
-  it('billSections: four sections with per-line amounts', () => {
-    const secs = billSections(bills.months[1], null); // October, settled
-    expect(secs.map((s) => s.title)).toEqual(['Compute', 'Storage', 'Data transfer', 'Requests']);
-    expect(secs[0].amount).toBe('$20.00'); // compute_usd
-    expect(secs[0].rows.map((r) => r.item)).toEqual(['GPU', 'CPU', 'RAM']);
-    expect(secs[3].rows.map((r) => r.item)).toEqual(['Writes', 'Reads']);
-  });
-
-  it('billSections: on-chain rates drive the per-unit rate column', () => {
-    const rates: Rates = {
-      cluster_id: '0x1',
-      read_at: '2026-11-13T00:00:00Z',
-      cpu_usd_per_unit: '0.000005',
-      ram_usd_per_unit: '1E-7',
-      gpu_usd_per_unit: '0.00001',
-      storage_usd_per_mib_month: '9.765625E-9',
-      transfer_usd_per_mib: '4.8828125E-9',
-      put_usd_per_request: '1E-7',
-      get_usd_per_request: '5E-8',
-    };
-    const secs = billSections(bills.months[1], rates);
-    // With a chain price, the rate reads "<price> / <unit>" rather than "—".
-    expect(secs[3].rows[0].rate).toContain('/ M'); // writes priced per million requests
-  });
-});
-
-const pay = (over: Partial<Payment>): Payment => ({
-  id: 'p',
-  account: 'abc',
-  kind: 'topup_card',
-  amount_cents: 1000,
-  currency: 'usd',
-  status: 'succeeded',
-  funding_status: 'finalized',
-  checkout_url: null,
-  failure: null,
-  created_at: '2026-11-05T00:00:00Z',
-  ...over,
-});
-
-// newest first, as the endpoint returns them
-const payments: Payment[] = [
-  pay({ id: '5', kind: 'topup_auto', amount_cents: 500, created_at: '2026-11-20T00:00:00Z' }),
-  pay({ id: '4', kind: 'credit', amount_cents: 300, created_at: '2026-11-18T00:00:00Z' }),
-  pay({
-    id: '3',
-    status: 'failed',
-    failure: 'insufficient_funds',
-    amount_cents: 9900,
-    created_at: '2026-11-10T00:00:00Z',
-  }),
-  pay({ id: '2', kind: 'plan_fee', amount_cents: 2000, created_at: '2026-11-06T00:00:00Z' }),
-  pay({ id: '1', kind: 'topup_checkout', amount_cents: 1000, created_at: '2026-11-05T00:00:00Z' }),
-  pay({ id: '0', amount_cents: 700, created_at: '2026-10-31T23:59:59Z' }),
-];
-
-describe('balanceBox / monthFunding (payments + the bill → balance box)', () => {
-  it('top-ups are the paid top-ups and credits of the month; usage is the bill', () => {
-    // 5.00 auto + 3.00 credit + 10.00 checkout; not the declined 99.00, the plan fee or October's 7.00
-    expect(balanceBox(payments, '2026-11', 12)).toEqual({ topups: 18, usage: -12 });
-    expect(balanceBox(payments, '2026-10', 0)).toEqual({ topups: 7, usage: 0 });
-  });
-
-  it('a month with usage and no top-ups still shows its usage', () => {
-    expect(balanceBox(payments, '2026-09', 4.5)).toEqual({ topups: 0, usage: -4.5 });
-  });
-
-  it('null while payments load, and for a month with nothing in or out', () => {
-    expect(balanceBox(null, '2026-11', 12)).toBeNull();
-    expect(balanceBox(payments, '2026-09', 0)).toBeNull();
-  });
-
-  it('monthFunding counts only card top-ups, never credits', () => {
-    expect(monthFunding(payments, '2026-11', 2)).toEqual({ card: 2, fromBalance: 0 }); // card covers it
-    expect(monthFunding(payments, '2026-11', 20)).toEqual({ card: 15, fromBalance: 5 }); // 10 + 5 by card, credit excluded
-    expect(monthFunding(null, '2026-11', 20)).toEqual({ card: 0, fromBalance: 20 });
   });
 });
 
@@ -327,6 +172,25 @@ describe('payment-service client', () => {
       code: 'card_declined',
       message: 'Your card was declined.',
     });
+  });
+
+  it('statements: the months as served; none before registration; null when the route is missing', async () => {
+    const dec = {
+      month: '2026-12',
+      status: 'open',
+      totals: { payments_in_cents: 1000, charges_usd_cents: 480 },
+      estimate: { month_total_cents: 900, runway_days: 41 },
+      csv_url: null,
+    };
+    respond([200, { statements: [dec] }]);
+    expect(await paymentApi(auth(), BASE).statements(ACCT)).toEqual([dec]);
+    expect(seen[0].url).toBe(`${BASE}/v1/accounts/${ACCT}/statements`);
+    respond([404, { error: { code: 'not_registered', message: 'account is not registered' } }]);
+    expect(await paymentApi(auth(), BASE).statements(ACCT)).toEqual([]);
+    respond([404, { error: { code: 'not_found', message: 'Not Found' } }]);
+    expect(await paymentApi(auth(), BASE).statements(ACCT)).toBeNull();
+    respond([503, { error: { code: 'unavailable', message: 'down' } }]);
+    await expect(paymentApi(auth(), BASE).statements(ACCT)).rejects.toMatchObject({ status: 503 });
   });
 
   it('not_registered is a null account and a null balance; any other 404 is an error', async () => {
@@ -461,5 +325,28 @@ describe('top-up failures', () => {
     expect(isUnconfirmed(new ApiError(402, 'card declined', 'card_declined'))).toBe(false);
     expect(isUnconfirmed(new ApiError(400, 'amount too large'))).toBe(false);
     expect(isUnconfirmed(new ApiError(409, 'idempotency conflict'))).toBe(false);
+  });
+});
+
+describe('topupNote', () => {
+  it('names the month’s one top-up, or counts several, and ignores the rest', () => {
+    const dec = (over: Partial<Payment>) => pay({ created_at: '2026-12-01T09:12:00Z', ...over });
+    expect(topupNote([dec({})], '2026-12')).toBe('Card top-up, Dec 1');
+    expect(topupNote([dec({ kind: 'topup_auto' })], '2026-12')).toBe('Auto top-up, Dec 1');
+    expect(topupNote([dec({}), dec({ kind: 'topup_checkout', created_at: '2026-12-09T00:00:00Z' })], '2026-12')).toBe(
+      '2 top-ups, last Dec 9',
+    );
+    expect(
+      topupNote(
+        [
+          dec({ status: 'failed' }),
+          dec({ kind: 'plan_fee' }),
+          dec({ kind: 'credit' }),
+          dec({ created_at: '2026-11-30T23:00:00Z' }),
+        ],
+        '2026-12',
+      ),
+    ).toBeNull();
+    expect(topupNote(null, '2026-12')).toBeNull();
   });
 });

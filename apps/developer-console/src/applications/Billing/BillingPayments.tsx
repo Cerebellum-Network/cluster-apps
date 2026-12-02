@@ -66,7 +66,7 @@ export function BillingPayments({
   idemKeyFor,
   clearIdem,
 }: {
-  /** Lowercase-hex, no 0x — the recon/payment account key. */
+  /** Lowercase-hex, no 0x — the payment-service account key. */
   account: string;
   profile: Account | null;
   payments: Payment[] | null;

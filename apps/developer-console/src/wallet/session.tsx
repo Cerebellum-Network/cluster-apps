@@ -20,7 +20,7 @@ export interface Session {
    * to /login (which would lose their deep link).
    */
   resuming: boolean;
-  /** Hex public key, lowercase, no 0x — how recon and payment-service key accounts. */
+  /** Hex public key, lowercase, no 0x — how payment-service keys accounts. */
   account: string | null;
   /** The account of a session that expired, for the reconnect prompt. */
   lastAccount: string | null;

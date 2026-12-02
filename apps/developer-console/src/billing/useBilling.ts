@@ -2,13 +2,13 @@
 // console does not depend on it, so these are plain useState/useEffect loaders
 // with the same surface (data / loading / error / reload). They key off the
 // connected wallet's hex public key (`useAccount().account`), normalized to the
-// lowercase-no-0x form recon and payment-service expect, and call
+// lowercase-no-0x form payment-service expects, and call
 // payment-service as that wallet (`useSession().delegation`).
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useAccount } from '~/hooks';
 import { useSession } from '~/wallet/session';
-import { recon, paymentApi, normalizeAccount, type Account, type Bills, type Payment, type PaymentApi } from './api';
+import { paymentApi, normalizeAccount, type Account, type Payment, type PaymentApi, type Statement } from './api';
 import { billingConfig } from './billingConfig';
 import { shouldRegister } from './register';
 
@@ -73,12 +73,16 @@ function useAccountResource<T>(load: (api: PaymentApi, account: string) => Promi
   return { data, loading, error, settled: !!pubkey && loadedFor === pubkey && !loading, reload };
 }
 
-const loadBills = (_: PaymentApi, a: string) => recon.bills(a);
+const loadStatements = (api: PaymentApi, a: string) => api.statements(a);
 const loadBalance = (api: PaymentApi, a: string) => api.balance(a);
 const loadAccount = (api: PaymentApi, a: string) => api.account(a);
 const loadPayments = (api: PaymentApi, a: string) => api.payments(a);
 
-export const useBills = (): Loadable<Bills> => useAccountResource(loadBills);
+/**
+ * The account's months, newest first (Charged, Top-ups, the open month's
+ * estimate); null data while the service doesn't serve statements yet.
+ */
+export const useStatements = (): Loadable<Statement[] | null> => useAccountResource(loadStatements);
 
 /** The active on-chain deposit in USD; null data for an account not registered yet. */
 export const useBalance = (): Loadable<number | null> => useAccountResource(loadBalance);
