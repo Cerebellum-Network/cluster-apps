@@ -1,26 +1,17 @@
 import { useMemo, useState } from 'react';
 import { Box, Stack, Typography } from '@cluster-apps/ui';
-import {
-  Button,
-  Dialog,
-  DialogActions,
-  DialogContent,
-  DialogTitle,
-  Radio,
-  TextField,
-  ToggleButton,
-  ToggleButtonGroup,
-} from '@mui/material';
+import { Button, Radio, TextField, ToggleButton, ToggleButtonGroup } from '@mui/material';
 
+import type { ConsoleApi } from '~/api/client';
 import { startHost, type CloudConfig } from '~/api/cloud';
 import { color, text } from '~/components/ui';
 import { ErrorNote } from '~/modelControl/ConfirmDialog';
-import { useSession } from '~/session/SessionProvider';
 
 import {
   accountLine,
   describeCloudError,
   estimateCost,
+  defaultOffer,
   initialTtl,
   money,
   offersUnavailable,
@@ -30,16 +21,22 @@ import {
 
 const refKey = (m: { bucket: string; name: string; version: string }) => `${m.bucket}/${m.name}/${m.version}`;
 
-function AddHostBody({
+/**
+ * The form that starts a host at an operator's cloud account: provider, machine
+ * (the spot offer is chosen to begin with), a model to preload and the auto-stop.
+ * It sits inline on the Add a machine page; `onStarted` moves on to My nodes.
+ */
+export function AddHostForm({
+  api,
   config,
-  onClose,
+  onCancel,
   onStarted,
 }: {
+  api: ConsoleApi;
   config: CloudConfig;
-  onClose: () => void;
+  onCancel: () => void;
   onStarted: () => void;
 }) {
-  const { api } = useSession();
   const providers = config.providers ?? [];
   const models = config.preload_models ?? [];
   const ttls = useMemo(
@@ -48,7 +45,7 @@ function AddHostBody({
   );
   const [providerId, setProviderId] = useState(providers[0]?.id ?? '');
   const provider = providers.find((p) => p.id === providerId);
-  const [offerId, setOfferId] = useState<string | null>(null);
+  const [offerId, setOfferId] = useState<string | null>(() => defaultOffer(providers[0])?.id ?? null);
   const offer = provider?.offers.find((o) => o.id === offerId) ?? null;
   const [model, setModel] = useState('');
   const [ttl, setTtl] = useState(() => initialTtl(ttls, config.default_ttl_minutes));
@@ -68,7 +65,6 @@ function AddHostBody({
         preload: chosen ? [{ model: chosen }] : [],
       });
       onStarted();
-      onClose();
     } catch (e) {
       setError(describeCloudError(e));
     } finally {
@@ -78,28 +74,29 @@ function AddHostBody({
 
   return (
     <>
-      <DialogTitle id="add-host-title" sx={text.title}>
-        Add a cloud host
-      </DialogTitle>
-      <DialogContent dividers sx={{ padding: '18px 22px' }}>
-        <Typography sx={{ fontSize: 13, fontWeight: 600, marginBottom: 1 }}>Provider</Typography>
-        <ToggleButtonGroup
-          size="small"
-          exclusive
-          value={providerId}
-          onChange={(_, v: string | null) => {
-            if (!v) return;
-            setProviderId(v);
-            setOfferId(null);
-          }}
-          aria-label="Provider"
-        >
-          {providers.map((p) => (
-            <ToggleButton key={p.id} value={p.id}>
-              {p.name}
-            </ToggleButton>
-          ))}
-        </ToggleButtonGroup>
+      <Box>
+        {providers.length > 1 && (
+          <>
+            <Typography sx={{ fontSize: 13, fontWeight: 600, marginBottom: 1 }}>Cloud</Typography>
+            <ToggleButtonGroup
+              size="small"
+              exclusive
+              value={providerId}
+              onChange={(_, v: string | null) => {
+                if (!v) return;
+                setProviderId(v);
+                setOfferId(defaultOffer(providers.find((p) => p.id === v))?.id ?? null);
+              }}
+              aria-label="Provider"
+            >
+              {providers.map((p) => (
+                <ToggleButton key={p.id} value={p.id}>
+                  {p.name}
+                </ToggleButton>
+              ))}
+            </ToggleButtonGroup>
+          </>
+        )}
 
         {accountLine(provider, offer?.price_per_hour ?? null) && (
           <Typography sx={{ ...text.caption, marginTop: 1 }}>
@@ -111,7 +108,7 @@ function AddHostBody({
           <Typography sx={{ ...text.secondary, marginTop: 1 }}>{offersUnavailable(provider)}</Typography>
         )}
 
-        <Typography sx={{ fontSize: 13, fontWeight: 600, margin: '20px 0 8px' }}>Machine</Typography>
+        <Typography sx={{ fontSize: 13, fontWeight: 600, margin: '16px 0 8px' }}>Machine</Typography>
         <Box
           role="radiogroup"
           aria-label="Machine"
@@ -206,8 +203,13 @@ function AddHostBody({
           </TextField>
         </Stack>
         {error && <ErrorNote error={error} />}
-      </DialogContent>
-      <DialogActions sx={{ padding: '12px 24px' }}>
+      </Box>
+      <Stack
+        direction="row"
+        alignItems="center"
+        gap={1}
+        sx={{ marginTop: 2.5, paddingTop: 1.5, borderTop: `1px solid ${color.border}` }}
+      >
         <Typography sx={{ ...text.secondary, flex: 1 }}>
           {offer ? (
             <>
@@ -217,41 +219,13 @@ function AddHostBody({
             'Choose a machine.'
           )}
         </Typography>
-        <Button variant="outlined" color="secondary" onClick={onClose} disabled={busy}>
+        <Button variant="outlined" color="secondary" onClick={onCancel} disabled={busy}>
           Cancel
         </Button>
         <Button variant="contained" onClick={submit} disabled={!offer || busy}>
           Start
         </Button>
-      </DialogActions>
-    </>
-  );
-}
-
-/** "Add host" for the Inference nodes panel: opens a modal to start a GPU machine at a cloud provider. */
-export function AddHostButton({
-  config,
-  onStarted,
-  open,
-  onOpenChange,
-}: {
-  config: CloudConfig;
-  onStarted: () => void;
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-}) {
-  const setOpen = onOpenChange;
-  const none = (config.providers ?? []).length === 0;
-  return (
-    <>
-      <Button size="small" variant="contained" disabled={none} onClick={() => setOpen(true)}>
-        Add host
-      </Button>
-      {open && (
-        <Dialog open fullWidth maxWidth="sm" onClose={() => setOpen(false)} aria-labelledby="add-host-title">
-          <AddHostBody config={config} onClose={() => setOpen(false)} onStarted={onStarted} />
-        </Dialog>
-      )}
+      </Stack>
     </>
   );
 }

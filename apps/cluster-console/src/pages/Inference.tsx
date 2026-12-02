@@ -3,7 +3,6 @@ import { Link, useLocation } from 'react-router-dom';
 import { Box, Stack, Typography } from '@cluster-apps/ui';
 import { ToggleButton, ToggleButtonGroup } from '@mui/material';
 
-import type { CloudHost } from '~/api/cloud';
 import type { FleetView, InferenceHistory } from '~/api/metricsTypes';
 import type { DACView, InferenceView, ModelOnNode, NodesView } from '~/api/types';
 import { QuotaBar, SERIES, TimeChart } from '~/components/charts';
@@ -24,22 +23,11 @@ import {
   Panel,
   RowsTable,
   Status,
+  UpStatus,
   text,
 } from '~/components/ui';
 import { ago, bytes, compact, num, percent, plural, shortKey } from '~/format';
 import { useView } from '~/hooks/useView';
-import { AddHostButton } from '~/cloud/AddHostButton';
-import { Dim, HostActions, HostNoticeToast, ProviderCell, StatusCell, isStoppedRow } from '~/cloud/HostCells';
-import {
-  hostAddress,
-  hostErrorLines,
-  mergeHosts,
-  minutesWords,
-  money,
-  preloadWords,
-  rowProviderName,
-} from '~/cloud/hosts';
-import { useCloud, type Cloud } from '~/cloud/useCloud';
 import { InstanceActions } from '~/modelControl/InstanceActions';
 import { LoadModelButton } from '~/modelControl/LoadModelButton';
 import { nodeFromSearch, settingsUrl } from '~/modelControl/location';
@@ -91,11 +79,9 @@ export function Inference() {
   const hosts = useMemo(() => (nv.data ? poolHosts(nv.data.items) : null), [nv.data]);
   const pool = useMemo(() => (hosts ? poolCapacity(hosts) : null), [hosts]);
   const cards = useMemo(() => (hosts ? capacityByCard(hosts) : []), [hosts]);
-  const cloud = useCloud();
   const nodes = useMemo(
-    () =>
-      nv.data || fv.data ? mergeHosts(nodeRows(nv.data?.items ?? [], fv.data?.inference ?? []), cloud.hosts) : null,
-    [nv.data, fv.data, cloud.hosts],
+    () => (nv.data || fv.data ? nodeRows(nv.data?.items ?? [], fv.data?.inference ?? []) : null),
+    [nv.data, fv.data],
   );
 
   // A load, reload or unload changed what the nodes report: read it again, and the usage figures that follow it.
@@ -103,11 +89,6 @@ export function Inference() {
     nv.refresh();
     fv.refresh();
     iv.refresh();
-  };
-  // A host was started, extended or stopped: read the hosts, and the nodes that follow them.
-  const refreshHosts = () => {
-    cloud.refresh();
-    refreshNodes();
   };
 
   const stale = hv.loading && hist !== hv.data;
@@ -120,7 +101,7 @@ export function Inference() {
         title="Inference"
         subtitle="Whether the models keep up: requests at once against capacity, refusals and GPU units served, then each inference node and model."
         updatedAt={iv.updatedAt ?? hv.updatedAt}
-        onRefresh={() => [iv, hv, dv, fv, nv, cloud].forEach((x) => x.refresh())}
+        onRefresh={() => [iv, hv, dv, fv, nv].forEach((x) => x.refresh())}
         refreshing={iv.loading || hv.loading}
         actions={
           <PeriodToggle
@@ -218,24 +199,9 @@ export function Inference() {
 
           <Panel
             flush
-            actions={
-              cloud.config && (
-                <AddHostButton
-                  config={cloud.config}
-                  onStarted={refreshHosts}
-                  open={cloud.addOpen}
-                  onOpenChange={cloud.setAddOpen}
-                />
-              )
-            }
             title="Inference nodes"
             subtitle="Each node with its GPU cards, the model instances on it and what they use. A loaded model holds its GPUs even when idle. Expand a node for its GPU cards and instances."
           >
-            {hostErrorLines(cloud.hostErrors, cloud.config?.providers).map((line) => (
-              <Typography key={line} role="status" sx={{ fontSize: 12.5, color: color.warning, padding: '8px 22px 0' }}>
-                {line}
-              </Typography>
-            ))}
             {nv.error && fv.error && !nodes?.length ? (
               <Box sx={{ padding: '16px 22px' }}>
                 <CouldNotRead error={nv.error} what="the inference nodes" />
@@ -252,59 +218,30 @@ export function Inference() {
                 columns={[
                   {
                     label: 'Node',
-                    render: (r) => (
-                      <Dim on={isStoppedRow(r)}>
-                        <NodeName r={r} cloud={cloud} />
-                      </Dim>
-                    ),
+                    render: (r) => <NodeName r={r} />,
                   },
                   {
                     label: 'Provider',
                     wideOnly: true,
                     render: (r) => (
-                      <Dim on={isStoppedRow(r)}>
-                        <ProviderCell r={r} cloud={cloud} />
-                      </Dim>
+                      <Typography sx={{ fontSize: 13 }}>{r.provider ?? <Quiet>Not reported</Quiet>}</Typography>
                     ),
                   },
-                  { label: 'Status', render: (r) => <StatusCell r={r} cloud={cloud} /> },
+                  { label: 'Status', render: (r) => <UpStatus up={r.up} /> },
                   {
                     label: 'Model instances',
                     width: 240,
-                    render: (r, open) => (
-                      <Dim on={isStoppedRow(r)}>
-                        <Instances r={r} open={open} />
-                      </Dim>
-                    ),
+                    render: (r, open) => <Instances r={r} open={open} />,
                   },
                   {
                     label: 'GPU use',
                     wideOnly: true,
                     width: 130,
-                    render: (r) => (
-                      <Dim on={isStoppedRow(r)}>{isStoppedRow(r) ? <Quiet>—</Quiet> : <GpuUse r={r} />}</Dim>
-                    ),
-                  },
-                  {
-                    label: (
-                      <Box component="span" sx={VISUALLY_HIDDEN}>
-                        Actions
-                      </Box>
-                    ),
-                    width: 124,
-                    render: (r) => <HostActions r={r} cloud={cloud} onChanged={refreshHosts} />,
+                    render: (r) => <GpuUse r={r} />,
                   },
                 ]}
                 openKey={rowToOpen(nodes, openNode)}
-                detail={(r) =>
-                  r.cloud?.status === 'stopped' && r.pending ? (
-                    <StoppedHost h={r.cloud} />
-                  ) : r.pending && r.cloud ? (
-                    <PendingHost h={r.cloud} />
-                  ) : (
-                    <NodeDetail r={r} onChanged={refreshNodes} />
-                  )
-                }
+                detail={(r) => <NodeDetail r={r} onChanged={refreshNodes} />}
               />
             )}
           </Panel>
@@ -360,7 +297,6 @@ export function Inference() {
           </Stack>
         </Stack>
       )}
-      <HostNoticeToast cloud={cloud} onChanged={refreshHosts} />
     </>
   );
 }
@@ -393,19 +329,6 @@ function Load({ r }: { r: ModelRow }) {
     </Stack>
   );
 }
-
-/** In sx a bare `1` is 100%, not a pixel: the sizes are strings so the label stays 1px wide. */
-const VISUALLY_HIDDEN = {
-  position: 'absolute',
-  width: '1px',
-  height: '1px',
-  margin: '-1px',
-  padding: 0,
-  border: 0,
-  overflow: 'hidden',
-  clip: 'rect(0 0 0 0)',
-  whiteSpace: 'nowrap',
-} as const;
 
 const NODE_GRID = {
   display: 'grid',
@@ -530,71 +453,20 @@ function cardHolding(c: CardCapacity): string {
   return c.unknown > 0 ? `${line} (+${num(c.unknown, 0)} not reported)` : line;
 }
 
-function NodeName({ r, cloud }: { r: NodeRow; cloud: Cloud }) {
-  // A cloud host shows its public IP like other nodes show their key.
-  const address = r.cloud && !r.sub ? hostAddress(r.cloud) : null;
+function NodeName({ r }: { r: NodeRow }) {
   const cards = r.cards ? shortCards(r.cards) : r.remote ? 'No GPU' : 'No GPU reported';
-  const provider = rowProviderName(cloud.config?.providers, r);
   return (
     <Box>
       <Typography sx={{ fontSize: 13, fontWeight: 600, whiteSpace: 'nowrap' }}>{r.name}</Typography>
       <Typography sx={{ ...text.caption, whiteSpace: 'nowrap' }}>
         {r.sub && <Mono title={r.sub}>{shortKey(r.sub, 8, 6)}</Mono>}
-        {address && <Mono>{address}</Mono>}
-        {(r.sub || address) && ' · '}
+        {r.sub && ' · '}
         {cards}
       </Typography>
-      {provider && (
-        <Typography sx={{ ...text.caption, display: 'none', [NARROW]: { display: 'block' } }}>{provider}</Typography>
+      {r.provider && (
+        <Typography sx={{ ...text.caption, display: 'none', [NARROW]: { display: 'block' } }}>{r.provider}</Typography>
       )}
     </Box>
-  );
-}
-
-/** An opened pending host: what was ordered, until its node reports. */
-function PendingHost({ h }: { h: CloudHost }) {
-  return (
-    <Stack spacing={1}>
-      <Typography sx={text.secondary}>
-        This host has not reported to the cluster yet. It joins this table when its node does.
-      </Typography>
-      <Facts
-        items={[
-          ['Machine', h.label],
-          ['Started', ago(h.created_at)],
-          ['Endpoint', h.endpoint ?? '—'],
-          ['Model to preload', preloadWords(h.preload)],
-        ]}
-      />
-    </Stack>
-  );
-}
-
-/** An opened stopped host: what it was and what it cost, until it starts again. */
-function StoppedHost({ h }: { h: CloudHost }) {
-  return (
-    <Stack spacing={1}>
-      <Typography sx={text.secondary}>
-        This host is stopped and does not bill for its GPUs. Its weights volume is kept; start it again to bring the
-        same node back.
-      </Typography>
-      <Facts
-        items={[
-          ['Machine', h.label],
-          ['Stopped', ago(h.stopped_at)],
-          ['Ran', `${minutesWords(h.ran_minutes)} · ${money(h.total_cost)} in total`],
-          ['Model that was loaded', preloadWords(h.preload)],
-          ['Weights volume', h.volume_id || '—'],
-          ['Node ID', h.node_id ? <Mono title={h.node_id}>{shortKey(h.node_id, 8, 6)}</Mono> : '—'],
-          ...(h.key_released
-            ? ([['Node key', 'Given to another host; starting again may use a different node ID']] as [
-                string,
-                string,
-              ][])
-            : []),
-        ]}
-      />
-    </Stack>
   );
 }
 
@@ -603,15 +475,6 @@ function StoppedHost({ h }: { h: CloudHost }) {
  * lists them in its detail (with Settings and Unload), so this cell then steps aside.
  */
 function Instances({ r, open }: { r: NodeRow; open: boolean }) {
-  if (r.cloud?.status === 'stopped') {
-    const loaded = preloadWords(r.cloud.preload);
-    return (
-      <Box>
-        <Quiet>—</Quiet>
-        {loaded !== 'None' && <Typography sx={text.caption}>{loaded} was loaded</Typography>}
-      </Box>
-    );
-  }
   const controls = modelControls(r).show;
   if (open && controls) return null;
   if (r.instances.length === 0) return <Quiet>No model</Quiet>;

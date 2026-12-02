@@ -20,6 +20,12 @@ export interface Cluster {
 
 export type Role = 'manager' | 'provider';
 
+export interface ProviderMembership {
+  id: string;
+  name: string;
+  operators: { id: string; name: string; url: string }[];
+}
+
 export interface SessionInfo {
   session?: string;
   account: string;
@@ -27,6 +33,8 @@ export interface SessionInfo {
   /** How the manager role was granted: on the blockchain, or by backend config (devnet). */
   manager_source?: 'blockchain' | 'backend_config';
   provider_nodes?: string[];
+  /** The providers this wallet belongs to, each with the Inference Operators it signs in to. */
+  providers?: ProviderMembership[];
   expires_at: string;
   cluster: Cluster;
 }
