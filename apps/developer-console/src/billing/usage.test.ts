@@ -2,12 +2,38 @@ import { describe, it, expect } from 'vitest';
 
 import type { UsageRecord } from '~/compute/types';
 import type { ModelCard } from '~/inference/model';
-import { costOf, hours, monthOf, monthRead, monthSpan, priceInference, sandboxTotals, usageText } from './usage';
+import {
+  METRICS_KEPT_MS,
+  costOf,
+  hours,
+  meterUnit,
+  monthOf,
+  monthRead,
+  monthSpan,
+  priceInference,
+  pricedUnits,
+  sandboxTotals,
+  usageText,
+} from './usage';
+import type { DirectionMeters } from './usage';
 import type { Pricing } from './usage';
 import { pricingByModel } from './useMonthUsage';
 
 const DAY = 86_400_000;
 const glm = { unit: 'token', inputCost: 0.0000005, outputCost: 0.000002 };
+
+/** Meters for one direction: [model, amount, unit label] rows. */
+function meters(rows: [string, number, string][]): DirectionMeters {
+  const all = new Map<string, number>();
+  const byUnit = new Map<string, Map<string, number>>();
+  for (const [model, n, unit] of rows) {
+    all.set(model, (all.get(model) ?? 0) + n);
+    if (!byUnit.has(unit)) byUnit.set(unit, new Map());
+    const u = byUnit.get(unit)!;
+    u.set(model, (u.get(model) ?? 0) + n);
+  }
+  return { all, byUnit };
+}
 
 describe('months (UTC, as statements count them)', () => {
   it('names the month and spans it', () => {
@@ -17,10 +43,32 @@ describe('months (UTC, as statements count them)', () => {
   });
 
   it('reads the open month up to now, a past month whole, a future month not at all', () => {
+    const now = Date.UTC(2026, 11, 1, 12);
+    expect(monthRead('2026-12', now)).toEqual({
+      kind: 'read',
+      at: now,
+      windowMs: now - Date.UTC(2026, 11, 1),
+      from: null,
+    });
+    expect(monthRead('2026-11', now)).toEqual({
+      kind: 'read',
+      at: Date.UTC(2026, 11, 1),
+      windowMs: 30 * DAY,
+      from: null,
+    });
+    expect(monthRead('2027-01', now)).toEqual({ kind: 'future' });
+  });
+
+  it('reads a month the meters keep only part of from the oldest kept use, and an older one not at all', () => {
     const now = Date.UTC(2026, 11, 2, 12);
-    expect(monthRead('2026-12', now)).toEqual({ at: now, windowMs: now - Date.UTC(2026, 11, 1) });
-    expect(monthRead('2026-11', now)).toEqual({ at: Date.UTC(2026, 11, 1), windowMs: 30 * DAY });
-    expect(monthRead('2027-01', now)).toBeNull();
+    const kept = now - METRICS_KEPT_MS; // Nov 1, 12:00
+    expect(monthRead('2026-11', now)).toEqual({
+      kind: 'read',
+      at: Date.UTC(2026, 11, 1),
+      windowMs: Date.UTC(2026, 11, 1) - kept,
+      from: kept,
+    });
+    expect(monthRead('2026-10', now)).toEqual({ kind: 'expired' });
   });
 });
 
@@ -37,29 +85,75 @@ describe('inference cost', () => {
   });
 
   it('sums the priced models, dearest first, and names the ones with no price', () => {
+    const pricing = new Map<string, Pricing | undefined>([
+      ['glm-5.3', glm],
+      ['parakeet', { unit: 'second', inputCost: 0.0001 }],
+    ]);
     const r = priceInference(
-      new Map([
-        ['glm-5.3', 2_000_000],
-        ['parakeet', 600],
-        ['mystery', 10],
+      meters([
+        ['glm-5.3', 2_000_000, 'token'],
+        ['parakeet', 600, 'second'],
+        ['mystery', 10, 'unknown'],
       ]),
-      new Map([['glm-5.3', 500_000]]),
-      new Map<string, Pricing | undefined>([
-        ['glm-5.3', glm],
-        ['parakeet', { unit: 'second', inputCost: 0.0001 }],
-      ]),
+      meters([['glm-5.3', 500_000, 'token']]),
+      pricing,
     );
     expect(r.models.map((m) => m.model)).toEqual(['glm-5.3', 'parakeet', 'mystery']);
     expect(r.usd).toBeCloseTo(2.06, 10);
     expect(r.unpriced).toEqual(['mystery']);
-    expect(r.models[2]).toMatchObject({ unit: 'unit', usd: null });
+    expect(r.models[2]).toMatchObject({ unit: 'unit', input: 10, usd: null });
+  });
+
+  it('prices a model only on its use in its manifest’s unit', () => {
+    const pricing = new Map<string, Pricing | undefined>([
+      ['glm-5.3', glm],
+      ['whisper', { unit: 'Second', inputCost: 0.0001 }],
+    ]);
+    const r = priceInference(
+      meters([
+        ['glm-5.3', 2_000_000, 'token'],
+        ['glm-5.3', 40, 'unknown'],
+        ['whisper', 600, 'token'],
+      ]),
+      meters([['glm-5.3', 500_000, 'token']]),
+      pricing,
+    );
+    const glmRow = r.models.find((m) => m.model === 'glm-5.3')!;
+    const whisperRow = r.models.find((m) => m.model === 'whisper')!;
+    // glm: tokens priced, the 40 in another unit not.
+    expect(glmRow).toMatchObject({ input: 2_000_000, output: 500_000, otherUnits: 40 });
+    expect(glmRow.usd).toBeCloseTo(2, 10);
+    // whisper is priced per second but metered in tokens: no price, not tokens × the per-second price.
+    expect(whisperRow).toMatchObject({ input: 0, output: 0, otherUnits: 600, usd: null });
+    expect(r.usd).toBeCloseTo(2, 10);
+    expect(r.unpriced).toEqual(['glm-5.3', 'whisper']);
+  });
+
+  it('reads the meters in each unit a priced manifest names, lower-cased', () => {
+    const pricing = new Map<string, Pricing | undefined>([
+      ['a', glm],
+      ['b', { unit: 'Second', inputCost: 1 }],
+      ['c', { unit: 'image' }],
+      ['d', undefined],
+      ['e', { inputCost: 1 }],
+    ]);
+    expect(pricedUnits(pricing)).toEqual(['second', 'token', 'unknown']);
+    expect(meterUnit(undefined)).toBe('unknown');
   });
 
   it('describes the use in the model’s unit', () => {
-    expect(usageText({ model: 'glm', unit: 'token', input: 2_400_000, output: 310_000, usd: 1 })).toBe(
+    expect(usageText({ model: 'glm', unit: 'token', input: 2_400_000, output: 310_000, otherUnits: 0, usd: 1 })).toBe(
       '2.4M tokens in · 310K out',
     );
-    expect(usageText({ model: 'p', unit: 'second', input: 1200, output: 0, usd: 1 })).toBe('1.2K seconds');
+    expect(usageText({ model: 'p', unit: 'second', input: 1200, output: 0, otherUnits: 0, usd: 1 })).toBe(
+      '1.2K seconds',
+    );
+    expect(usageText({ model: 'p', unit: 'second', input: 1200, output: 0, otherUnits: 40, usd: 1 })).toBe(
+      '1.2K seconds + 40 in other units',
+    );
+    expect(usageText({ model: 'p', unit: 'second', input: 0, output: 0, otherUnits: 600, usd: null })).toBe(
+      '600 in other units',
+    );
   });
 
   it('finds a model’s price by the meters’ label and by its shown name', () => {

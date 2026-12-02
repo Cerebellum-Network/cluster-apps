@@ -238,11 +238,14 @@ function MonthBlock(props: MonthProps) {
   );
 }
 
-function usedNote(p: Part<InferenceUsage>, live: boolean): string | undefined {
+function usedNote(p: Part<InferenceUsage & { from: string | null }>, live: boolean): string | undefined {
   if (p.kind === 'loading') return undefined;
   if (p.kind !== 'ready') return p.message;
-  const base = live ? `Live · updates every ${LIVE_MS / 1000} s · estimate` : 'At list price · estimate';
-  return p.data.unpriced.length ? `${base} · without ${p.data.unpriced.join(', ')} (no price)` : base;
+  const notes = [live ? `Live · updates every ${LIVE_MS / 1000} s · estimate` : 'At list price · estimate'];
+  // The meters no longer keep the month's start: the figure is from this day on.
+  if (p.data.from) notes.push(`from ${p.data.from}, older use isn’t kept`);
+  if (p.data.unpriced.length) notes.push(`without ${p.data.unpriced.join(', ')} (no price)`);
+  return notes.join(' · ');
 }
 
 function Tile(props: { label: string; value: string; note?: string; detail?: string; accent?: boolean }) {

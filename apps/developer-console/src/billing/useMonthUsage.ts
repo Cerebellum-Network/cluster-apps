@@ -15,10 +15,13 @@ import { byLabel, secondsWindow } from '~/inference/usageMath';
 import { isAuthError, metricsNotConfigured } from '~/inference/usageReads';
 import { useUsageKey } from '~/inference/useUsage';
 import {
+  monthOf,
   monthRead,
   monthSpan,
   priceInference,
+  pricedUnits,
   sandboxTotals,
+  type DirectionMeters,
   type InferenceUsage,
   type Pricing,
   type SandboxUsage,
@@ -26,8 +29,10 @@ import {
 
 /** How often the open month is read again. */
 export const LIVE_MS = 30_000;
-/** Usage records read for the sandbox totals, at most. */
-const RECORDS_MAX = 5000;
+/** Usage records read for the open month's sandboxes, at most, every LIVE_MS. */
+const RECORDS_LIVE_MAX = 2000;
+/** Usage records read once for the past months' sandboxes, at most. */
+const RECORDS_PAST_MAX = 5000;
 
 export type Part<T> =
   | { kind: 'loading' }
@@ -38,9 +43,14 @@ export type Part<T> =
 
 /** Per-model use as the meters read it, before pricing (prices may arrive later). */
 interface Meters {
-  input: Map<string, number>;
-  output: Map<string, number>;
+  input: DirectionMeters;
+  output: DirectionMeters;
+  /** Where the read starts when the meters no longer keep the month's start. */
+  from: number | null;
 }
+
+const shortDay = (ms: number) =>
+  new Date(ms).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -86,19 +96,24 @@ export function useMeterKey(): { key: string | null; down: Part<never> | null; o
 /**
  * A month's inference, priced. The open month (`live`) is read again every
  * LIVE_MS; a past month once. Keeps the last answer on screen while it reads.
+ *
+ * Per direction it reads the meters over every unit, and once per unit the
+ * priced models' manifests name, so each model is priced only on its use in
+ * its own unit (usage.ts, priceInference).
  */
 export function useMonthInference(
   month: string,
   live: boolean,
   meter: { key: string | null; down: Part<never> | null; onAuthError: () => void },
   pricing: Map<string, Pricing | undefined>,
-): Part<InferenceUsage> {
+): Part<InferenceUsage & { from: string | null }> {
   const [state, setState] = useState<{ tag: string; value: Part<Meters> } | null>(null);
   const [tick, setTick] = useState(0);
   const authRef = useRef(meter.onAuthError);
   authRef.current = meter.onAuthError;
   const { key } = meter;
-  const tag = `${key}|${month}`;
+  const units = useMemo(() => pricedUnits(pricing).join(','), [pricing]);
+  const tag = `${key}|${month}|${units}`;
 
   useEffect(() => {
     if (!live) return undefined;
@@ -108,9 +123,9 @@ export function useMonthInference(
 
   useEffect(() => {
     const read = key ? monthRead(month, Date.now()) : null;
-    if (!key || !read) return undefined;
+    if (!key || read?.kind !== 'read') return undefined;
     const ctl = new AbortController();
-    const q = (direction: string) =>
+    const q = (direction: string, unit?: string) =>
       queryMetrics(
         key,
         {
@@ -119,17 +134,19 @@ export function useMonthInference(
           at: new Date(read.at),
           window: secondsWindow(read.windowMs),
           groupBy: 'model',
-          labels: { direction },
+          labels: unit ? { direction, unit } : { direction },
         },
         ctl.signal,
-      );
-    Promise.all([q('input'), q('output')]).then(
+      ).then(byLabel);
+    const unitList = units ? units.split(',') : [];
+    const direction = async (d: string): Promise<DirectionMeters> => {
+      const [all, ...each] = await Promise.all([q(d), ...unitList.map((u) => q(d, u))]);
+      return { all, byUnit: new Map(unitList.map((u, n) => [u, each[n]])) };
+    };
+    Promise.all([direction('input'), direction('output')]).then(
       ([input, output]) => {
         if (ctl.signal.aborted) return;
-        setState({
-          tag,
-          value: { kind: 'ready', data: { input: byLabel(input), output: byLabel(output) }, at: Date.now() },
-        });
+        setState({ tag, value: { kind: 'ready', data: { input, output, from: read.from }, at: Date.now() } });
       },
       (e: unknown) => {
         if (ctl.signal.aborted) return;
@@ -151,26 +168,39 @@ export function useMonthInference(
       },
     );
     return () => ctl.abort();
-  }, [key, month, tag, tick]);
+  }, [key, month, tag, tick, units]);
 
   return useMemo(() => {
+    const read = monthRead(month, Date.now());
+    if (read.kind === 'future') return { kind: 'unavailable', message: 'This month hasn’t started.' };
+    // The meters keep METRICS_KEPT_MS: say so rather than show $0.
+    if (read.kind === 'expired') return { kind: 'unavailable', message: 'Usage older than 31 days isn’t kept.' };
     if (!key) return meter.down ?? { kind: 'loading' };
-    if (!monthRead(month, Date.now())) return { kind: 'unavailable', message: 'This month hasn’t started.' };
     if (!state || state.tag !== tag) return { kind: 'loading' };
     if (state.value.kind !== 'ready') return state.value;
-    const { input, output } = state.value.data;
-    return { kind: 'ready', data: priceInference(input, output, pricing), at: state.value.at };
+    const { input, output, from } = state.value.data;
+    return {
+      kind: 'ready',
+      data: { ...priceInference(input, output, pricing), from: from == null ? null : shortDay(from) },
+      at: state.value.at,
+    };
   }, [key, meter.down, month, state, tag, pricing]);
 }
 
 /**
- * Sandbox records since the oldest month the page shows, read every LIVE_MS,
- * summed per month on demand.
+ * Sandbox totals per month: the open month's records read every LIVE_MS, the
+ * past months' read once (since the oldest month the page shows), so the live
+ * read doesn't grow with the history.
  */
 export function useSandboxMonths(oldestMonth: string | null): (month: string) => Part<SandboxUsage> {
   const compute = useCompute();
-  const since = oldestMonth ? new Date(monthSpan(oldestMonth).start).toISOString() : undefined;
-  const polled = useUsageRecords({ since }, RECORDS_MAX, LIVE_MS);
+  const current = monthOf(Date.now());
+  const liveSince = new Date(monthSpan(current).start).toISOString();
+  const pastSince =
+    oldestMonth && oldestMonth < current ? new Date(monthSpan(oldestMonth).start).toISOString() : undefined;
+  const live = useUsageRecords({ since: liveSince }, RECORDS_LIVE_MAX, LIVE_MS);
+  // Read once: a past month's records don't change. With no past month this is one unused read.
+  const past = useUsageRecords({ since: pastSince ?? liveSince }, RECORDS_PAST_MAX, null);
   return (month: string): Part<SandboxUsage> => {
     if (compute.status === 'not-configured')
       return { kind: 'unavailable', message: 'Sandboxes aren’t available on this network yet.' };
@@ -182,6 +212,7 @@ export function useSandboxMonths(oldestMonth: string | null): (month: string) =>
         message: compute.error?.message ?? 'Couldn’t read your sandboxes.',
         detail: compute.error?.detail,
       };
+    const polled = month >= current ? live : past;
     if (polled.data)
       return {
         kind: 'ready',

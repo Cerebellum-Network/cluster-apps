@@ -5,7 +5,9 @@
  * - Inference: the inference gateway's `inference_gateway_usage_total`, one
  *   instant `increase` over the month per direction, `sum by (model)`, times
  *   the model's manifest price (per unit, in and out). `cached` is part of
- *   `input`, so it is not counted again.
+ *   `input`, so it is not counted again. Only use metered in the manifest's
+ *   own unit is priced; use in any other unit is shown as having no price.
+ *   The gateway's meters keep METRICS_KEPT_MS: an older month can't be read.
  * - Sandboxes: the compute gateway's usage records whose period started in the
  *   month, CPU and memory as billed. There is no sandbox price list yet, so
  *   they are amounts, not money, and stay out of the dollar total.
@@ -24,9 +26,12 @@ export interface ModelUsage {
   model: string;
   /** The manifest's unit ("token", "second", …); "unit" when it names none. */
   unit: string;
+  /** In `unit` (every unit when the model has no price). */
   input: number;
   output: number;
-  /** Null when the model has no price, so the page says so instead of $0. */
+  /** Use metered in a unit other than the manifest's: not priced. */
+  otherUnits: number;
+  /** Null when none of the use has a price, so the page says so instead of $0. */
   usd: number | null;
 }
 
@@ -48,15 +53,32 @@ export function monthSpan(month: string): { start: number; end: number } {
 }
 
 /**
- * What to ask the gateway for a month: the read's time (the month's end, or
- * now for the open month) and how far back it looks (to the month's start).
- * Null for a month that has not started.
+ * How far back the inference gateway's meters reach: its MetricsMaxWindow,
+ * 744 h, set to the operator tenant's useful retention.
  */
-export function monthRead(month: string, now: number): { at: number; windowMs: number } | null {
+export const METRICS_KEPT_MS = 744 * 3_600_000;
+
+/**
+ * What to ask the gateway for a month: the read's time (the month's end, or
+ * now for the open month) and how far back it looks (to the month's start, or
+ * to the oldest kept use, then `from` says where it starts).
+ *
+ * - `future`: the month hasn't started.
+ * - `expired`: all of it is older than the meters keep.
+ */
+export type MonthRead =
+  | { kind: 'future' }
+  | { kind: 'expired' }
+  | { kind: 'read'; at: number; windowMs: number; from: number | null };
+
+export function monthRead(month: string, now: number): MonthRead {
   const { start, end } = monthSpan(month);
-  if (now <= start) return null;
+  if (now <= start) return { kind: 'future' };
+  const kept = now - METRICS_KEPT_MS;
+  if (end <= kept) return { kind: 'expired' };
   const at = Math.min(now, end);
-  return { at, windowMs: at - start };
+  const from = Math.max(start, kept);
+  return { kind: 'read', at, windowMs: at - from, from: from > start ? from : null };
 }
 
 /**
@@ -70,26 +92,61 @@ export function costOf(input: number, output: number, p: Pricing | undefined): n
 }
 
 /**
- * Per-model use (by direction) and prices → the month's inference rows,
- * dearest first, then by name.
+ * The meters for one direction: per model over every unit (`all`), and per
+ * model metered in each unit asked for (`byUnit`, keyed by the unit label).
+ */
+export interface DirectionMeters {
+  all: Map<string, number>;
+  byUnit: Map<string, Map<string, number>>;
+}
+
+/**
+ * The meters' unit label a manifest prices in: the gateway labels use with
+ * the model's pricing unit, lower-cased, and "unknown" when there is none.
+ */
+export const meterUnit = (p: Pricing | undefined): string => p?.unit?.trim().toLowerCase() || 'unknown';
+
+/** The units to read the meters in: one per unit the priced models' manifests name. */
+export function pricedUnits(pricing: Map<string, Pricing | undefined>): string[] {
+  const units = new Set<string>();
+  for (const p of pricing.values()) if (costOf(0, 0, p) != null) units.add(meterUnit(p));
+  return [...units].sort();
+}
+
+/** Meters' sums differ by float rounding only below this share. */
+const SAME = 1e-9;
+
+/**
+ * Per-model use (by direction and unit) and prices → the month's inference
+ * rows, dearest first, then by name. A model is priced only on its use in its
+ * manifest's unit; use in another unit has no price and names the model in
+ * `unpriced`, as a model with no price at all does.
  */
 export function priceInference(
-  input: Map<string, number>,
-  output: Map<string, number>,
+  input: DirectionMeters,
+  output: DirectionMeters,
   pricing: Map<string, Pricing | undefined>,
 ): InferenceUsage {
-  const names = new Set([...input.keys(), ...output.keys()]);
+  const names = new Set([...input.all.keys(), ...output.all.keys()]);
   const models: ModelUsage[] = [...names].map((model) => {
-    const i = input.get(model) ?? 0;
-    const o = output.get(model) ?? 0;
     const p = pricing.get(model);
-    return { model, unit: p?.unit || 'unit', input: i, output: o, usd: costOf(i, o, p) };
+    const iAll = input.all.get(model) ?? 0;
+    const oAll = output.all.get(model) ?? 0;
+    if (costOf(0, 0, p) == null)
+      return { model, unit: p?.unit || 'unit', input: iAll, output: oAll, otherUnits: 0, usd: null };
+    const u = meterUnit(p);
+    const i = input.byUnit.get(u)?.get(model) ?? 0;
+    const o = output.byUnit.get(u)?.get(model) ?? 0;
+    const rest = iAll - i + (oAll - o);
+    const otherUnits = rest > SAME * Math.max(1, iAll + oAll) ? rest : 0;
+    const usd = i + o > 0 || otherUnits === 0 ? costOf(i, o, p) : null;
+    return { model, unit: p?.unit || 'unit', input: i, output: o, otherUnits, usd };
   });
   models.sort((a, b) => (b.usd ?? -1) - (a.usd ?? -1) || a.model.localeCompare(b.model));
   return {
     models,
     usd: models.reduce((s, m) => s + (m.usd ?? 0), 0),
-    unpriced: models.filter((m) => m.usd == null).map((m) => m.model),
+    unpriced: models.filter((m) => m.usd == null || m.otherUnits > 0).map((m) => m.model),
   };
 }
 
@@ -118,10 +175,18 @@ export function sandboxTotals(records: UsageRecord[], month: string, truncated =
 
 const plural = (unit: string) => (unit.endsWith('s') ? unit : `${unit}s`);
 
-/** "2.4M tokens in · 310K out", or "1,200 seconds" when nothing went out. */
+/**
+ * "2.4M tokens in · 310K out", or "1.2K seconds" when nothing went out; use
+ * metered in another unit is added as "+ 40 in other units".
+ */
 export function usageText(m: ModelUsage): string {
-  if (m.output === 0) return `${compact(m.input)} ${plural(m.unit)}`;
-  return `${compact(m.input)} ${plural(m.unit)} in · ${compact(m.output)} out`;
+  const other = m.otherUnits > 0 ? `${compact(m.otherUnits)} in other units` : '';
+  if (m.input === 0 && m.output === 0 && other) return other;
+  const own =
+    m.output === 0
+      ? `${compact(m.input)} ${plural(m.unit)}`
+      : `${compact(m.input)} ${plural(m.unit)} in · ${compact(m.output)} out`;
+  return other ? `${own} + ${other}` : own;
 }
 
 /** 0.15 → "0.15"; 12 → "12"; 0.004 → "<0.01". */
