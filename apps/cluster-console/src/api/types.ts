@@ -4,7 +4,7 @@
  * the wire's snake_case.
  */
 
-import type { LoadProgress } from './modelControl';
+import type { EngineReport, LoadProgress } from './modelControl';
 
 /** A source that did not answer: the console shows it as missing, with why. */
 export interface SourceError {
@@ -150,7 +150,7 @@ export interface SandboxRuntime {
   disk_free_gib: number | null;
 }
 
-export interface InferenceModel extends LoadProgress {
+export interface InferenceModel extends LoadProgress, EngineReport {
   name: string;
   version: string;
   bucket: string;
@@ -183,6 +183,8 @@ export interface NodeView {
   inference: { status?: string; provider?: string; devices: Device[]; models: InferenceModel[] } | null;
   agent: { status?: string; isolates_busy: number | null; isolates_warm: number | null } | null;
   chain: ChainNode | null;
+  /** RFC 3339: when the cluster first saw the node, if the backend says; orders nodes newest first. */
+  first_seen?: string;
 }
 
 export interface NodesView {

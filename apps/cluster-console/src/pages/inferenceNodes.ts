@@ -5,6 +5,7 @@ import { num, percent } from '~/format';
 import { phaseWords, stepPercent } from '~/modelControl/progress';
 
 import { cardsLine, gpuIds, metricsFor, poolHosts, type PoolHost } from './gpuPool';
+import { compareNodes, GROUP, type Group } from './nodeOrder';
 import { isInstance, sumKnown } from './serviceMath';
 
 /**
@@ -63,6 +64,10 @@ export interface NodeRow {
   up: boolean | null;
   version: string | null;
   lastSeen: string | null;
+  /** Requests in flight now, over the node's models. */
+  inFlight: number;
+  /** When the cluster first saw the node, if it says; orders nodes newest first. */
+  since: string | null;
   instances: Instance[];
   gpus: GpuRow[];
 }
@@ -99,6 +104,8 @@ function instances(n: NodeView, host: PoolHost): Instance[] {
         step_total: m.step_total,
         last_line: m.last_line,
         last_output_at: m.last_output_at,
+        error: m.error,
+        error_detail: m.error_detail,
       },
       // A host that cannot say what each GPU holds does not say it per model either.
       gpuIds: host.known || ids ? ids : null,
@@ -129,6 +136,8 @@ export function nodeRows(nodes: readonly NodeView[], metrics: readonly Inference
       up,
       version: m?.version ?? null,
       lastSeen: m?.last_seen ?? n.last_seen,
+      inFlight: sumKnown((n.inference?.models ?? []).filter(isInstance).map((x) => x.in_flight)) ?? 0,
+      since: n.first_seen ?? null,
       instances: inst,
       gpus: h.gpus.map((g, i): GpuRow => {
         const gm = m?.gpus[i];
@@ -158,6 +167,8 @@ export function nodeRows(nodes: readonly NodeView[], metrics: readonly Inference
       up: m.up,
       version: m.version,
       lastSeen: m.last_seen,
+      inFlight: 0,
+      since: null,
       instances: [],
       gpus: m.gpus.map((g, i) => ({
         id: `${i}`,
@@ -170,23 +181,30 @@ export function nodeRows(nodes: readonly NodeView[], metrics: readonly Inference
       })),
     });
   }
-  return rows.sort((a, b) => nodeGroup(a) - nodeGroup(b) || a.name.localeCompare(b.name) || a.key.localeCompare(b.key));
+  return rows.sort((a, b) => compareNodes(nodeOrder(a), nodeOrder(b)));
 }
 
 /**
- * Where a node sorts in a table of nodes: 0 up and serving, 1 loading or
- * booting (up with every model still loading, or not known yet), 2 stopped,
- * 3 down. A node the resource manager reports has no stopped state of its own;
- * a provider's host does (see `hostGroup`).
+ * Where a node sorts in a table of nodes: serving; loading (up with every model
+ * still loading); booting (not known yet); down. A node the resource manager
+ * reports has no stopped state of its own; a provider's host does (see `hostGroup`).
  */
-export const GROUP_DOWN = 3;
-export function nodeGroup(r: Pick<NodeRow, 'up' | 'instances'>): number {
-  if (r.up === false) return GROUP_DOWN;
-  if (r.up === null) return 1;
+export function nodeGroup(r: Pick<NodeRow, 'up' | 'instances'>): Group {
+  if (r.up === false) return GROUP.down;
+  if (r.up === null) return GROUP.booting;
   const busy =
     r.instances.length > 0 && r.instances.every((i) => i.load.phase === 'downloading' || i.load.phase === 'loading');
-  return busy ? 1 : 0;
+  return busy ? GROUP.loading : GROUP.serving;
 }
+
+/** A node row as the shared order sees it. */
+export const nodeOrder = (r: NodeRow) => ({
+  group: nodeGroup(r),
+  inFlight: r.inFlight,
+  since: r.since,
+  name: r.name,
+  key: r.key,
+});
 
 const HOLDING = new Set(['loading', 'ready', 'unloading']);
 const holdsMemory = (status: string) => HOLDING.has(status);

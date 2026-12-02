@@ -49,7 +49,7 @@ describe('providerRows', () => {
     expect(rows.map((r) => r.key)).toEqual(['a/h1', 'b/h1']);
   });
 
-  it('sorts up, starting, stopped, down; by name within a group', () => {
+  it('sorts serving, booting, stopped, down; same age and load: by name', () => {
     const inst = (state: 'ready' | 'loading') => ({
       key: '1338/m/v1',
       name: 'm',
@@ -75,7 +75,7 @@ describe('providerRows', () => {
       nodes,
     );
     expect(rows.map((r) => r.host.id)).toEqual(['u1', 'u2', 'b', 's', 'd']);
-    expect(rows.map(hostGroup)).toEqual([0, 0, 1, 2, 3]);
+    expect(rows.map(hostGroup)).toEqual([0, 0, 2, 3, 4]);
   });
 
   it('a host whose node has joined and is up is running, whatever the cloud still says', () => {
@@ -118,6 +118,47 @@ describe('providerRows', () => {
     expect(r.removing).toBe(last);
     expect(r.host.ran_minutes).toBe(94);
     expect(r.host.total_cost).toBe(21.6);
-    expect(hostGroup(r)).toBe(2);
+    expect(hostGroup(r)).toBe(3);
+  });
+
+  it('orders hosts of one group by requests in flight, then newest first', () => {
+    const busy = { ...node('n-busy'), inFlight: 5 };
+    const idle = { ...node('n-idle'), inFlight: 1 };
+    const rows = providerRows(
+      [
+        { operator: 'a', host: host({ id: 'old', name: 'a', node_id: 'n-idle', created_at: '2026-11-01T00:00:00Z' }) },
+        { operator: 'a', host: host({ id: 'new', name: 'b', node_id: 'n-idle2', created_at: '2026-12-01T00:00:00Z' }) },
+        { operator: 'a', host: host({ id: 'busy', name: 'z', node_id: 'n-busy', created_at: '2026-10-01T00:00:00Z' }) },
+      ],
+      [busy, idle, { ...idle, key: 'n-idle2' }],
+    );
+    expect(rows.map((r) => r.host.id)).toEqual(['busy', 'new', 'old']);
+  });
+
+  it('puts a loading node after a serving one and before a booting host', () => {
+    const loading = {
+      ...node('n-load'),
+      instances: [
+        {
+          key: 'b/m/v',
+          name: 'm',
+          bucket: 'b',
+          version: 'v',
+          status: 'loading',
+          load: { phase: 'loading' as const },
+          gpuIds: null,
+          ambiguous: false,
+        },
+      ],
+    };
+    const rows = providerRows(
+      [
+        { operator: 'a', host: host({ id: 'boot', name: 'a', status: 'booting' }) },
+        { operator: 'a', host: host({ id: 'load', name: 'b', node_id: 'n-load', status: 'running' }) },
+        { operator: 'a', host: host({ id: 'up', name: 'c', node_id: 'n-up', status: 'running' }) },
+      ],
+      [loading, node('n-up')],
+    );
+    expect(rows.map((r) => r.host.id)).toEqual(['up', 'load', 'boot']);
   });
 });

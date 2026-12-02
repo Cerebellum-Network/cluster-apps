@@ -19,7 +19,7 @@ import { NodeDetail, GpuUse, Instances, Quiet, nodeColumns } from '~/pages/Nodes
 import { NoMachines } from '~/pages/NoMachines';
 import { nodeRows, type NodeRow } from '~/pages/inferenceNodes';
 import { hostGroup, providerRows, type ProviderRow } from '~/pages/providerRows';
-import { GROUP_DOWN } from '~/pages/inferenceNodes';
+import { GROUP } from '~/pages/nodeOrder';
 import { hasNoMachines, isManager } from '~/session/role';
 import { useSession } from '~/session/SessionProvider';
 
@@ -88,7 +88,7 @@ function NodesTable({ operators, clouds, nodes, nodesLoading, onCount }: TablePr
   const openNode = new URLSearchParams(useLocation().search).get('node');
   const down = useDownRows(
     rows,
-    (r) => hostGroup(r) === GROUP_DOWN,
+    (r) => hostGroup(r) === GROUP.down,
     (r) => r.key,
     openNode,
   );

@@ -172,6 +172,7 @@ export function fieldsFromOverrides(overrides: Overrides | null): FieldValues {
 export function extraFromOverrides(overrides: Overrides | null): Overrides {
   let out: Overrides = overrides ? structuredCloneJson(overrides) : {};
   for (const f of FIELDS) out = deletePath(out, f.path);
+  out = deletePath(out, ENV_PATH);
   return out;
 }
 
@@ -225,9 +226,18 @@ function typed(def: FieldDef, value: string): unknown {
   }
 }
 
+/** The overrides' env block as a plain name → value map (non-text values read as text). */
+export function envOf(overrides: Overrides | null | undefined): Record<string, string> {
+  const e = getPath(overrides, ENV_PATH);
+  return isObject(e) ? Object.fromEntries(Object.entries(e).map(([k, v]) => [k, String(v)])) : {};
+}
+
 const TOP_KEYS = ['maxConcurrency', 'engine', 'inference', 'preprocess', 'postprocess'];
 const STAGES = ['inference', 'preprocess', 'postprocess'];
-const STAGE_KEYS = ['instances', 'maxBatchSize', 'vllm'];
+const STAGE_KEYS = ['instances', 'maxBatchSize', 'vllm', 'env'];
+
+/** Where the per-model engine environment lives: `{NAME: value}`, edited in its own editor. */
+export const ENV_PATH = ['inference', 'env'];
 
 export type Advanced = { ok: true; value: Overrides } | { ok: false; error: string };
 
@@ -236,7 +246,10 @@ export type Advanced = { ok: true; value: Overrides } | { ok: false; error: stri
  * refuses (unknown keys, `vllm` outside a stage block, `vllm.model`), and also
  * refuses a key a field above owns, so there is one place to set each value.
  */
-export function parseAdvanced(textValue: string, ownedPaths: string[][] = FIELDS.map((f) => f.path)): Advanced {
+export function parseAdvanced(
+  textValue: string,
+  ownedPaths: string[][] = [...FIELDS.map((f) => f.path), ENV_PATH],
+): Advanced {
   const t = textValue.trim();
   if (t === '') return { ok: true, value: {} };
   let v: unknown;
@@ -273,18 +286,22 @@ export function parseAdvanced(textValue: string, ownedPaths: string[][] = FIELDS
   for (const p of ownedPaths) {
     if (getPath(v, p) !== undefined) {
       const f = FIELDS.find((x) => x.path.join('.') === p.join('.'));
-      return {
-        ok: false,
-        error: `"${p.join('.')}" is set by the ${f ? `“${f.label}”` : 'field'} above. Remove it here.`,
-      };
+      const owner = f ? `the “${f.label}” field above` : 'the Engine environment editor';
+      return { ok: false, error: `"${p.join('.')}" is set by ${owner}. Remove it here.` };
     }
   }
   return { ok: true, value: v };
 }
 
 /** The complete overrides the form stands for: fields, then the Advanced remainder. */
-export function buildOverrides(values: FieldValues, extra: Overrides, defs: FieldDef[] = FIELDS): Overrides {
+export function buildOverrides(
+  values: FieldValues,
+  extra: Overrides,
+  defs: FieldDef[] = FIELDS,
+  env: Record<string, string> = {},
+): Overrides {
   let out: Overrides = {};
+  if (Object.keys(env).length > 0) out = setPath(out, ENV_PATH, env);
   for (const f of defs) {
     const raw = values[f.id] ?? '';
     if (raw.trim() === '') continue;
@@ -328,7 +345,8 @@ export function flatten(obj: unknown, prefix = ''): Record<string, unknown> {
 
 export function labelOf(path: string): string {
   const f = FIELDS.find((x) => x.path.join('.') === path);
-  return f ? f.label : path;
+  const env = ENV_PATH.join('.') + '.';
+  return f ? f.label : path.startsWith(env) ? `Environment ${path.slice(env.length)}` : path;
 }
 
 /** Every leaf that differs between two overrides objects, in path order; a leaf with no override shows what runs (`effective`) as its "from". */

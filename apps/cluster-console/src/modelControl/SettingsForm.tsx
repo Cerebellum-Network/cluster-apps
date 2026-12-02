@@ -1,10 +1,15 @@
-import { useState } from 'react';
+import { useState, type ComponentProps } from 'react';
 import { Box, Stack, Typography } from '@cluster-apps/ui';
 import { Button, TextField } from '@mui/material';
 import { KeyboardArrowDown, KeyboardArrowRight } from '@mui/icons-material';
 
 import { color, hairline, mono, text } from '~/components/ui';
 
+import type { EngineSchema } from '~/api/modelControl';
+
+import { AdvancedEditor } from './AdvancedEditor';
+import { EnvEditor } from './EnvEditor';
+import { EMPTY_SCHEMA, type ArgIssue } from './engineSchema';
 import { FIELDS, type FieldDef, type FieldValues } from './overrides';
 
 const ENUM_LABEL: Record<string, string> = { true: 'On', false: 'Off' };
@@ -91,6 +96,7 @@ function Row({
   disabled,
   error,
   showRunning,
+  resolved,
 }: {
   def: FieldDef;
   value: string;
@@ -103,6 +109,8 @@ function Row({
   disabled?: boolean;
   error?: string;
   showRunning: boolean;
+  /** What the engine runs with where no override is set: shown as the value, with "default" beside it. */
+  resolved?: string;
 }) {
   const keeps = showRunning && running !== undefined && running !== '';
   return (
@@ -131,7 +139,22 @@ function Row({
       </Box>
       {showRunning && (
         <Typography sx={{ fontSize: 13, lineHeight: '40px', color: color.textSecondary }}>
-          {running === undefined ? 'Not reported' : readable(def, running)}
+          {running === undefined ? (
+            resolved === undefined ? (
+              'Not reported'
+            ) : (
+              readable(def, resolved)
+            )
+          ) : running === '' && resolved !== undefined ? (
+            <>
+              {readable(def, resolved)}
+              <Box component="span" sx={{ ...text.caption, marginLeft: '6px' }}>
+                default
+              </Box>
+            </>
+          ) : (
+            readable(def, running)
+          )}
         </Typography>
       )}
       <Stack direction="row" spacing={1} alignItems="flex-start">
@@ -173,7 +196,11 @@ export function SettingsForm({
   runningAdvanced,
   disabled,
   showRunning = true,
-  runningText,
+  resolvedText,
+  schema = EMPTY_SCHEMA,
+  framework,
+  argIssues = [],
+  env,
 }: {
   /** The fields that were edited, by id; the others are not in it. (The load dialog has no running value: it keeps every field.) */
   values: FieldValues;
@@ -189,12 +216,19 @@ export function SettingsForm({
   runningAdvanced?: string;
   disabled?: boolean;
   showRunning?: boolean;
-  /** Overrides the running text of a field (the reported max_model_len when none is set). */
-  runningText?: (def: FieldDef) => string | undefined;
+  /** What the engine runs a field with when no override is set (its resolved value), if the node says. */
+  resolvedText?: (def: FieldDef) => string | undefined;
+  /** What the node's engine accepts; empty when it cannot say, and the editors take free text. */
+  schema?: EngineSchema;
+  /** The engine's name, for where its arguments go in the JSON. */
+  framework?: string;
+  argIssues?: ArgIssue[];
+  /** The Engine environment editor's props; absent: no such editor (the load dialog). */
+  env?: ComponentProps<typeof EnvEditor>;
 }) {
   const [open, setOpen] = useState(!!advanced.trim() || !vllm);
   const rowFor = (def: FieldDef) => {
-    const r = running ? (runningText?.(def) ?? running[def.id]) : undefined;
+    const r = running ? running[def.id] : undefined;
     return (
       <Row
         key={def.id}
@@ -207,6 +241,7 @@ export function SettingsForm({
         disabled={disabled}
         error={errors[def.id]}
         showRunning={showRunning}
+        resolved={resolvedText?.(def)}
       />
     );
   };
@@ -241,6 +276,7 @@ export function SettingsForm({
           {engine.map(rowFor)}
         </>
       )}
+      {env && <EnvEditor {...env} disabled={disabled} />}
       <Box sx={{ borderTop: hairline }}>
         <Button
           variant="text"
@@ -263,36 +299,16 @@ export function SettingsForm({
               </Box>
             )}
             {!vllm && engine.map(rowFor)}
-            <Box sx={{ padding: '10px 22px 0' }}>
-              <Typography sx={{ ...text.secondary, marginBottom: '6px' }}>
-                JSON, merged with the settings above. Engine arguments go in{' '}
-                <Box component="span" sx={{ fontFamily: mono }}>
-                  inference.vllm
-                </Box>
-                .{showRunning && runningAdvanced !== undefined && ' Running now: '}
-                {showRunning && runningAdvanced !== undefined && (
-                  <Box component="span" sx={{ fontFamily: mono }}>
-                    {runningAdvanced.replace(/\s+/g, ' ')}
-                  </Box>
-                )}
-              </Typography>
-              <TextField
-                multiline
-                minRows={4}
-                fullWidth
-                value={advanced}
-                disabled={disabled}
-                onChange={(e) => onAdvanced(e.target.value)}
-                error={!!advancedError}
-                helperText={advancedError || ' '}
-                placeholder={'{\n  "inference": { "vllm": { "enable_chunked_prefill": true } }\n}'}
-                inputProps={{
-                  'aria-label': 'Advanced settings as JSON',
-                  spellCheck: false,
-                  style: { fontFamily: mono, fontSize: 12.5 },
-                }}
-              />
-            </Box>
+            <AdvancedEditor
+              advanced={advanced}
+              onAdvanced={onAdvanced}
+              schema={schema}
+              framework={framework}
+              jsonError={advancedError}
+              issues={argIssues}
+              running={showRunning ? runningAdvanced : undefined}
+              disabled={disabled}
+            />
           </Box>
         )}
       </Box>
