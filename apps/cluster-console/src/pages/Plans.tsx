@@ -311,8 +311,8 @@ function Board({
               too; accounts that take it from now get it at once.
             </Typography>
             <Typography sx={{ ...text.caption, color: color.textTertiary, marginTop: 0.5 }}>
-              Requests at once are per model for now: one number for all models together needs the inference gateway to
-              count per account.
+              The inference gateway applies the whole account’s number once it counts requests per account (D31); until
+              then it limits per bucket and model.
             </Typography>
             {retired.length > 0 && (
               <Typography sx={{ ...text.caption, color: color.textSecondary, marginTop: 1 }}>
