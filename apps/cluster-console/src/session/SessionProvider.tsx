@@ -4,7 +4,7 @@ import { ApiError, ConsoleApi } from '~/api/client';
 import type { SessionInfo } from '~/api/types';
 import { config } from '~/config';
 
-import { clearStored, loadStored, saveStored } from './storage';
+import { clearAllOperatorStored, clearStored, loadStored, saveStored } from './storage';
 
 /**
  * The console is signed in when it holds a console-backend session the backend
@@ -92,6 +92,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       },
       signOut: () => {
         drop();
+        clearAllOperatorStored();
         setError(null);
       },
     }),

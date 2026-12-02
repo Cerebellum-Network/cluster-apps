@@ -5,10 +5,9 @@ import { Button, IconButton, Menu, MenuItem, Snackbar, ToggleButton, ToggleButto
 
 import { ApiError } from '~/api/client';
 import { extendHost, removeHost, startHostAgain, stopHost, type CloudHost } from '~/api/cloud';
-import { Status, UpStatus, color, text } from '~/components/ui';
+import { Facts, Mono, Status, color, text } from '~/components/ui';
+import { ago, shortKey } from '~/format';
 import { ConfirmDialog, Note } from '~/modelControl/ConfirmDialog';
-import type { NodeRow } from '~/pages/inferenceNodes';
-import { useSession } from '~/session/SessionProvider';
 
 import {
   canExtend,
@@ -21,10 +20,12 @@ import {
   EXTEND_DEFAULT,
   ttlLabel,
   describeCloudError,
+  hostAddress,
   hostStatusWords,
+  minutesWords,
+  preloadWords,
   hostTone,
   onDemandOffer,
-  rowProviderName,
   statusChip,
   tierChip,
   timeLeftMs,
@@ -34,8 +35,8 @@ import {
 } from './hosts';
 import type { Cloud } from './useCloud';
 
-/** A row of a stopped host reads dimmer than the rest; its actions do not. */
-export const isStoppedRow = (r: NodeRow) => r.cloud?.status === 'stopped';
+/** A stopped host reads dimmer than the rest; its actions do not. */
+export const isStopped = (h: CloudHost) => h.status === 'stopped';
 
 export function Dim({ on, children }: { on: boolean; children: ReactNode }) {
   return <Box sx={on ? { opacity: 0.55 } : undefined}>{children}</Box>;
@@ -87,35 +88,30 @@ function Chip({
   return tip ? <Tooltip title={tip}>{chip}</Tooltip> : chip;
 }
 
-/** The Provider cell: the provider's name and, for a cloud host, one chip with its tier and rate. */
-export function ProviderCell({ r, cloud }: { r: NodeRow; cloud: Cloud }) {
-  const h = r.cloud;
-  const name = rowProviderName(cloud.config?.providers, r);
+/** The Host cell: its name, then its address and machine, and one chip with its tier and rate. */
+export function HostCell({ h }: { h: CloudHost }) {
+  const address = hostAddress(h);
   return (
     <Box>
-      <Typography sx={{ fontSize: 13 }}>
-        {name ?? <Box sx={{ color: color.textTertiary }}>Not reported</Box>}
+      <Typography sx={{ fontSize: 13, fontWeight: 600, whiteSpace: 'nowrap' }}>{h.name}</Typography>
+      <Typography sx={{ ...text.caption, whiteSpace: 'nowrap' }}>
+        {address && <Mono>{address}</Mono>}
+        {address && ' · '}
+        {h.label}
       </Typography>
-      {h && (
-        <Box sx={{ marginTop: '3px' }}>
-          <Chip>{tierChip(h)}</Chip>
-        </Box>
-      )}
+      <Box sx={{ marginTop: '3px' }}>
+        <Chip>{tierChip(h)}</Chip>
+      </Box>
     </Box>
   );
 }
 
 /** The Status cell: a dot and one word, and under it the host's chip (time and cost, what it ran, or why it did not start). */
-export function StatusCell({ r, cloud }: { r: NodeRow; cloud: Cloud }) {
-  const h = r.cloud;
-  if (!h) return <UpStatus up={r.up} />;
-  const stopped = h.status === 'stopped';
-  const status =
-    r.pending || stopped || h.status === 'failed' || h.status === 'stopping' ? (
-      <Status tone={hostTone(h, !r.pending)}>{hostStatusWords(h, !r.pending)}</Status>
-    ) : (
-      <UpStatus up={r.up} />
-    );
+export function StatusCell({ h, cloud }: { h: CloudHost; cloud: Cloud }) {
+  const stopped = isStopped(h);
+  // A running host is up once its node has reported to the cluster.
+  const joined = h.node_id !== null;
+  const status = <Status tone={hostTone(h, joined)}>{hostStatusWords(h, joined)}</Status>;
   const chip = statusChip(h, cloud.now);
   const notice = cloud.notice?.hostId === h.id ? cloud.notice : null;
   return (
@@ -183,22 +179,18 @@ function IconAction({
 }
 
 /**
- * The Actions cell of a cloud host: Extend 1 h and Stop while it runs, Start
- * again once stopped, and a menu with Remove from list and Copy node ID. A row
- * that is not a cloud host has an empty cell.
+ * The Actions cell of a cloud host: Extend and Stop while it runs, Start again
+ * once stopped, and a menu with Remove and Copy node ID.
  */
-/** `onChanged` reads the hosts and the nodes again: a host that stopped or started changes both. */
-export function HostActions({ r, cloud, onChanged }: { r: NodeRow; cloud: Cloud; onChanged: () => void }) {
-  const host = r.cloud;
-  const { api } = useSession();
+/** `onChanged` reads the operator's hosts again. */
+export function HostActions({ host, cloud, onChanged }: { host: CloudHost; cloud: Cloud; onChanged: () => void }) {
+  const { api } = cloud;
   const [confirm, setConfirm] = useState<'stop' | 'remove' | 'extend' | null>(null);
   const [extendBy, setExtendBy] = useState(EXTEND_DEFAULT);
   const [busy, setBusy] = useState<'extend' | 'stop' | 'start' | 'remove' | null>(null);
   const [error, setError] = useState<{ title: string; detail?: string } | null>(null);
   const [done, setDone] = useState<string | null>(null);
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
-  if (!host) return null;
-
   const run = async (kind: 'extend' | 'stop' | 'start' | 'remove') => {
     setBusy(kind);
     setError(null);
@@ -397,8 +389,16 @@ export function HostActions({ r, cloud, onChanged }: { r: NodeRow; cloud: Cloud;
 }
 
 /** The toast after a start that did not work. With no capacity it offers the same provider's on-demand offer, or another host. */
-export function HostNoticeToast({ cloud, onChanged }: { cloud: Cloud; onChanged: () => void }) {
-  const { api } = useSession();
+export function HostNoticeToast({
+  cloud,
+  onChanged,
+  onAddHost,
+}: {
+  cloud: Cloud;
+  onChanged: () => void;
+  onAddHost: () => void;
+}) {
+  const { api } = cloud;
   const notice = cloud.notice;
   const host: CloudHost | undefined = notice ? cloud.hosts.find((h) => h.id === notice.hostId) : undefined;
   const onDemand = host && notice?.capacity ? onDemandOffer(cloud.config?.providers, host) : null;
@@ -446,10 +446,10 @@ export function HostNoticeToast({ cloud, onChanged }: { cloud: Cloud; onChanged:
                 color="inherit"
                 onClick={() => {
                   cloud.setNotice(null);
-                  cloud.setAddOpen(true);
+                  onAddHost();
                 }}
               >
-                Add host
+                Add a machine
               </Button>
             )}
             {!notice.capacity && (
@@ -461,5 +461,41 @@ export function HostNoticeToast({ cloud, onChanged }: { cloud: Cloud; onChanged:
         )
       }
     />
+  );
+}
+
+/** An opened host: what was ordered and, once stopped, what it ran and cost. */
+export function HostDetail({ h }: { h: CloudHost }) {
+  const stopped = isStopped(h);
+  return (
+    <Stack spacing={1}>
+      {stopped && (
+        <Typography sx={text.secondary}>
+          This host is stopped and does not bill for its GPUs. Its weights volume is kept; start it again to bring the
+          same node back.
+        </Typography>
+      )}
+      {h.status === 'failed' && h.error && (
+        <Typography sx={{ ...text.secondary, color: color.danger }}>{h.error}</Typography>
+      )}
+      <Facts
+        items={[
+          ['Machine', h.label],
+          [stopped ? 'Stopped' : 'Started', ago(stopped ? h.stopped_at : h.created_at)],
+          ...(stopped
+            ? ([['Ran', `${minutesWords(h.ran_minutes)} · ${money(h.total_cost)} in total`]] as [string, string][])
+            : []),
+          [stopped ? 'Model that was loaded' : 'Model to preload', preloadWords(h.preload)],
+          ['Weights volume', h.volume_id || '—'],
+          ['Node ID', h.node_id ? <Mono title={h.node_id}>{shortKey(h.node_id, 8, 6)}</Mono> : 'Not reported yet'],
+          ...(h.key_released
+            ? ([['Node key', 'Given to another host; starting again may use a different node ID']] as [
+                string,
+                string,
+              ][])
+            : []),
+        ]}
+      />
+    </Stack>
   );
 }

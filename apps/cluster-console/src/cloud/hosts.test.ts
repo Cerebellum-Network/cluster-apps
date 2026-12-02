@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { ApiError } from '../api/client';
-import type { CloudHost } from '~/api/cloud';
-import type { NodeRow } from '~/pages/inferenceNodes';
+import type { CloudHost, CloudOffer } from '~/api/cloud';
 
 import {
   accountLine,
@@ -20,14 +19,13 @@ import {
   hostStatusWords,
   initialTtl,
   isTransitional,
-  mergeHosts,
+  defaultOffer,
   minutesWords,
   onDemandOffer,
   statusChip,
   tierChip,
   preloadWords,
   money,
-  rowProviderName,
   timeLeftMs,
   ttlLabel,
   ttlOptions,
@@ -54,21 +52,6 @@ const host = (o: Partial<CloudHost> = {}): CloudHost => ({
   volume_id: 'vol-1',
   key_released: false,
   ...o,
-});
-
-const row = (key: string): NodeRow => ({
-  key,
-  name: key,
-  sub: null,
-  provider: null,
-  cards: '',
-  remote: false,
-  managed: true,
-  up: true,
-  version: null,
-  lastSeen: null,
-  instances: [],
-  gpus: [],
 });
 
 describe('time left', () => {
@@ -146,51 +129,6 @@ describe('transitional hosts', () => {
     expect(hostStatusWords(host({ status: 'running' }), true)).toBe('Up');
     expect(hostStatusWords(host({ status: 'stopped' }), false)).toBe('Stopped');
     expect(hostStatusWords(host({ status: 'failed' }), false)).toBe('Failed');
-  });
-});
-
-describe('mergeHosts', () => {
-  it('merges a host into the row of its node', () => {
-    const out = mergeHosts([row('a'), row('n1')], [host({ node_id: 'n1' })]);
-    expect(out.map((r) => r.key)).toEqual(['a', 'n1']);
-    expect(out[1].cloud?.id).toBe('h1');
-    expect(out[0].cloud).toBeUndefined();
-    expect(out.some((r) => r.pending)).toBe(false);
-  });
-  it('shows a host with no node yet as a pending row on top, newest first', () => {
-    const out = mergeHosts(
-      [row('a')],
-      [
-        host({ id: 'old', name: 'old', status: 'booting', created_at: '2026-12-01T09:00:00Z' }),
-        host({ id: 'new', name: 'new', status: 'provisioning', created_at: '2026-12-01T11:00:00Z' }),
-      ],
-    );
-    expect(out.map((r) => r.key)).toEqual(['cloud:new', 'cloud:old', 'a']);
-    expect(out[0]).toMatchObject({ pending: true, name: 'new', up: null, managed: false });
-  });
-  it('keeps a host as pending when its node id is not among the rows yet', () => {
-    const out = mergeHosts([row('a')], [host({ node_id: 'ghost' })]);
-    expect(out[0].pending).toBe(true);
-    expect(out).toHaveLength(2);
-  });
-  it('keeps stopped hosts listed, and failed ones with their error', () => {
-    const out = mergeHosts(
-      [],
-      [host({ id: 's', status: 'stopped' }), host({ id: 'f', status: 'failed', error: 'no capacity' })],
-    );
-    expect(out.map((r) => r.key).sort()).toEqual(['cloud:f', 'cloud:s']);
-    expect(out.find((r) => r.key === 'cloud:f')?.cloud?.error).toBe('no capacity');
-  });
-  it('merges a stopped host into the row of its node, the same row it had while it ran', () => {
-    const out = mergeHosts([row('n1')], [host({ node_id: 'n1', status: 'stopped' })]);
-    expect(out.map((r) => r.key)).toEqual(['n1']);
-    expect(out[0].cloud?.status).toBe('stopped');
-    expect(out[0].pending).toBeUndefined();
-  });
-  it('does not change the rows it was given', () => {
-    const rows = [row('n1')];
-    mergeHosts(rows, [host({ node_id: 'n1' })]);
-    expect(rows[0].cloud).toBeUndefined();
   });
 });
 
@@ -392,17 +330,24 @@ describe('accountLine', () => {
   });
 });
 
-describe('rowProviderName', () => {
-  const providers = [{ id: 'verda', name: 'Verda' }] as Parameters<typeof rowProviderName>[0];
-  it('shows the display name of the id a node reports', () => {
-    expect(rowProviderName(providers, { provider: 'verda' })).toBe('Verda');
+describe('defaultOffer', () => {
+  const o = (id: string, available?: boolean) =>
+    ({
+      id,
+      label: id,
+      gpu: 'H100',
+      gpu_count: 1,
+      vram_gb: 80,
+      region: 'r',
+      price_per_hour: 1,
+      available,
+    }) as CloudOffer;
+  it('begins with the first spot offer that has capacity', () => {
+    expect(defaultOffer({ offers: [o('a'), o('a:spot', false), o('b:spot'), o('c:spot')] })?.id).toBe('b:spot');
   });
-  it('uses the cloud host provider when the node reports none', () => {
-    expect(rowProviderName(providers, { provider: null, cloud: { provider: 'verda' } })).toBe('Verda');
-  });
-  it('falls back to the id, or null with neither', () => {
-    expect(rowProviderName(providers, { provider: 'other' })).toBe('other');
-    expect(rowProviderName(undefined, { provider: 'verda' })).toBe('verda');
-    expect(rowProviderName(providers, { provider: null })).toBeNull();
+  it('falls back to the first offer with capacity, or none', () => {
+    expect(defaultOffer({ offers: [o('a', false), o('b')] })?.id).toBe('b');
+    expect(defaultOffer({ offers: [o('a', false)] })).toBeNull();
+    expect(defaultOffer(undefined)).toBeNull();
   });
 });

@@ -1,8 +1,7 @@
 import { ApiError } from '../api/client';
 import type { CloudConfig, CloudHost, CloudOffer, CloudProvider, HostStatus } from '~/api/cloud';
-import type { NodeRow } from '~/pages/inferenceNodes';
 
-/** Pure helpers for cloud hosts: time left, cost, status words, and merging hosts into the node rows. */
+/** Pure helpers for cloud hosts: time left, cost, status words, and what the operator's errors say. */
 
 export const MINUTE = 60_000;
 export const HOUR = 60 * MINUTE;
@@ -194,63 +193,9 @@ export function hostTone(
 export const providerName = (providers: readonly CloudProvider[] | undefined, id: string): string =>
   providers?.find((p) => p.id === id)?.name ?? id;
 
-/**
- * The provider of an Inference nodes row, as a person reads it: the display
- * name from `GET /cloud` for the id the node reports ("verda" -> "Verda") or
- * the cloud host's own provider; the id when the config has no such provider.
- */
-export function rowProviderName(
-  providers: readonly CloudProvider[] | undefined,
-  row: { provider: string | null; cloud?: Pick<CloudHost, 'provider'> | null },
-): string | null {
-  const id = row.provider ?? row.cloud?.provider ?? null;
-  return id === null ? null : providerName(providers, id);
-}
-
 /** "1 × H100 · 80 GB", the offer's cards as the Inference nodes table words them. */
 export const offerCards = (o: Pick<CloudOffer, 'gpu' | 'gpu_count' | 'vram_gb'>) =>
   `${o.gpu_count} × ${o.gpu} ${o.vram_gb}GB`;
-
-/**
- * Cloud hosts in the Inference nodes rows. A host whose `node_id` matches a
- * row is merged into it (`cloud`); the rest become pending rows, newest first,
- * on top: they are what a manager just started. A stopped host stays: it is
- * merged into the row of its node (same node id), or listed like a pending one.
- */
-export function mergeHosts(rows: readonly NodeRow[], hosts: readonly CloudHost[] | null | undefined): NodeRow[] {
-  const shown = hosts ?? [];
-  const byNode = new Map<string, CloudHost>();
-  for (const h of shown) if (h.node_id) byNode.set(h.node_id, h);
-  const joined = new Set<string>();
-  const merged = rows.map((r) => {
-    const h = byNode.get(r.key);
-    if (!h) return r;
-    joined.add(h.id);
-    return { ...r, cloud: h };
-  });
-  const pending = shown
-    .filter((h) => !joined.has(h.id))
-    .sort((a, b) => b.created_at.localeCompare(a.created_at) || a.id.localeCompare(b.id))
-    .map(
-      (h): NodeRow => ({
-        key: `cloud:${h.id}`,
-        name: h.name,
-        sub: null,
-        provider: null,
-        cards: h.label,
-        remote: false,
-        managed: false,
-        up: null,
-        version: null,
-        lastSeen: null,
-        instances: [],
-        gpus: [],
-        cloud: h,
-        pending: true,
-      }),
-    );
-  return [...pending, ...merged];
-}
 
 /** Whether a config asks the console to show cloud hosts at all. */
 export const cloudEnabled = (c: CloudConfig | null | undefined): c is CloudConfig & { enabled: true } =>
@@ -339,4 +284,10 @@ export function preloadWords(preload: CloudHost['preload']): string {
     return `${m.name} ${m.version}`;
   });
   return names.length > 0 ? names.join(', ') : 'None';
+}
+
+/** The machine to begin with: the first spot offer that has capacity, else the first that has. */
+export function defaultOffer(p: Pick<CloudProvider, 'offers'> | undefined): CloudOffer | null {
+  const open = (p?.offers ?? []).filter((o) => o.available !== false);
+  return open.find((o) => isSpot(o.id)) ?? open[0] ?? null;
 }

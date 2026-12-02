@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { getCloud, getHosts, type CloudConfig, type CloudHost } from '~/api/cloud';
-import { useSession } from '~/session/SessionProvider';
+import { ApiError, type ConsoleApi } from '~/api/client';
 
 import { anyTransitional, cloudEnabled, keepFailedProviders } from './hosts';
 
@@ -20,8 +20,12 @@ export interface HostNotice {
 }
 
 export interface Cloud {
-  /** The config when the cluster has cloud hosts; null hides the feature (disabled, not a manager, or an older backend). */
+  /** The client of the operator these hosts belong to. */
+  api: ConsoleApi;
+  /** The config when the operator has cloud hosts; null hides the feature (disabled, not a member, or an older operator). */
   config: (CloudConfig & { enabled: true }) | null;
+  /** The config has been read (it may still be null: nothing to show). */
+  ready: boolean;
   hosts: CloudHost[];
   /** Providers whose hosts could not be listed, with why; their last known hosts stay in `hosts`. */
   hostErrors: Record<string, string>;
@@ -30,32 +34,40 @@ export interface Cloud {
   refresh: () => void;
   notice: HostNotice | null;
   setNotice: (n: HostNotice | null) => void;
-  /** The Add host dialog, opened from the toast too. */
-  addOpen: boolean;
-  setAddOpen: (open: boolean) => void;
 }
 
 /**
- * The cloud config once, then the hosts: every 10 s while any host is
+ * One operator's cloud config once, then the hosts: every 10 s while any host is
  * changing (provisioning, booting, stopping, or running without its node), every
  * minute otherwise. A config that cannot be read hides the feature, as
  * `enabled: false` does; a failed hosts read keeps the last hosts.
  */
-export function useCloud(): Cloud {
-  const { api } = useSession();
+export function useCloud(api: ConsoleApi, onUnauthorized?: () => void): Cloud {
+  // The latest handler, so a new one does not restart the reads.
+  const unauthorized = useRef(onUnauthorized);
+  unauthorized.current = onUnauthorized;
   const [config, setConfig] = useState<Cloud['config']>(null);
+  const [ready, setReady] = useState(false);
   const [hosts, setHosts] = useState<CloudHost[]>([]);
   const [hostErrors, setHostErrors] = useState<Record<string, string>>({});
   const [tick, setTick] = useState(0);
   const [notice, setNotice] = useState<HostNotice | null>(null);
-  const [addOpen, setAddOpen] = useState(false);
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
     const ctl = new AbortController();
     getCloud(api, ctl.signal)
-      .then((c) => !ctl.signal.aborted && setConfig(cloudEnabled(c) ? c : null))
-      .catch(() => !ctl.signal.aborted && setConfig(null));
+      .then((c) => {
+        if (ctl.signal.aborted) return;
+        setConfig(cloudEnabled(c) ? c : null);
+        setReady(true);
+      })
+      .catch((e) => {
+        if (ctl.signal.aborted) return;
+        if (e instanceof ApiError && e.isUnauthorized) unauthorized.current?.();
+        setConfig(null);
+        setReady(true);
+      });
     return () => ctl.abort();
   }, [api]);
 
@@ -70,7 +82,9 @@ export function useCloud(): Cloud {
         setHosts((prev) => keepFailedProviders(prev, r.hosts ?? [], r.errors));
         setHostErrors(r.errors ?? {});
       })
-      .catch(() => undefined);
+      .catch((e) => {
+        if (!ctl.signal.aborted && e instanceof ApiError && e.isUnauthorized) unauthorized.current?.();
+      });
     return () => ctl.abort();
   }, [api, enabled, tick]);
 
@@ -91,5 +105,5 @@ export function useCloud(): Cloud {
   }, [hasHosts]);
 
   const refresh = useCallback(() => setTick((n) => n + 1), []);
-  return { config, hosts, hostErrors, now, refresh, notice, setNotice, addOpen, setAddOpen };
+  return { api, config, ready, hosts, hostErrors, now, refresh, notice, setNotice };
 }
