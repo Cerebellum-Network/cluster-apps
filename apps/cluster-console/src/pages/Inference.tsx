@@ -27,9 +27,10 @@ import { compact, num, percent, plural, shortKey } from '~/format';
 import { useView } from '~/hooks/useView';
 import { nodeFromSearch } from '~/modelControl/location';
 
+import { useDownRows } from './DownRows';
 import { NodeDetail, nodeColumns } from './NodesTable';
 import { capacityByCard, poolCapacity, poolHosts, type CardCapacity } from './gpuPool';
-import { nodeRows, rowToOpen, stateWords, type NodeRow } from './inferenceNodes';
+import { GROUP_DOWN, nodeGroup, nodeRows, rowToOpen, stateWords, type NodeRow } from './inferenceNodes';
 import { aligned, joinModels, lastKnown, missingLine, nowLoad, peakOf, sumKnown, type ModelRow } from './serviceMath';
 
 const DEFAULT_DAYS = 7;
@@ -67,6 +68,13 @@ export function Inference() {
   const nodes = useMemo(
     () => (nv.data || fv.data ? nodeRows(nv.data?.items ?? [], fv.data?.inference ?? []) : null),
     [nv.data, fv.data],
+  );
+
+  const down = useDownRows(
+    nodes ?? [],
+    (r) => nodeGroup(r) === GROUP_DOWN,
+    (r) => r.key,
+    openNode,
   );
 
   // A load, reload or unload changed what the nodes report: read it again, and the usage figures that follow it.
@@ -194,16 +202,19 @@ export function Inference() {
             ) : !nodes ? (
               <Loading />
             ) : (
-              <RowsTable
-                rows={nodes}
-                rowKey={(r) => r.key}
-                rowHeight={64}
-                tight
-                empty="No node reports an inference module."
-                columns={nodeColumns<NodeRow>({ node: (r) => r })}
-                openKey={rowToOpen(nodes, openNode)}
-                detail={(r) => <NodeDetail r={r} onChanged={refreshNodes} />}
-              />
+              <>
+                <RowsTable
+                  rows={down.rows}
+                  rowKey={(r) => r.key}
+                  rowHeight={64}
+                  tight
+                  empty="No node reports an inference module."
+                  columns={nodeColumns<NodeRow>({ node: (r) => r })}
+                  openKey={rowToOpen(down.rows, openNode)}
+                  detail={(r) => <NodeDetail r={r} onChanged={refreshNodes} />}
+                />
+                {down.toggle}
+              </>
             )}
           </Panel>
 

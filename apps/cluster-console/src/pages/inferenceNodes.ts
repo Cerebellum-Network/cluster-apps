@@ -2,7 +2,7 @@ import type { InferenceNodeMetrics } from '~/api/metricsTypes';
 import type { LoadProgress } from '~/api/modelControl';
 import type { InferenceModel, NodeView } from '~/api/types';
 import { num, percent } from '~/format';
-import { phaseWords } from '~/modelControl/progress';
+import { phaseWords, stepPercent } from '~/modelControl/progress';
 
 import { cardsLine, gpuIds, metricsFor, poolHosts, type PoolHost } from './gpuPool';
 import { sumKnown } from './serviceMath';
@@ -26,6 +26,12 @@ export interface Instance {
   gpuIds: string[] | null;
   /** True when the node has the same name twice (another bucket or version), so the line adds both. */
   ambiguous: boolean;
+  /**
+   * Set when the host under the node is going or gone: the node's last report
+   * (Ready, Loading) is then stale. `stopping` reads "Stopping", `stopped` reads
+   * "was loaded", dimmed.
+   */
+  stale?: 'stopping' | 'stopped';
 }
 
 /** One GPU of a node. */
@@ -95,7 +101,17 @@ function instances(n: NodeView, host: PoolHost): Instance[] {
       bucket: m.bucket,
       version: m.version,
       status: m.status,
-      load: { phase: m.phase, phase_started_at: m.phase_started_at, progress: m.progress },
+      load: {
+        phase: m.phase,
+        phase_started_at: m.phase_started_at,
+        progress: m.progress,
+        engine_log_tail: m.engine_log_tail,
+        step: m.step,
+        step_done: m.step_done,
+        step_total: m.step_total,
+        last_line: m.last_line,
+        last_output_at: m.last_output_at,
+      },
       // A host that cannot say what each GPU holds does not say it per model either.
       gpuIds: host.known || ids ? ids : null,
       ambiguous: (names.get(m.name) ?? 0) > 1,
@@ -112,7 +128,8 @@ export function nodeRows(nodes: readonly NodeView[], metrics: readonly Inference
     const n = byId.get(h.node) as NodeView;
     const m = metricsFor(h, metrics);
     if (m) used.add(m);
-    const inst = instances(n, h);
+    const up = nodeUp(h.healthy, m);
+    const inst = instances(n, h).map((i): Instance => (up === false ? { ...i, stale: 'stopped' } : i));
     return {
       key: h.node,
       name: h.host,
@@ -121,7 +138,7 @@ export function nodeRows(nodes: readonly NodeView[], metrics: readonly Inference
       cards: cardsLine(h),
       remote: h.gpus.length === 0,
       managed: true,
-      up: nodeUp(h.healthy, m),
+      up,
       version: m?.version ?? null,
       lastSeen: m?.last_seen ?? n.last_seen,
       instances: inst,
@@ -165,15 +182,48 @@ export function nodeRows(nodes: readonly NodeView[], metrics: readonly Inference
       })),
     });
   }
-  return rows.sort((a, b) => a.name.localeCompare(b.name) || a.key.localeCompare(b.key));
+  return rows.sort((a, b) => nodeGroup(a) - nodeGroup(b) || a.name.localeCompare(b.name) || a.key.localeCompare(b.key));
+}
+
+/**
+ * Where a node sorts in a table of nodes: 0 up and serving, 1 loading or
+ * booting (up with every model still loading, or not known yet), 2 stopped,
+ * 3 down. A node the resource manager reports has no stopped state of its own;
+ * a provider's host does (see `hostGroup`).
+ */
+export const GROUP_DOWN = 3;
+export function nodeGroup(r: Pick<NodeRow, 'up' | 'instances'>): number {
+  if (r.up === false) return GROUP_DOWN;
+  if (r.up === null) return 1;
+  const busy =
+    r.instances.length > 0 && r.instances.every((i) => i.load.phase === 'downloading' || i.load.phase === 'loading');
+  return busy ? 1 : 0;
 }
 
 const HOLDING = new Set(['loading', 'ready', 'unloading']);
 const holdsMemory = (status: string) => HOLDING.has(status);
 
 /** An instance's state in words: the load phase while it loads (when reported), else its status. */
-export function instanceState(i: Pick<Instance, 'status' | 'load'>): string {
+export function instanceState(i: Pick<Instance, 'status' | 'load' | 'stale'>): string {
+  if (i.stale === 'stopping') return 'Stopping';
+  if (i.stale === 'stopped') return 'was loaded';
   return phaseWords(i.load) ?? stateWords(i.status);
+}
+
+/** The engine's step counter as a 0 to 100 bar while the instance loads; null when it has none (or the instance is stale). */
+export function instanceBar(i: Pick<Instance, 'load' | 'stale'>): number | null {
+  return i.stale || i.load.phase !== 'loading' ? null : stepPercent(i.load);
+}
+
+/** The row with its instances marked stale: its host is stopping or stopped, so the node's last report no longer holds. */
+export function markStale(r: NodeRow, stale: 'stopping' | 'stopped' | null): NodeRow {
+  if (!stale || r.instances.length === 0) return r;
+  const by = new Map(r.instances.map((i) => [i.key, { ...i, stale }]));
+  return {
+    ...r,
+    instances: r.instances.map((i) => by.get(i.key) as Instance),
+    gpus: r.gpus.map((g) => ({ ...g, holders: g.holders && g.holders.map((h) => by.get(h.key) ?? h) })),
+  };
 }
 
 /** A model instance as name, state and GPUs: "GPUs not reported" when the node does not say, none for a remote host or a model not placed yet. */

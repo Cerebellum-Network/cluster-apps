@@ -1,22 +1,28 @@
 import type { MouseEvent, ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { Box, Stack, Typography } from '@cluster-apps/ui';
+import { LinearProgress } from '@mui/material';
 
 import { QuotaBar } from '~/components/charts';
 import { color, Facts, hairline, Meter, Mono, NARROW, text, UpStatus, type Column } from '~/components/ui';
 import { ago, bytes, percent, shortKey } from '~/format';
+import { EngineLog } from '~/modelControl/EngineLog';
 import { InstanceActions } from '~/modelControl/InstanceActions';
 import { LoadModelButton } from '~/modelControl/LoadModelButton';
 import { settingsUrl } from '~/modelControl/location';
+import { stuckMinutes, stuckWords } from '~/modelControl/progress';
+import { useNow } from '~/modelControl/useNow';
 
 import { shortCards } from './gpuPool';
 import {
   gpuName,
   gpuUse,
+  instanceBar,
   instanceLine,
   instanceState,
   modelControls,
   type GpuRow,
+  type Instance,
   type NodeRow,
 } from './inferenceNodes';
 
@@ -87,12 +93,39 @@ export function NodeName({ r }: { r: NodeRow }) {
   );
 }
 
+/** What an instance's state line adds under it while it loads: the engine's bar and, when it has been silent for minutes, a warning. */
+function LoadNote({ i, now }: { i: Instance; now: number }) {
+  const bar = instanceBar(i);
+  const stuck = i.stale ? null : stuckMinutes(i.load, now);
+  return (
+    <>
+      {bar !== null && (
+        <LinearProgress
+          variant="determinate"
+          value={bar}
+          aria-label={`${i.name} engine progress`}
+          sx={{ marginTop: '4px', height: 5, borderRadius: 3, maxWidth: 180 }}
+        />
+      )}
+      {stuck !== null && (
+        <Typography role="status" sx={{ ...text.caption, color: color.warning }}>
+          {stuckWords(stuck)}
+        </Typography>
+      )}
+    </>
+  );
+}
+
 /**
  * Each model on the node with its state and the GPUs it holds. An open row
- * lists them in its detail (with Settings and Unload), so this cell then steps aside.
+ * lists them in its detail (with Settings and Unload for a manager), so this
+ * cell then steps aside. `readOnly` (the provider's view) never links to the
+ * model's settings.
  */
-export function Instances({ r, open }: { r: NodeRow; open: boolean }) {
+export function Instances({ r, open, readOnly }: { r: NodeRow; open: boolean; readOnly?: boolean }) {
   const controls = modelControls(r).show;
+  const loading = r.instances.some((i) => i.load.phase === 'loading' && !i.stale);
+  const now = useNow(loading);
   if (open && controls) return null;
   if (r.instances.length === 0) return <Quiet>No model</Quiet>;
   return (
@@ -100,8 +133,8 @@ export function Instances({ r, open }: { r: NodeRow; open: boolean }) {
       {r.instances.map((i) => {
         const line = instanceLine(i, !r.remote);
         return (
-          <Box key={i.key} sx={{ overflowWrap: 'break-word' }}>
-            {controls ? (
+          <Box key={i.key} sx={{ overflowWrap: 'break-word', opacity: i.stale === 'stopped' ? 0.55 : 1 }}>
+            {controls && !readOnly ? (
               <Typography
                 component={Link}
                 to={settingsUrl(r.key, i)}
@@ -126,6 +159,7 @@ export function Instances({ r, open }: { r: NodeRow; open: boolean }) {
               · {line.state}
             </Typography>
             {line.gpus && <Typography sx={text.caption}>{line.gpus}</Typography>}
+            <LoadNote i={i} now={now} />
           </Box>
         );
       })}
@@ -147,10 +181,10 @@ export function GpuUse({ r }: { r: NodeRow }) {
 }
 
 /** An opened node: one card per GPU, then when it was last read. */
-export function NodeDetail({ r, onChanged }: { r: NodeRow; onChanged: () => void }) {
+export function NodeDetail({ r, onChanged, readOnly }: { r: NodeRow; onChanged?: () => void; readOnly?: boolean }) {
   return (
     <Stack spacing={1.5}>
-      <ModelControl r={r} onChanged={onChanged} />
+      <ModelControl r={r} onChanged={onChanged} readOnly={readOnly} />
       {r.gpus.length > 0 ? (
         <Box
           sx={{
@@ -178,15 +212,22 @@ export function NodeDetail({ r, onChanged }: { r: NodeRow; onChanged: () => void
   );
 }
 
-/** The node's model instances with Settings and Unload each, and Load a model; not for a host with no GPU. */
-function ModelControl({ r, onChanged }: { r: NodeRow; onChanged: () => void }) {
+/**
+ * The node's model instances with Settings and Unload each, and Load a model;
+ * not for a host with no GPU. `readOnly` (the provider's view) lists the
+ * instances with their state and none of the buttons: model control is the
+ * manager's.
+ */
+function ModelControl({ r, onChanged, readOnly }: { r: NodeRow; onChanged?: () => void; readOnly?: boolean }) {
   const { show, offline } = modelControls(r);
+  const loading = r.instances.some((i) => i.load.phase === 'loading' && !i.stale);
+  const now = useNow(loading);
   if (!show) return null;
   return (
     <Box>
       <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ paddingBottom: '6px' }}>
         <Typography sx={text.label}>Model instances</Typography>
-        <LoadModelButton nodeId={r.key} offline={offline} onLoaded={onChanged} />
+        {!readOnly && <LoadModelButton nodeId={r.key} offline={offline} onLoaded={() => onChanged?.()} />}
       </Stack>
       {r.instances.length === 0 ? (
         <Typography sx={text.secondary}>No model on this node.</Typography>
@@ -198,10 +239,10 @@ function ModelControl({ r, onChanged }: { r: NodeRow; onChanged: () => void }) {
               key={i.key}
               direction="row"
               justifyContent="space-between"
-              alignItems="center"
-              sx={{ padding: '6px 0', borderTop: `1px solid ${color.grid}` }}
+              alignItems="flex-start"
+              sx={{ padding: '6px 0', borderTop: `1px solid ${color.grid}`, opacity: i.stale === 'stopped' ? 0.55 : 1 }}
             >
-              <Box minWidth={0}>
+              <Box minWidth={0} flex={1}>
                 <Typography component="span" sx={{ fontSize: 13, fontWeight: 600 }}>
                   {line.name}
                 </Typography>
@@ -210,14 +251,18 @@ function ModelControl({ r, onChanged }: { r: NodeRow; onChanged: () => void }) {
                   · {line.state}
                   {line.gpus ? ` · ${line.gpus}` : ''}
                 </Typography>
+                <LoadNote i={i} now={now} />
+                {i.load.phase === 'loading' && !i.stale && <EngineLog p={i.load} />}
               </Box>
-              <InstanceActions
-                nodeId={r.key}
-                model={{ bucket: i.bucket, name: i.name, version: i.version, status: i.status }}
-                deviceIds={i.gpuIds}
-                offline={offline}
-                onChanged={onChanged}
-              />
+              {!readOnly && !i.stale && (
+                <InstanceActions
+                  nodeId={r.key}
+                  model={{ bucket: i.bucket, name: i.name, version: i.version, status: i.status }}
+                  deviceIds={i.gpuIds}
+                  offline={offline}
+                  onChanged={onChanged}
+                />
+              )}
             </Stack>
           );
         })

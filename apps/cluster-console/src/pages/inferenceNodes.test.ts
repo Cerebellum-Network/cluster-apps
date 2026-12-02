@@ -5,8 +5,12 @@ import type { ModelOnNode, NodeView } from '~/api/types';
 
 import {
   gpuUse,
+  instanceBar,
   instanceLine,
   isInstance,
+  instanceState,
+  markStale,
+  nodeGroup,
   meanUtilisation,
   modelControls,
   nodeRows,
@@ -294,5 +298,69 @@ describe('gpuUse', () => {
     expect(gpuUse([g(0.1, null, null)])).toEqual({ share: 0.1, text: '10%' });
     expect(gpuUse([g(null, null, null)])).toBeNull();
     expect(gpuUse([])).toBeNull();
+  });
+});
+
+describe('node status groups', () => {
+  it('sorts up first, then loading, then down; by name within a group', () => {
+    const nodes = [
+      node('c-down', { devices: [dev('0')], models: [mod('glm', ['0'])] }),
+      node('b-loading', {
+        devices: [dev('0')],
+        models: [{ ...mod('glm', ['0'], 'loading'), phase: 'loading' as const }],
+      }),
+      node('a-up', { devices: [dev('0')], models: [mod('glm', ['0'])] }),
+      node('0-up', { devices: [dev('0')], models: [mod('glm', ['0'])] }),
+    ];
+    const rows = nodeRows(nodes, [
+      metrics('c-down-host', [null], false),
+      metrics('b-loading-host', [0.1]),
+      metrics('a-up-host', [0.5]),
+      metrics('0-up-host', [0.5]),
+    ]);
+    expect(rows.map((r) => r.key)).toEqual(['0-up', 'a-up', 'b-loading', 'c-down']);
+    expect(rows.map(nodeGroup)).toEqual([0, 0, 1, 3]);
+  });
+
+  it('a down node shows its models as was loaded, not ready', () => {
+    const rows = nodeRows(
+      [node('n', { devices: [dev('0')], models: [mod('glm', ['0'])] })],
+      [metrics('n-host', [null], false)],
+    );
+    expect(rows[0].instances[0].stale).toBe('stopped');
+    expect(instanceState(rows[0].instances[0])).toBe('was loaded');
+    expect(rows[0].gpus[0].holders?.[0].stale).toBe('stopped');
+  });
+
+  it('markStale words a stopping host Stopping and leaves a running one alone', () => {
+    const [r] = nodeRows([node('n', { devices: [dev('0')], models: [mod('glm', ['0'])] })], [metrics('n-host', [0.4])]);
+    expect(instanceState(markStale(r, 'stopping').instances[0])).toBe('Stopping');
+    expect(markStale(r, null)).toBe(r);
+    expect(instanceState(r.instances[0])).toBe('Ready');
+  });
+
+  it('shows the engine step while loading, with a bar when it has a counter', () => {
+    const loading = (step_done?: number, step_total?: number) =>
+      nodeRows(
+        [
+          node('n', {
+            devices: [dev('0')],
+            models: [
+              {
+                ...mod('glm', ['0'], 'loading'),
+                phase: 'loading' as const,
+                step: 'weights' as const,
+                step_done,
+                step_total,
+              },
+            ],
+          }),
+        ],
+        [metrics('n-host', [0.1])],
+      )[0].instances[0];
+    expect(instanceState(loading(127, 282))).toBe('Loading weights 127/282');
+    expect(instanceBar(loading(127, 282))).toBe(45);
+    expect(instanceBar(loading())).toBeNull();
+    expect(instanceState(loading())).toBe('Loading weights');
   });
 });

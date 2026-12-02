@@ -36,6 +36,9 @@ export interface Cloud {
   refresh: () => void;
   notice: HostNotice | null;
   setNotice: (n: HostNotice | null) => void;
+  /** Hosts Remove was pressed on and the operator still lists (it deletes the machine first), as they were then. */
+  removing: Record<string, CloudHost>;
+  markRemoving: (h: CloudHost) => void;
 }
 
 /**
@@ -56,6 +59,8 @@ export function useCloud(api: ConsoleApi, onUnauthorized?: () => void): Cloud {
   const [tick, setTick] = useState(0);
   const [notice, setNotice] = useState<HostNotice | null>(null);
   const [now, setNow] = useState(() => Date.now());
+  const [removing, setRemoving] = useState<Record<string, CloudHost>>({});
+  const markRemoving = useCallback((h: CloudHost) => setRemoving((prev) => ({ ...prev, [h.id]: h })), []);
 
   useEffect(() => {
     const ctl = new AbortController();
@@ -75,7 +80,7 @@ export function useCloud(api: ConsoleApi, onUnauthorized?: () => void): Cloud {
   }, [api]);
 
   const enabled = config !== null;
-  const transitional = anyTransitional(hosts);
+  const transitional = anyTransitional(hosts) || Object.keys(removing).length > 0;
   useEffect(() => {
     if (!enabled) return;
     const ctl = new AbortController();
@@ -83,6 +88,12 @@ export function useCloud(api: ConsoleApi, onUnauthorized?: () => void): Cloud {
       .then((r) => {
         if (ctl.signal.aborted) return;
         setHosts((prev) => keepFailedProviders(prev, r.hosts ?? [], r.errors));
+        // A removed host that is no longer listed is gone: forget it.
+        const listed = new Set((r.hosts ?? []).map((h) => h.id));
+        setRemoving((prev) => {
+          const kept = Object.entries(prev).filter(([id]) => listed.has(id));
+          return kept.length === Object.keys(prev).length ? prev : Object.fromEntries(kept);
+        });
         setHostErrors(r.errors ?? {});
         setHostsLoaded(true);
       })
@@ -113,7 +124,20 @@ export function useCloud(api: ConsoleApi, onUnauthorized?: () => void): Cloud {
   const refresh = useCallback(() => setTick((n) => n + 1), []);
   // One object per state, so a page collecting several operators' clouds does not re-render on every render.
   return useMemo(
-    () => ({ api, config, ready, hosts, hostsLoaded, hostErrors, now, refresh, notice, setNotice }),
-    [api, config, ready, hosts, hostsLoaded, hostErrors, now, refresh, notice],
+    () => ({
+      api,
+      config,
+      ready,
+      hosts,
+      hostsLoaded,
+      hostErrors,
+      now,
+      refresh,
+      notice,
+      setNotice,
+      removing,
+      markRemoving,
+    }),
+    [api, config, ready, hosts, hostsLoaded, hostErrors, now, refresh, notice, removing, markRemoving],
   );
 }

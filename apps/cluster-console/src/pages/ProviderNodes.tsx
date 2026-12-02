@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate, useOutletContext } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useOutletContext } from 'react-router-dom';
 import { Box, Stack, Typography } from '@cluster-apps/ui';
 import { Button } from '@mui/material';
 
@@ -12,12 +12,14 @@ import { hostErrorLines, providerName } from '~/cloud/hosts';
 import { OperatorSignIn, useOperatorAccess } from '~/cloud/OperatorAccess';
 import { useCloud, type Cloud } from '~/cloud/useCloud';
 import type { ShellContext } from '~/components/Shell';
-import { color, Loading, PageHeader, Panel, Pill, RowsTable } from '~/components/ui';
+import { color, Loading, PageHeader, Panel, RowsTable } from '~/components/ui';
 import { useView } from '~/hooks/useView';
+import { useDownRows } from '~/pages/DownRows';
 import { NodeDetail, GpuUse, Instances, Quiet, nodeColumns } from '~/pages/NodesTable';
 import { NoMachines } from '~/pages/NoMachines';
 import { nodeRows, type NodeRow } from '~/pages/inferenceNodes';
-import { providerRows, type ProviderRow } from '~/pages/providerRows';
+import { hostGroup, providerRows, type ProviderRow } from '~/pages/providerRows';
+import { GROUP_DOWN } from '~/pages/inferenceNodes';
 import { hasNoMachines, isManager } from '~/session/role';
 import { useSession } from '~/session/SessionProvider';
 
@@ -65,23 +67,32 @@ interface TableProps {
 }
 
 /** My nodes: one table, the Inference nodes table's columns, a row per host of every operator. */
-function NodesTable({ operators, clouds, nodes, nodesLoading, onNodesChanged, onCount }: TableProps) {
+function NodesTable({ operators, clouds, nodes, nodesLoading, onCount }: TableProps) {
   const navigate = useNavigate();
   const loading = nodesLoading || operators.some((o) => !settled(clouds[o.id]));
   const hosts = useMemo(
-    () => operators.flatMap((o) => (clouds[o.id]?.hosts ?? []).map((host) => ({ operator: o.id, host }))),
+    () =>
+      operators.flatMap((o) =>
+        (clouds[o.id]?.hosts ?? []).map((host) => ({
+          operator: o.id,
+          host,
+          removing: clouds[o.id]?.removing[host.id] ?? null,
+        })),
+      ),
     [operators, clouds],
   );
   const rows = useMemo(() => providerRows(hosts, nodes), [hosts, nodes]);
   useEffect(() => {
     if (!loading) onCount(rows.length);
   }, [loading, rows.length, onCount]);
+  const openNode = new URLSearchParams(useLocation().search).get('node');
+  const down = useDownRows(
+    rows,
+    (r) => hostGroup(r) === GROUP_DOWN,
+    (r) => r.key,
+    openNode,
+  );
 
-  const byOp = new Map(operators.map((o) => [o.id, o]));
-  const refreshAll = () => {
-    Object.values(clouds).forEach((c) => c.refresh());
-    onNodesChanged();
-  };
   const lines = operators.flatMap((o) => hostErrorLines(clouds[o.id]?.hostErrors, clouds[o.id]?.config?.providers));
 
   if (loading) return <Loading />;
@@ -93,7 +104,7 @@ function NodesTable({ operators, clouds, nodes, nodesLoading, onNodesChanged, on
         </Typography>
       ))}
       <RowsTable
-        rows={rows}
+        rows={down.rows}
         rowKey={(r) => r.key}
         rowHeight={64}
         tight
@@ -102,21 +113,17 @@ function NodesTable({ operators, clouds, nodes, nodesLoading, onNodesChanged, on
           ...nodeColumns<ProviderRow>({
             node: (r) => r.node,
             nodeExtra: (r) => <TierChip h={r.host} />,
-            provider: (r) => {
-              const cloud = clouds[r.operator];
-              return (
-                <Stack spacing="3px" alignItems="flex-start">
-                  <Typography sx={{ fontSize: 13 }}>
-                    {providerName(cloud?.config?.providers, r.host.provider)}
-                  </Typography>
-                  <Pill title="Operator">{byOp.get(r.operator)?.name ?? r.operator}</Pill>
-                </Stack>
-              );
-            },
-            status: (r) => (clouds[r.operator] ? <StatusCell h={r.host} cloud={clouds[r.operator]} /> : null),
+            // The provider is chosen in the sidebar: the column names the cloud only.
+            provider: (r) => (
+              <Typography sx={{ fontSize: 13 }}>
+                {providerName(clouds[r.operator]?.config?.providers, r.host.provider)}
+              </Typography>
+            ),
+            status: (r) =>
+              clouds[r.operator] ? <StatusCell h={r.host} cloud={clouds[r.operator]} removing={!!r.removing} /> : null,
             instances: (r, open) =>
               r.joined ? (
-                <Instances r={r.node} open={open} />
+                <Instances r={r.node} open={open} readOnly />
               ) : (
                 <Quiet>{r.host.node_id ? 'Not reported' : 'No model'}</Quiet>
               ),
@@ -130,7 +137,7 @@ function NodesTable({ operators, clouds, nodes, nodesLoading, onNodesChanged, on
             ),
             width: 124,
             render: (r) =>
-              clouds[r.operator] ? (
+              clouds[r.operator] && !r.removing ? (
                 <HostActions host={r.host} cloud={clouds[r.operator]} onChanged={clouds[r.operator].refresh} />
               ) : null,
           },
@@ -138,10 +145,11 @@ function NodesTable({ operators, clouds, nodes, nodesLoading, onNodesChanged, on
         detail={(r) => (
           <Stack spacing={1.5}>
             <HostDetail h={r.host} />
-            {r.joined && <NodeDetail r={r.node} onChanged={refreshAll} />}
+            {r.joined && <NodeDetail r={r.node} readOnly />}
           </Stack>
         )}
       />
+      {down.toggle}
       {operators.map(
         (o) =>
           clouds[o.id] && (

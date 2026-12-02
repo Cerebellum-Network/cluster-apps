@@ -94,7 +94,18 @@ export function TierChip({ h }: { h: CloudHost }) {
 }
 
 /** The Status cell: a dot and one word, and under it the host's chip (time and cost, what it ran, or why it did not start). */
-export function StatusCell({ h, cloud }: { h: CloudHost; cloud: Cloud }) {
+export function StatusCell({ h, cloud, removing }: { h: CloudHost; cloud: Cloud; removing?: boolean }) {
+  if (removing) {
+    // The operator is still deleting the machine; its run time and cost are the last known ones.
+    return (
+      <Box>
+        <Status tone="warning">Removing…</Status>
+        <Box sx={{ marginTop: '3px' }}>
+          <Chip>{`Ran ${minutesWords(h.ran_minutes)} · ${money(h.total_cost)}`}</Chip>
+        </Box>
+      </Box>
+    );
+  }
   const stopped = isStopped(h);
   // A running host is up once its node has reported to the cluster.
   const joined = h.node_id !== null;
@@ -196,6 +207,7 @@ export function HostActions({ host, cloud, onChanged }: { host: CloudHost; cloud
         setDone(`Starting ${host.name} again`);
       } else {
         await removeHost(api, host.id);
+        cloud.markRemoving(host);
         setConfirm(null);
         setDone(`Removed ${host.name} from the list`);
       }

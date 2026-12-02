@@ -51,9 +51,19 @@ export interface LoadProgress {
   /** RFC 3339. */
   phase_started_at?: string;
   progress?: DownloadProgress;
-  /** Up to 8 lines the engine wrote before a failed load. */
+  /** The engine's last lines: while it starts (about 12), or before a failed load (up to 8). */
   engine_log_tail?: string;
+  /** While the engine starts: what it is doing. `weights`, `compile`, `cuda_graphs`, `kv_cache` or `starting`. */
+  step?: LoadStepName;
+  /** The step's own counter (checkpoint shards loaded, CUDA graphs captured); absent when it has none. */
+  step_done?: number;
+  step_total?: number;
+  /** The engine's latest output line, and when it wrote (RFC 3339). */
+  last_line?: string;
+  last_output_at?: string;
 }
+
+export type LoadStepName = 'weights' | 'compile' | 'cuda_graphs' | 'kv_cache' | 'starting';
 
 export interface LastWorking {
   device_ids: string[] | null;
