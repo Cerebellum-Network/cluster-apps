@@ -6,6 +6,7 @@ import type { Account, Payment, Transaction } from './api';
 import { ApiError, balanceUsd, isUnconfirmed, paymentApi, toCents, type BillingAuth, type CardSummary } from './api';
 import { cardReturnStatus, cardSignature, topUpProgress, topUpBanner, topUpAdding } from './checkout';
 import { shouldRegister } from './register';
+import { resourceState } from './resourceState';
 
 /**
  * These pin the billing port's pure layer (format + model), copied byte-for-byte
@@ -475,5 +476,19 @@ describe('top-up landing', () => {
     expect(topUpBanner(t())).toBe('$5.00 paid — adding to your balance…');
     expect(topUpBanner(t({ phase: 'added' }))).toBe('$5.00 added.');
     expect(topUpBanner(t({ phase: 'slow' }))).toBe('Still adding $5.00 — refresh in a few minutes.');
+  });
+});
+
+describe('resourceState', () => {
+  it('first load of a key is loading and unsettled', () => {
+    expect(resourceState(true, true, null, 'a|')).toEqual({ settled: false, loading: true });
+    expect(resourceState(true, true, 'a|x', 'a|')).toEqual({ settled: false, loading: true });
+  });
+  it('a background refetch keeps the previous value: settled, not loading', () => {
+    expect(resourceState(true, true, 'a|', 'a|')).toEqual({ settled: true, loading: false });
+  });
+  it('idle after load is settled; no account is never settled', () => {
+    expect(resourceState(false, true, 'a|', 'a|')).toEqual({ settled: true, loading: false });
+    expect(resourceState(false, false, 'null|', 'null|').settled).toBe(false);
   });
 });

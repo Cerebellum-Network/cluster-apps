@@ -20,6 +20,7 @@ import {
 } from './api';
 import { billingConfig } from './billingConfig';
 import { shouldRegister } from './register';
+import { resourceState } from './resourceState';
 
 export interface Loadable<T> {
   data: T | null;
@@ -92,8 +93,9 @@ function useAccountResource<T>(load: (api: PaymentApi, account: string) => Promi
 
   const current = dataKey === key ? data : null;
   // Settled for this account and this key: a new key's empty start is "loading", not "none".
-  const settled = !!pubkey && loadedFor === `${pubkey}|${key}` && !loading;
-  return { data: current, loading, error, settled, reload };
+  // A background refetch keeps `data` and stays settled: only the first load of a key is "loading".
+  const state = resourceState(loading, !!pubkey, loadedFor, `${pubkey}|${key}`);
+  return { data: current, loading: state.loading, error, settled: state.settled, reload };
 }
 
 const loadStatements = (api: PaymentApi, a: string) => api.statements(a);
