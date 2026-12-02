@@ -5,6 +5,9 @@ import { money } from './format';
 
 /** A plan's caps; an absent key is no limit. `inference` is the inference gateway's profile. */
 export interface PlanLimits {
+  /** Requests at once for the whole account, across all its models and keys. */
+  inference_max_in_flight?: number;
+  /** A cap per model under that ("*" for every model the plan doesn't name). */
   inference?: { models: Record<string, { maxInFlight: number }> };
   storage_gb?: number;
   delivery_gb_month?: number;
@@ -56,6 +59,17 @@ export const isPaid = (p: Pick<Plan, 'fee_cents'>) => p.fee_cents > 0;
 /** Requests at once per model for every model the plan doesn't name ("*"); null when unlimited. */
 export const perModelLimit = (p: Plan): number | null => p.limits.inference?.models?.['*']?.maxInFlight ?? null;
 
+/**
+ * The plan's requests at once, as a card or a line states it: the whole
+ * account's number, or, for a plan that sets only a cap per model, that.
+ */
+export function atOnce(p: Plan): { n: number; across: 'all models' | 'per model' } | null {
+  const total = p.limits.inference_max_in_flight;
+  if (total != null) return { n: total, across: 'all models' };
+  const n = perModelLimit(p);
+  return n != null ? { n, across: 'per model' } : null;
+}
+
 /** "$50 a month", or "$0 a month". */
 export const feeText = (p: Plan): string => `${money(p.fee_cents / 100)} a month`;
 
@@ -63,8 +77,11 @@ export const feeText = (p: Plan): string => `${money(p.fee_cents / 100)} a month
 export function planLines(p: Plan): string[] {
   const out: string[] = [];
   if (p.included_cents > 0) out.push(`${money(p.included_cents / 100)} of use included a month`);
-  const n = perModelLimit(p);
-  if (n != null) out.push(`${n} requests at once per model`);
+  const a = atOnce(p);
+  if (a)
+    out.push(a.across === 'all models' ? `${a.n} requests at once, all models` : `${a.n} requests at once per model`);
+  const cap = perModelLimit(p);
+  if (a?.across === 'all models' && cap != null) out.push(`at most ${cap} on one model`);
   if (p.limits.storage_gb != null) out.push(`${p.limits.storage_gb} GB storage`);
   if (p.limits.delivery_gb_month != null) out.push(`${p.limits.delivery_gb_month} GB delivery a month`);
   return out;
@@ -119,10 +136,12 @@ export function planLine(
   const sorted = byFee(plans);
   const mine = sorted.find((p) => p.id === current);
   if (!mine) return null;
-  const n = perModelLimit(mine);
-  const now = n != null ? `${mine.name}: up to ${n} requests at once per model.` : `${mine.name}.`;
-  const up = sorted.find((p) => p.fee_cents > mine.fee_cents && perModelLimit(p) != null);
-  const next = up ? `${up.name}: ${perModelLimit(up)} at once for ${feeText(up)}.` : null;
+  const a = atOnce(mine);
+  const now = a
+    ? `${mine.name}: up to ${a.n} requests at once ${a.across === 'all models' ? 'across all models' : 'per model'}.`
+    : `${mine.name}.`;
+  const up = sorted.find((p) => p.fee_cents > mine.fee_cents && atOnce(p) != null);
+  const next = up ? `${up.name}: ${atOnce(up)!.n} at once for ${feeText(up)}.` : null;
   return { now, next };
 }
 

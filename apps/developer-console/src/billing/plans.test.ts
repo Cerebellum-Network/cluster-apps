@@ -20,7 +20,7 @@ const free: Plan = {
   fee_cents: 0,
   period: 'month',
   included_cents: 0,
-  limits: { inference: { models: { '*': { maxInFlight: 8 } } }, storage_gb: 50 },
+  limits: { inference_max_in_flight: 8, storage_gb: 50 },
 };
 const pro: Plan = {
   id: 'pro',
@@ -28,7 +28,14 @@ const pro: Plan = {
   fee_cents: 5000,
   period: 'month',
   included_cents: 1000,
-  limits: { inference: { models: { '*': { maxInFlight: 20 } } }, storage_gb: 500, delivery_gb_month: 500 },
+  limits: { inference_max_in_flight: 20, storage_gb: 500, delivery_gb_month: 500 },
+};
+/** A plan from before the whole-account number: a cap per model only. */
+const legacy: Plan = {
+  ...free,
+  id: 'legacy',
+  name: 'Legacy',
+  limits: { inference: { models: { '*': { maxInFlight: 8 } } } },
 };
 
 describe('restOfMonth', () => {
@@ -56,10 +63,17 @@ describe('restOfMonthLabel', () => {
 
 describe('planLines', () => {
   it('lists only what the plan sets', () => {
-    expect(planLines(free)).toEqual(['8 requests at once per model', '50 GB storage']);
+    expect(planLines(free)).toEqual(['8 requests at once, all models', '50 GB storage']);
+    expect(planLines(legacy)).toEqual(['8 requests at once per model']);
+    expect(
+      planLines({
+        ...pro,
+        limits: { inference_max_in_flight: 20, inference: { models: { '*': { maxInFlight: 8 } } } },
+      }),
+    ).toEqual(['$10.00 of use included a month', '20 requests at once, all models', 'at most 8 on one model']);
     expect(planLines(pro)).toEqual([
       '$10.00 of use included a month',
-      '20 requests at once per model',
+      '20 requests at once, all models',
       '500 GB storage',
       '500 GB delivery a month',
     ]);
@@ -69,10 +83,14 @@ describe('planLines', () => {
 describe('planLine', () => {
   it('states the plan and the next one up', () => {
     expect(planLine('free', [pro, free])).toEqual({
-      now: 'Free: up to 8 requests at once per model.',
+      now: 'Free: up to 8 requests at once across all models.',
       next: 'Pro: 20 at once for $50.00 a month.',
     });
-    expect(planLine('pro', [free, pro])).toEqual({ now: 'Pro: up to 20 requests at once per model.', next: null });
+    expect(planLine('pro', [free, pro])).toEqual({
+      now: 'Pro: up to 20 requests at once across all models.',
+      next: null,
+    });
+    expect(planLine('legacy', [legacy])?.now).toBe('Legacy: up to 8 requests at once per model.');
   });
   it('is nothing while unknown, or for a plan not in the catalogue', () => {
     expect(planLine(undefined, [free])).toBeNull();
