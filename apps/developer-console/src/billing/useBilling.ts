@@ -146,7 +146,9 @@ export function useTransactions(type: TransactionType | null) {
     type,
     stack: [undefined],
   });
-  // A new filter starts at its first page.
+  // A new filter starts at its first page, and so does coming back to one: the
+  // pages are forgotten on every switch (state adjusted while rendering).
+  if (cursors.type !== type) setCursors({ type, stack: [undefined] });
   const stack = cursors.type === type ? cursors.stack : [undefined];
   const cursor = stack[stack.length - 1];
   const page = useAccountResource(
