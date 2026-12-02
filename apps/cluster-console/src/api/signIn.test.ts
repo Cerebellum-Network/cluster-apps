@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { ApiError, ConsoleApi, query } from './client';
-import { isNoRole, signIn, toHex } from './signIn';
+import { failureOf, isCancelled, isNoRole, signIn, toHex } from './signIn';
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -150,5 +150,37 @@ describe('isNoRole', () => {
     expect(isNoRole(new ApiError(403, 'no_role', 'no role'))).toBe(true);
     expect(isNoRole(new ApiError(403, 'manager_only', 'managers only'))).toBe(false);
     expect(isNoRole(new Error('no_role'))).toBe(false);
+  });
+});
+
+describe('create a new wallet', () => {
+  const key = '0xAB12cd34';
+  const createWallet = async () => ({
+    publicKeyHex: key,
+    signer: { type: 'sr25519', sign: async () => new Uint8Array([1]) },
+  });
+
+  it('registers, signs, and a wallet with no role shows its full key', async () => {
+    const fetchImpl = vi.fn(async (url: RequestInfo | URL) =>
+      String(url).endsWith('/auth/challenge')
+        ? json(200, { challenge_id: 'x', message: 'm', expires_at: '' })
+        : json(403, { error: 'no role', code: 'no_role' }),
+    );
+    const api = new ConsoleApi('', () => null, fetchImpl as unknown as typeof fetch);
+    const cw = await createWallet();
+    const err = await signIn(api, 'ab12cd34', cw.signer).catch((e) => e);
+    expect(isNoRole(err)).toBe(true);
+    const shown = failureOf(err, cw.publicKeyHex, (e) => String(e));
+    expect(shown.deniedKey).toBe('ab12cd34');
+    expect(shown.error).toBeTruthy();
+  });
+
+  it('a closed or cancelled wallet window is not an error', () => {
+    for (const code of ['popup-closed', 'user-cancelled']) {
+      const e = Object.assign(new Error('x'), { code });
+      expect(isCancelled(e)).toBe(true);
+      expect(failureOf(e, null, String)).toEqual({ error: null, deniedKey: null });
+    }
+    expect(failureOf(new Error('boom'), null, () => 'boom').error).toBe('boom');
   });
 });
