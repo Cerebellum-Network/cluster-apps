@@ -20,22 +20,31 @@ export function readable(def: FieldDef, value: string, fallback?: string): strin
   return def.unit ? `${v} ${def.unit}` : v;
 }
 
+const DEFAULT_CHOICE = '__default';
+
 function FieldInput({
   def,
   value,
   onChange,
   disabled,
   error,
+  touched,
+  keeps,
 }: {
   def: FieldDef;
   value: string;
   onChange: (v: string) => void;
   disabled?: boolean;
   error?: string;
+  /** The field was edited: an empty value is then the default, not "no change". */
+  touched?: boolean;
+  /** Untouched, the field keeps a running value that is not the default. */
+  keeps?: boolean;
 }) {
+  const placeholder = keeps ? 'Unchanged' : 'Default';
   const common = {
     size: 'small' as const,
-    value,
+    value: touched && def.kind !== 'int' && def.kind !== 'float' && value === '' && keeps ? DEFAULT_CHOICE : value,
     disabled,
     error: !!error,
     helperText: error || undefined,
@@ -44,8 +53,16 @@ function FieldInput({
   };
   if (def.kind === 'enum' || def.kind === 'bool') {
     return (
-      <TextField {...common} select SelectProps={{ native: true }} onChange={(e) => onChange(e.target.value)}>
-        <option value="">Default</option>
+      <TextField
+        {...common}
+        select
+        SelectProps={{ native: true }}
+        onChange={(e) => onChange(e.target.value === DEFAULT_CHOICE ? '' : e.target.value)}
+      >
+        <option value="" hidden={!!touched && !!keeps}>
+          {placeholder}
+        </option>
+        {keeps && <option value={DEFAULT_CHOICE}>Default</option>}
         {optionsOf(def).map((o) => (
           <option key={o} value={o}>
             {ENUM_LABEL[o] ?? o}
@@ -57,7 +74,7 @@ function FieldInput({
   return (
     <TextField
       {...common}
-      placeholder="Default"
+      placeholder={placeholder}
       inputMode={def.kind === 'int' ? 'numeric' : 'decimal'}
       onChange={(e) => onChange(e.target.value)}
     />
@@ -68,7 +85,7 @@ function Row({
   def,
   value,
   running,
-  base,
+  edited,
   onChange,
   onReset,
   disabled,
@@ -79,15 +96,15 @@ function Row({
   value: string;
   /** The running value, or undefined when it is not known. */
   running: string | undefined;
-  /** The field text of what runs now (not the display fallback): an edit is a difference from it. */
-  base: string | undefined;
+  /** The field was edited: it has a value of its own, shown; an untouched one shows empty and keeps what runs. */
+  edited: boolean;
   onChange: (v: string) => void;
   onReset: () => void;
   disabled?: boolean;
   error?: string;
   showRunning: boolean;
 }) {
-  const edited = showRunning && base !== undefined && value !== base;
+  const keeps = showRunning && running !== undefined && running !== '';
   return (
     <Box
       sx={{
@@ -119,9 +136,17 @@ function Row({
       )}
       <Stack direction="row" spacing={1} alignItems="flex-start">
         <Box flex={1} minWidth={0}>
-          <FieldInput def={def} value={value} onChange={onChange} disabled={disabled} error={error} />
+          <FieldInput
+            def={def}
+            value={value}
+            onChange={onChange}
+            disabled={disabled}
+            error={error}
+            touched={edited}
+            keeps={keeps}
+          />
         </Box>
-        {edited && (
+        {showRunning && edited && (
           <Button size="small" variant="text" onClick={onReset} disabled={disabled} sx={{ minWidth: 0, height: 40 }}>
             Reset
           </Button>
@@ -150,6 +175,7 @@ export function SettingsForm({
   showRunning = true,
   runningText,
 }: {
+  /** The fields that were edited, by id; the others are not in it. (The load dialog has no running value: it keeps every field.) */
   values: FieldValues;
   onValues: (v: FieldValues) => void;
   /** The field texts of what runs now; null when the node does not report them. */
@@ -175,9 +201,9 @@ export function SettingsForm({
         def={def}
         value={values[def.id] ?? ''}
         running={r === undefined ? undefined : r}
-        base={running?.[def.id]}
+        edited={def.id in values}
         onChange={(v) => onValues({ ...values, [def.id]: v })}
-        onReset={() => onValues({ ...values, [def.id]: running?.[def.id] ?? '' })}
+        onReset={() => onValues(Object.fromEntries(Object.entries(values).filter(([id]) => id !== def.id)))}
         disabled={disabled}
         error={errors[def.id]}
         showRunning={showRunning}

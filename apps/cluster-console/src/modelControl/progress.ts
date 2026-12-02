@@ -1,5 +1,5 @@
 /** A model's load progress as the screens show it: the steps strip and the one-line state. */
-import type { LoadProgress } from '~/api/modelControl';
+import type { LoadProgress, LoadStepName } from '~/api/modelControl';
 import { elapsed } from './task';
 
 export type StepState = 'done' | 'current' | 'todo';
@@ -12,7 +12,52 @@ export interface LoadStep {
   detail: string | null;
   /** 0 to 100 for a bar; null when the step has none. */
   percent: number | null;
+  /** A warning under the step (the engine has been silent for a while); null when there is none. */
+  warning?: string | null;
 }
+
+/** The engine's silence after which a load is called possibly stuck. */
+export const STUCK_MS = 5 * 60_000;
+
+const STEP_WORDS: Record<LoadStepName, string> = {
+  weights: 'Loading weights',
+  compile: 'Compiling the model',
+  cuda_graphs: 'Capturing CUDA graphs',
+  kv_cache: 'Sizing the KV cache',
+  starting: 'Starting the engine',
+};
+
+/** The engine's step as a line: `Loading weights 127/282`, or just the step name when it has no counter. Null when the node reports none. */
+export function stepWords(p: Pick<LoadProgress, 'step' | 'step_done' | 'step_total'>): string | null {
+  if (!p.step || !(p.step in STEP_WORDS)) return null;
+  const name = STEP_WORDS[p.step];
+  return p.step_total && p.step_total > 0 ? `${name} ${p.step_done ?? 0}/${p.step_total}` : name;
+}
+
+/** 0 to 100 of the engine's step counter; null when the step has none. */
+export function stepPercent(p: Pick<LoadProgress, 'step_done' | 'step_total'>): number | null {
+  return p.step_total && p.step_total > 0 ? wholePercent(((p.step_done ?? 0) / p.step_total) * 100) : null;
+}
+
+/**
+ * Whole minutes the engine has been silent while it starts, once that is over
+ * five: from its last output, else from when the phase began. Null otherwise
+ * (not the engine's phase, an older node that reports neither time, or still
+ * within five minutes).
+ */
+export function stuckMinutes(
+  p: Pick<LoadProgress, 'phase' | 'last_output_at' | 'phase_started_at'>,
+  now: number,
+): number | null {
+  if (p.phase !== 'loading') return null;
+  const since = Date.parse(p.last_output_at ?? p.phase_started_at ?? '');
+  if (Number.isNaN(since)) return null;
+  const silent = now - since;
+  return silent > STUCK_MS ? Math.floor(silent / 60_000) : null;
+}
+
+/** `No progress for 7 min — may be stuck`. */
+export const stuckWords = (minutes: number) => `No progress for ${minutes} min — may be stuck`;
 
 /** True when the node says which step the load is on (an older node does not). */
 export function hasPhase(p: Pick<LoadProgress, 'phase'>): boolean {
@@ -61,12 +106,28 @@ export function loadSteps(p: LoadProgress, now: number): LoadStep[] | null {
           : null,
     percent: rank === 0 && p.progress && p.progress.bytes_total > 0 ? (pct ?? 0) : null,
   };
+  const stepLine = rank === 1 ? stepWords(p) : null;
+  const stuck = stuckMinutes(p, now);
   const engine: LoadStep = {
     key: 'engine',
     label: 'Loading engine',
     state: stateOf(1),
-    detail: rank === 1 ? (since ? `Started ${since} ago` : 'Starting the engine') : rank > 1 ? 'Engine is up.' : null,
-    percent: null,
+    detail:
+      rank === 1
+        ? stepLine
+          ? p.step_total && p.step_total > 0
+            ? stepLine
+            : since
+              ? `${stepLine} · ${since}`
+              : stepLine
+          : since
+            ? `Started ${since} ago`
+            : 'Starting the engine'
+        : rank > 1
+          ? 'Engine is up.'
+          : null,
+    percent: rank === 1 ? stepPercent(p) : null,
+    warning: rank === 1 && stuck !== null ? stuckWords(stuck) : null,
   };
   const ready: LoadStep = {
     key: 'ready',
@@ -88,7 +149,7 @@ export function phaseWords(p: LoadProgress): string | null {
     const pct = wholePercent(p.progress?.percent);
     return pct === null ? 'Downloading weights' : `Downloading weights ${pct}%`;
   }
-  if (p.phase === 'loading') return 'Loading';
+  if (p.phase === 'loading') return stepWords(p) ?? 'Loading';
   return null;
 }
 

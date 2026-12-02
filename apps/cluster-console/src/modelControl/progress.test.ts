@@ -1,6 +1,17 @@
 import { describe, expect, it } from 'vitest';
 
-import { gigabytes, hasPhase, loadSteps, logTail, phaseWords, pickProgress, wholePercent } from './progress';
+import {
+  gigabytes,
+  hasPhase,
+  loadSteps,
+  logTail,
+  phaseWords,
+  pickProgress,
+  stepPercent,
+  stepWords,
+  stuckMinutes,
+  wholePercent,
+} from './progress';
 
 const now = Date.parse('2026-12-01T10:03:00Z');
 const started = '2026-12-01T10:00:00Z';
@@ -87,5 +98,37 @@ describe('pickProgress / logTail / hasPhase', () => {
     expect(hasPhase({ phase: 'loading' })).toBe(true);
     expect(hasPhase({ phase: 'error' })).toBe(false);
     expect(hasPhase({})).toBe(false);
+  });
+});
+
+describe('engine step', () => {
+  const eng = { phase: 'loading' as const, phase_started_at: '2026-12-01T10:00:00Z' };
+  it('words the step and its counter', () => {
+    expect(stepWords({ step: 'weights', step_done: 127, step_total: 282 })).toBe('Loading weights 127/282');
+    expect(stepWords({ step: 'cuda_graphs', step_done: 30, step_total: 67 })).toBe('Capturing CUDA graphs 30/67');
+    expect(stepWords({ step: 'compile' })).toBe('Compiling the model');
+    expect(stepWords({})).toBeNull();
+    expect(stepPercent({ step_done: 127, step_total: 282 })).toBe(45);
+    expect(stepPercent({ step: 'compile' } as never)).toBeNull();
+  });
+  it('the engine step carries the counter, a bar and the step name otherwise with elapsed time', () => {
+    const counted = loadSteps({ ...eng, step: 'weights', step_done: 127, step_total: 282 }, now)![1];
+    expect(counted.detail).toBe('Loading weights 127/282');
+    expect(counted.percent).toBe(45);
+    const named = loadSteps({ ...eng, phase_started_at: '2026-12-01T10:02:15Z', step: 'compile' }, now)![1];
+    expect(named.detail).toBe('Compiling the model · 45 s');
+    expect(named.percent).toBeNull();
+    expect(phaseWords({ ...eng, step: 'compile' })).toBe('Compiling the model');
+  });
+  it('warns after five silent minutes, from the last output else from the phase start', () => {
+    const at = (iso: string) => Date.parse(iso);
+    expect(stuckMinutes({ ...eng, last_output_at: '2026-12-01T10:00:00Z' }, at('2026-12-01T10:04:59Z'))).toBeNull();
+    expect(stuckMinutes({ ...eng, last_output_at: '2026-12-01T10:00:00Z' }, at('2026-12-01T10:07:30Z'))).toBe(7);
+    expect(stuckMinutes(eng, at('2026-12-01T10:09:00Z'))).toBe(9);
+    expect(stuckMinutes({ phase: 'loading' }, at('2026-12-01T10:09:00Z'))).toBeNull();
+    expect(stuckMinutes({ ...eng, phase: 'downloading' }, at('2026-12-01T10:30:00Z'))).toBeNull();
+    const warned = loadSteps({ ...eng, last_output_at: '2026-12-01T09:50:00Z' }, now)![1];
+    expect(warned.warning).toBe('No progress for 13 min — may be stuck');
+    expect(loadSteps({ ...eng, last_output_at: '2026-12-01T10:02:30Z' }, now)![1].warning).toBeNull();
   });
 });

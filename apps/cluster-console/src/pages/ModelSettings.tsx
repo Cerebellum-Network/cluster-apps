@@ -30,7 +30,10 @@ import {
 } from '~/modelControl/overrides';
 import { SettingsForm } from '~/modelControl/SettingsForm';
 import { describeError, phaseOf, revertBody } from '~/modelControl/task';
-import { TaskPanel } from '~/modelControl/TaskPanel';
+import { StepsStrip, TaskPanel } from '~/modelControl/TaskPanel';
+import { EngineLog } from '~/modelControl/EngineLog';
+import { loadSteps } from '~/modelControl/progress';
+import { useNow } from '~/modelControl/useNow';
 import { useTask } from '~/modelControl/useTask';
 
 const STATE_TONE: Record<string, Tone> = {
@@ -97,7 +100,8 @@ function Editor({
   const initialDevices = useMemo(() => s.device_ids ?? [], [s]);
 
   const [devices, setDevices] = useState<string[]>(initialDevices);
-  const [values, setValues] = useState<FieldValues>(() => running ?? fieldsFromOverrides(null));
+  // Only the fields the user edited; every other field reads empty and keeps what runs.
+  const [fieldEdits, setFieldEdits] = useState<FieldValues>({});
   const [advanced, setAdvanced] = useState(() => {
     const e = extraFromOverrides(s.overrides);
     return Object.keys(e).length > 0 ? JSON.stringify(e, null, 2) : '';
@@ -107,7 +111,11 @@ function Editor({
   const [error, setError] = useState<{ title: string; detail?: string } | null>(null);
 
   const vllm = isVllm(s.overrides, s.max_model_len);
-  const fieldErrors = validateFields(values);
+  const values = useMemo<FieldValues>(
+    () => ({ ...(running ?? fieldsFromOverrides(null)), ...fieldEdits }),
+    [running, fieldEdits],
+  );
+  const fieldErrors = validateFields(fieldEdits);
   const adv = parseAdvanced(advanced);
   const next = adv.ok ? buildOverrides(values, adv.value) : null;
   const plan = next
@@ -125,7 +133,7 @@ function Editor({
 
   const discard = () => {
     setDevices(initialDevices);
-    setValues(running ?? fieldsFromOverrides(null));
+    setFieldEdits({});
     const e = extraFromOverrides(s.overrides);
     setAdvanced(Object.keys(e).length > 0 ? JSON.stringify(e, null, 2) : '');
     setError(null);
@@ -168,8 +176,8 @@ function Editor({
           />
         </Box>
         <SettingsForm
-          values={values}
-          onValues={setValues}
+          values={fieldEdits}
+          onValues={setFieldEdits}
           running={running}
           runningText={runningText}
           vllm={vllm}
@@ -265,6 +273,23 @@ function Editor({
   );
 }
 
+/** The model is loading (a restart, a load from elsewhere) and no reload of ours is: what the node says it is doing. */
+function LoadingNow({ s }: { s: Settings }) {
+  const now = useNow(true);
+  const steps = loadSteps(s, now);
+  if (!steps) return null;
+  return (
+    <Panel
+      title="Loading"
+      subtitle="What the node reports. This page reads it again every 10 seconds."
+      actions={<Pill tone="primary">Loading</Pill>}
+    >
+      <StepsStrip steps={steps} />
+      <EngineLog p={s} />
+    </Panel>
+  );
+}
+
 function Change({ label, from, to }: { label: string; from: string; to: string }) {
   return (
     <Box
@@ -300,8 +325,12 @@ export function ModelSettings() {
   const ref = useMemo(() => ({ bucket, name, version }), [bucket, name, version]);
   const { api } = useSession();
   const navigate = useNavigate();
-  const sv = useView<Settings>(settingsPath(nodeId, ref), undefined, 0);
+  // Read again every 10 s while the model loads, so the engine's step moves on this page.
+  const [loadingNow, setLoadingNow] = useState(false);
+  const sv = useView<Settings>(settingsPath(nodeId, ref), undefined, loadingNow ? 10_000 : 0);
   const s = sv.data;
+  const isLoadingNow = s?.phase === 'loading' || s?.phase === 'downloading';
+  useEffect(() => setLoadingNow(isLoadingNow), [isLoadingNow]);
   // The settings carry only the node id; its host is in the nodes view.
   const nodes = useView<NodesView>('/nodes', undefined, 0);
   const nodeName = nodeLabel(nodeId, nodes.data?.items.find((n) => n.id === nodeId)?.host);
@@ -428,6 +457,7 @@ export function ModelSettings() {
               onEdit={() => editorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
             />
           )}
+          {!state.task && isLoadingNow && <LoadingNow s={s} />}
           {sv.error && <ErrorNote error={describeError(sv.error, false)} />}
           <Editor
             key={editorKey}

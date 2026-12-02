@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { CloudHost } from '~/api/cloud';
 
 import type { NodeRow } from './inferenceNodes';
-import { hostNode, providerRows } from './providerRows';
+import { hostGroup, hostNode, providerRows } from './providerRows';
 
 const host = (over: Partial<CloudHost>): CloudHost =>
   ({
@@ -38,14 +38,86 @@ describe('providerRows', () => {
     expect(rows.map((r) => r.joined)).toEqual([false]);
   });
 
-  it('merges operators, newest first, with unique keys for the same host id', () => {
+  it('merges operators, with unique keys for the same host id', () => {
     const rows = providerRows(
       [
-        { operator: 'b', host: host({ created_at: '2026-12-02T09:00:00Z' }) },
-        { operator: 'a', host: host({ created_at: '2026-12-02T11:00:00Z' }) },
+        { operator: 'b', host: host({}) },
+        { operator: 'a', host: host({}) },
       ],
       [],
     );
     expect(rows.map((r) => r.key)).toEqual(['a/h1', 'b/h1']);
+  });
+
+  it('sorts up, starting, stopped, down; by name within a group', () => {
+    const inst = (state: 'ready' | 'loading') => ({
+      key: '1338/m/v1',
+      name: 'm',
+      bucket: '1338',
+      version: 'v1',
+      status: state,
+      load: { phase: state },
+      gpuIds: ['0'],
+      ambiguous: false,
+    });
+    const nodes: NodeRow[] = [
+      { ...node('n-up'), instances: [inst('ready')] },
+      { ...node('n-down'), up: false },
+    ];
+    const rows = providerRows(
+      [
+        { operator: 'a', host: host({ id: 'd', name: 'zdown', node_id: 'n-down', status: 'running' }) },
+        { operator: 'a', host: host({ id: 's', name: 'astopped', status: 'stopped' }) },
+        { operator: 'a', host: host({ id: 'b', name: 'booting', status: 'provisioning' }) },
+        { operator: 'a', host: host({ id: 'u2', name: 'b-up', node_id: 'n-up', status: 'running' }) },
+        { operator: 'a', host: host({ id: 'u1', name: 'a-up', node_id: 'n-up', status: 'running' }) },
+      ],
+      nodes,
+    );
+    expect(rows.map((r) => r.host.id)).toEqual(['u1', 'u2', 'b', 's', 'd']);
+    expect(rows.map(hostGroup)).toEqual([0, 0, 1, 2, 3]);
+  });
+
+  it('a host whose node has joined and is up is running, whatever the cloud still says', () => {
+    for (const status of ['provisioning', 'booting'] as const) {
+      const [r] = providerRows([{ operator: 'a', host: host({ node_id: 'n1', status }) }], [node('n1')]);
+      expect(r.host.status).toBe('running');
+    }
+    const [down] = providerRows(
+      [{ operator: 'a', host: host({ node_id: 'n1', status: 'provisioning' }) }],
+      [{ ...node('n1'), up: false }],
+    );
+    expect(down.host.status).toBe('provisioning');
+    const [alone] = providerRows([{ operator: 'a', host: host({ node_id: 'n1', status: 'provisioning' }) }], null);
+    expect(alone.host.status).toBe('provisioning');
+  });
+
+  it('a stopping or stopped host does not show its model as ready', () => {
+    const inst = {
+      key: '1338/m/v1',
+      name: 'm',
+      bucket: '1338',
+      version: 'v1',
+      status: 'ready',
+      load: { phase: 'ready' as const },
+      gpuIds: ['0'],
+      ambiguous: false,
+    };
+    const n: NodeRow = { ...node('n1'), instances: [inst] };
+    const states = (status: CloudHost['status']) =>
+      providerRows([{ operator: 'a', host: host({ node_id: 'n1', status }) }], [n])[0].node.instances[0].stale;
+    expect(states('stopping')).toBe('stopping');
+    expect(states('stopped')).toBe('stopped');
+    expect(states('running')).toBeUndefined();
+  });
+
+  it('a host being removed keeps its last known run time and cost', () => {
+    const last = host({ status: 'stopped', ran_minutes: 94, total_cost: 21.6 });
+    const gone = host({ status: 'stopping', ran_minutes: 0, total_cost: 0 });
+    const [r] = providerRows([{ operator: 'a', host: gone, removing: last }], null);
+    expect(r.removing).toBe(last);
+    expect(r.host.ran_minutes).toBe(94);
+    expect(r.host.total_cost).toBe(21.6);
+    expect(hostGroup(r)).toBe(2);
   });
 });
