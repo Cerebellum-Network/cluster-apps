@@ -9,22 +9,21 @@ import { useAccount } from '~/hooks';
 import { PageHeader, Section, ComingSoon } from '~/components';
 import { text } from '~/theme/tokens';
 import { useStatements, useBalance, useProfile, usePayments, useEnsureRegistered } from '~/billing/useBilling';
-import { paymentsToCsv } from '~/billing/model';
 import { money, usdBalance, brandName, runway } from '~/billing/format';
 import { normalizeAccount, newIdempotencyKey, toCents } from '~/billing/api';
 import { cardReturnStatus, readCardBefore, readCheckoutAmount } from '~/billing/checkout';
 import { isBillingConfigured } from '~/billing/billingConfig';
 import { ComputeProvider } from '~/compute/ComputeProvider';
 import { BillingPayments } from './BillingPayments';
-import { BillingHistory } from './BillingHistory';
 import { BillingMonths } from './BillingMonths';
+import { BillingTransactions } from './BillingTransactions';
 import { ReplaceCardDialog } from './ReplaceCardDialog';
 
 /**
  * Billing — one page (mockup board dv_13_bill): balance, plan and payment method
  * on top (the balance once, never per month), then the months, the open one
- * expanded with Used, Charged and Top-ups and what was used, then Payments.
- * Data: payment-service (account, balance, statements, payments) and, for the
+ * expanded with Used, Charged and Top-ups and what was used, then Transactions.
+ * Data: payment-service (account, balance, statements, payments, transactions) and, for the
  * live "Used", the inference and compute gateways' meters (BillingMonths).
  */
 const Billing = () => {
@@ -133,20 +132,6 @@ const Billing = () => {
     bal != null && bal > 0 && runwayDays != null && runwayDays >= 0
       ? `${runway(runwayDays, 1).text} at this month’s use`
       : null;
-
-  const downloadCsv = () => {
-    const blob = new Blob([paymentsToCsv(payments.data)], { type: 'text/csv;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'payments.csv';
-    document.body.appendChild(a);
-    a.click();
-    setTimeout(() => {
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-    }, 100);
-  };
 
   const card = profile.data?.card ?? null;
   // The new card shows only once the PSP webhook lands: "saving" until the profile has it.
@@ -289,30 +274,8 @@ const Billing = () => {
         <BillingMonths statements={statements} payments={payments.data} />
       </ComputeProvider>
 
-      {/* Payments — every payment, with a CSV export. Becomes Transactions
-          (top-ups and charges, from payment-service) once that route ships. */}
-      <Section
-        title="Payments"
-        actions={
-          <>
-            <Button
-              variant="outlined"
-              color="secondary"
-              size="small"
-              onClick={downloadCsv}
-              disabled={!payments.data?.length}
-            >
-              Download CSV
-            </Button>
-            <Button variant="outlined" color="secondary" size="small" disabled>
-              PDF
-            </Button>
-            <ComingSoon />
-          </>
-        }
-      >
-        <BillingHistory payments={payments.data} loading={payments.loading} />
-      </Section>
+      {/* Transactions: top-ups and charges, from payment-service's /transactions. */}
+      <BillingTransactions />
     </Stack>
   );
 };

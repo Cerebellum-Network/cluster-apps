@@ -8,7 +8,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useAccount } from '~/hooks';
 import { useSession } from '~/wallet/session';
-import { paymentApi, normalizeAccount, type Account, type Payment, type PaymentApi, type Statement } from './api';
+import {
+  paymentApi,
+  normalizeAccount,
+  type Account,
+  type Payment,
+  type PaymentApi,
+  type Statement,
+  type TransactionType,
+} from './api';
 import { billingConfig } from './billingConfig';
 import { shouldRegister } from './register';
 
@@ -27,8 +35,12 @@ export function usePaymentApi(): PaymentApi {
   return useMemo(() => paymentApi(delegation), [delegation]);
 }
 
-/** Run `load(api, account)` whenever the account or the wallet changes, plus on `reload()`. */
-function useAccountResource<T>(load: (api: PaymentApi, account: string) => Promise<T>): Loadable<T> {
+/**
+ * Run `load(api, account)` whenever the account or the wallet changes, plus on
+ * `reload()`; `key` names what else `load` reads (a filter, a cursor), so a new
+ * key loads again.
+ */
+function useAccountResource<T>(load: (api: PaymentApi, account: string) => Promise<T>, key = ''): Loadable<T> {
   const account = useAccount();
   const pubkey = account.account ? normalizeAccount(account.account) : null;
   const api = usePaymentApi();
@@ -66,9 +78,9 @@ function useAccountResource<T>(load: (api: PaymentApi, account: string) => Promi
     return () => {
       cancelled = true;
     };
-    // `load` is a stable module function; pubkey + api + tick drive refetch.
+    // `load` is a module function or reads only what `key` names; pubkey + api + key + tick drive refetch.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pubkey, api, tick]);
+  }, [pubkey, api, tick, key]);
 
   return { data, loading, error, settled: !!pubkey && loadedFor === pubkey && !loading, reload };
 }
@@ -123,3 +135,32 @@ export function useEnsureRegistered(profile: Loadable<Account | null>, onRegiste
 
 /** The account's payments and credits, newest first. */
 export const usePayments = (): Loadable<Payment[]> => useAccountResource(loadPayments);
+
+/**
+ * Top-ups and charges a page at a time (the service's 50), newest first, by
+ * `type` (all when null). The service pages forward by cursor, so the pages
+ * already seen keep their cursors for Previous; a new filter starts again.
+ */
+export function useTransactions(type: TransactionType | null) {
+  const [cursors, setCursors] = useState<{ type: TransactionType | null; stack: (string | undefined)[] }>({
+    type,
+    stack: [undefined],
+  });
+  // A new filter starts at its first page.
+  const stack = cursors.type === type ? cursors.stack : [undefined];
+  const cursor = stack[stack.length - 1];
+  const page = useAccountResource(
+    (api, a) => api.transactions(a, type ?? undefined, cursor),
+    `${type ?? 'all'}|${cursor ?? ''}`,
+  );
+  const next = page.data?.next_cursor ?? null;
+  return {
+    page,
+    /** 0-based. */
+    index: stack.length - 1,
+    hasNext: !page.loading && !!next,
+    hasPrevious: stack.length > 1,
+    next: () => next && setCursors({ type, stack: [...stack, next] }),
+    previous: () => stack.length > 1 && setCursors({ type, stack: stack.slice(0, -1) }),
+  };
+}

@@ -101,6 +101,36 @@ export interface Statement {
   csv_url: string | null;
 }
 
+export type TransactionType = 'topup' | 'charge';
+
+/**
+ * One line of GET /v1/accounts/{pk}/transactions, newest first. A top-up is a
+ * payment that succeeded; a charge is one balance reading in which the chain
+ * took something from the deposit. `usd_cents` is positive for both: `type`
+ * says the direction. A charge's `usd_cents` comes off the service's top-ups at
+ * the price paid, its `direct_planck` off CERE deposited directly.
+ */
+export interface Transaction {
+  type: TransactionType;
+  at: string;
+  usd_cents: number;
+  /** Charge only: CERE taken from the direct deposit, in planck. */
+  direct_planck?: string;
+  /** Charge only: where the period the charge covers starts (`at` is where it ends). */
+  period_start?: string;
+  /** Top-up only. */
+  payment_id?: string;
+  /** Top-up only, while the paying card is still the saved one. */
+  card_last4?: string;
+  /** Top-up only: the payment's status. */
+  status?: string;
+}
+
+export interface TransactionPage {
+  transactions: Transaction[];
+  next_cursor: string | null;
+}
+
 export class ApiError extends Error {
   readonly status: number;
   /** payment-service's stable error code (`card_declined`, `not_registered`, …); null when absent. */
@@ -195,6 +225,8 @@ export const toCents = (usd: number): number => Math.round(usd * 100);
 // ── payment-service ───────────────────────────────────────────────────────
 /** How many payments the console reads at most (the service pages at PAYMENTS_PAGE_SIZE). */
 export const PAYMENTS_CAP = 500;
+/** How many transactions the CSV takes at most (the service keeps 12 months). */
+export const TRANSACTIONS_CAP = 5000;
 
 /**
  * payment-service, authorized as the connected wallet. Checkout's return URLs
@@ -249,6 +281,40 @@ export function paymentApi(auth: BillingAuth | null, base = config.paymentUrl) {
         if (e instanceof ApiError && e.status === 404) return e.code === 'not_registered' ? [] : null;
         throw e;
       }
+    },
+    /**
+     * One page of top-ups and charges, newest first (50 a page; the service
+     * covers the last 12 months). `type` filters; `cursor` is the previous
+     * page's `next_cursor`. No page for an account not registered yet; null
+     * when the service doesn't serve transactions yet (404 on the route).
+     */
+    transactions: async (a: string, type?: TransactionType, cursor?: string): Promise<TransactionPage | null> => {
+      const q = new URLSearchParams();
+      if (type) q.set('type', type);
+      if (cursor) q.set('cursor', cursor);
+      const qs = q.toString();
+      try {
+        return await call<TransactionPage>(`${acct(a)}/transactions${qs ? `?${qs}` : ''}`, undefined, auth);
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 404)
+          return e.code === 'not_registered' ? { transactions: [], next_cursor: null } : null;
+        throw e;
+      }
+    },
+    /** Every page of top-ups and charges for `type`, newest first, up to `cap` (for the CSV). */
+    allTransactions: async (a: string, type?: TransactionType, cap = TRANSACTIONS_CAP): Promise<Transaction[]> => {
+      const out: Transaction[] = [];
+      let cursor: string | undefined;
+      do {
+        const page = await call<TransactionPage>(
+          `${acct(a)}/transactions?${new URLSearchParams({ ...(type ? { type } : {}), ...(cursor ? { cursor } : {}) })}`,
+          undefined,
+          auth,
+        );
+        out.push(...page.transactions);
+        cursor = page.transactions.length > 0 ? (page.next_cursor ?? undefined) : undefined;
+      } while (cursor && out.length < cap);
+      return out.slice(0, cap);
     },
     /** Payments and credits, newest first, up to `cap`. */
     payments: async (a: string, cap = PAYMENTS_CAP): Promise<Payment[]> => {

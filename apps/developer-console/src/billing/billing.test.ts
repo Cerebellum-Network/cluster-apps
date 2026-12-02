@@ -1,8 +1,8 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 
 import { usd, usdBalance, money, signedMoney, monthLabel, brandName, runway } from './format';
-import { paymentStatus, paymentsToCsv, topupNote } from './model';
-import type { Payment } from './api';
+import { paymentStatus, topupNote, transactionRow, transactionsToCsv } from './model';
+import type { Payment, Transaction } from './api';
 import { ApiError, isUnconfirmed, paymentApi, toCents, type BillingAuth, type CardSummary } from './api';
 import { cardReturnStatus, cardSignature } from './checkout';
 import { shouldRegister } from './register';
@@ -88,11 +88,62 @@ describe('payment rows', () => {
     expect(paymentStatus(pay({ status: 'checkout_open' })).label).toBe('Awaiting payment');
     expect(paymentStatus(pay({ status: 'created', funding_status: null })).label).toBe('Not completed');
   });
+});
 
-  it('CSV: one row per payment, amounts in dollars, quoted when needed', () => {
-    const csv = paymentsToCsv([pay({ id: 'x', failure: 'a, b' })]).split('\n');
-    expect(csv[0]).toBe('Date,Type,Amount (USD),Status,Payment status,Deposit status,Failure,Payment ID');
-    expect(csv[1]).toBe('2026-11-05T00:00:00Z,Top-up,10.00,Added,succeeded,finalized,"a, b",x');
+describe('transactions (board dv_13_bill)', () => {
+  const topup: Transaction = {
+    type: 'topup',
+    at: '2026-12-01T09:12:00Z',
+    usd_cents: 1000,
+    payment_id: 'p1',
+    card_last4: '4242',
+    status: 'succeeded',
+  };
+  const charge: Transaction = {
+    type: 'charge',
+    at: '2026-12-02T11:40:00Z',
+    period_start: '2026-12-02T11:20:00Z',
+    usd_cents: 42,
+    direct_planck: '0',
+  };
+
+  it('a top-up: money in, the card, UTC time', () => {
+    expect(transactionRow(topup)).toEqual({
+      key: 'p1',
+      when: 'Dec 1, 09:12',
+      label: 'Top-up',
+      tone: 'success',
+      amount: '+$10.00',
+      credit: true,
+      details: 'Card •••• 4242',
+    });
+    expect(transactionRow({ ...topup, card_last4: undefined, status: 'refunded' }).details).toBe(
+      'Card top-up · refunded',
+    );
+  });
+
+  it('a charge: money out over its period; one only on direct CERE is shown in CERE', () => {
+    expect(transactionRow(charge)).toMatchObject({
+      when: 'Dec 2, 11:40',
+      label: 'Charge',
+      amount: '−$0.42',
+      credit: false,
+      details: 'Usage 11:20–11:40',
+    });
+    expect(transactionRow({ ...charge, period_start: '2026-12-01T23:50:00Z' }).details).toBe(
+      'Usage Dec 1 23:50 – Dec 2 11:40',
+    );
+    const cere = transactionRow({ ...charge, usd_cents: 0, direct_planck: '125000000000' });
+    expect(cere.amount).toBe('−12.5 CERE');
+    expect(cere.details).toBe('Usage 11:20–11:40 · from CERE deposited directly');
+    expect(transactionRow({ ...charge, direct_planck: '10000000000' }).details).toBe('Usage 11:20–11:40 · and 1 CERE');
+  });
+
+  it('CSV: signed dollars, a charge negative, quoted when needed', () => {
+    const csv = transactionsToCsv([topup, { ...charge, direct_planck: '10000000000' }]).split('\n');
+    expect(csv[0]).toBe('Date (UTC),Type,Amount (USD),CERE deposited directly,Period start,Card,Status,Payment ID');
+    expect(csv[1]).toBe('2026-12-01T09:12:00Z,Top-up,10.00,,,4242,succeeded,p1');
+    expect(csv[2]).toBe('2026-12-02T11:40:00Z,Charge,-0.42,-1,2026-12-02T11:20:00Z,,,');
   });
 });
 
@@ -191,6 +242,33 @@ describe('payment-service client', () => {
     expect(await paymentApi(auth(), BASE).statements(ACCT)).toBeNull();
     respond([503, { error: { code: 'unavailable', message: 'down' } }]);
     await expect(paymentApi(auth(), BASE).statements(ACCT)).rejects.toMatchObject({ status: 503 });
+  });
+
+  it('transactions: a page by type and cursor; none before registration; null when the route is missing', async () => {
+    const page = { transactions: [{ type: 'charge', at: '2026-12-02T11:40:00Z', usd_cents: 42 }], next_cursor: 'c2' };
+    respond([200, page]);
+    expect(await paymentApi(auth(), BASE).transactions(ACCT, 'charge', 'c1')).toEqual(page);
+    expect(seen[0].url).toBe(`${BASE}/v1/accounts/${ACCT}/transactions?type=charge&cursor=c1`);
+    respond([200, page]);
+    await paymentApi(auth(), BASE).transactions(ACCT);
+    expect(seen[0].url).toBe(`${BASE}/v1/accounts/${ACCT}/transactions`);
+    respond([404, { error: { code: 'not_registered', message: 'account is not registered' } }]);
+    expect(await paymentApi(auth(), BASE).transactions(ACCT)).toEqual({ transactions: [], next_cursor: null });
+    respond([404, { error: { code: 'not_found', message: 'Not Found' } }]);
+    expect(await paymentApi(auth(), BASE).transactions(ACCT)).toBeNull();
+  });
+
+  it('allTransactions follows the cursor to the last page, up to the cap', async () => {
+    const t = (n: number) => ({ type: 'charge', at: `2026-12-0${n}T00:00:00Z`, usd_cents: n });
+    respond(
+      [200, { transactions: [t(3), t(2)], next_cursor: 'c2' }],
+      [200, { transactions: [t(1)], next_cursor: null }],
+    );
+    expect((await paymentApi(auth(), BASE).allTransactions(ACCT, 'charge')).map((x) => x.usd_cents)).toEqual([3, 2, 1]);
+    expect(seen.map((x) => x.url)).toEqual([
+      `${BASE}/v1/accounts/${ACCT}/transactions?type=charge`,
+      `${BASE}/v1/accounts/${ACCT}/transactions?type=charge&cursor=c2`,
+    ]);
   });
 
   it('not_registered is a null account and a null balance; any other 404 is an error', async () => {
