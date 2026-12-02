@@ -4,6 +4,7 @@ import { ApiError, ConsoleApi } from '~/api/client';
 import type { SessionInfo } from '~/api/types';
 import { config } from '~/config';
 
+import { normalizeSession } from './role';
 import { clearAllOperatorStored, clearStored, loadStored, saveStored } from './storage';
 
 /**
@@ -28,8 +29,6 @@ const SessionContext = createContext<Session | null>(null);
 export const describeError = (e: unknown): string => {
   if (e instanceof ApiError) {
     switch (e.code) {
-      case 'no_role':
-        return 'This wallet has no role in this cluster: it is not the cluster manager on the blockchain, and it provides none of its nodes.';
       case 'blockchain_unavailable':
         return `The console backend could not read roles from the blockchain: ${e.message}`;
       default:
@@ -59,7 +58,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     let live = true;
     api
       .get<SessionInfo>('/session')
-      .then((s) => live && setInfo(s))
+      .then((s) => live && setInfo(normalizeSession(s)))
       .catch((e) => {
         if (!live) return;
         drop();
@@ -88,7 +87,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         tokenRef.current = s.session ?? null;
         if (s.session) saveStored({ token: s.session, account: s.account, expiresAt: s.expires_at });
         setError(null);
-        setInfo({ ...s, session: undefined });
+        setInfo({ ...normalizeSession(s), session: undefined });
       },
       signOut: () => {
         drop();

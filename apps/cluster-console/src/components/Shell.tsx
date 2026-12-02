@@ -3,11 +3,23 @@ import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { Box, Logo, Stack, Typography } from '@cluster-apps/ui';
 import { Button, Menu, MenuItem, Tooltip } from '@mui/material';
 
-import type { ChainSnapshot } from '~/api/types';
+import type { ChainSnapshot, ProviderMembership } from '~/api/types';
 import { shortKey } from '~/format';
 import { useView } from '~/hooks/useView';
 import { nodeCounts } from '~/pages/nodeModel';
-import { areaOf, homeOf, loadRole, providersOf, roleAreas, saveRole, type Area } from '~/session/role';
+import {
+  activeProvider,
+  areaOf,
+  homeOf,
+  loadProvider,
+  loadRole,
+  roleAreas,
+  saveProvider,
+  saveRole,
+  selectableProviders,
+  showProviderSelector,
+  type Area,
+} from '~/session/role';
 import { useSession } from '~/session/SessionProvider';
 
 import { color, hairline } from './ui';
@@ -36,6 +48,8 @@ const SERVICES: NavItem[] = [
 /** What the Provider pages tell the shell: how many nodes the sidebar header counts. */
 export interface ShellContext {
   setNodeCount: (n: number) => void;
+  /** The provider the Provider pages show (null before the session lists one). */
+  provider: ProviderMembership | null;
 }
 
 /** The Provider area's menu; what is not built yet is greyed with a "later" tag. */
@@ -205,13 +219,91 @@ function RoleSwitch({ active, providers }: { active: Area; providers: number }) 
   );
 }
 
+/** Provider ▾ at the top of the Provider sidebar, like the canvas's cluster selector: shown for a wallet acting for several providers. */
+function ProviderSelect({
+  providers,
+  active,
+  onPick,
+}: {
+  providers: ProviderMembership[];
+  active: ProviderMembership | null;
+  onPick: (account: string) => void;
+}) {
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const count = (p: ProviderMembership) =>
+    `${p.operators.length} ${p.operators.length === 1 ? 'operator' : 'operators'}`;
+  return (
+    <>
+      <Box
+        component="button"
+        type="button"
+        aria-haspopup="listbox"
+        aria-expanded={!!anchor}
+        aria-label="Provider"
+        onClick={(e: React.MouseEvent<HTMLElement>) => setAnchor(e.currentTarget)}
+        sx={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 0.75,
+          width: '100%',
+          padding: '8px 10px',
+          border: `1px solid ${color.border}`,
+          borderRadius: '8px',
+          backgroundColor: color.surface,
+          font: 'inherit',
+          color: 'inherit',
+          textAlign: 'left',
+          cursor: 'pointer',
+        }}
+      >
+        <Box sx={{ minWidth: 0 }}>
+          <Typography sx={{ fontSize: 13, fontWeight: 600 }}>{active?.name ?? 'Provider'}</Typography>
+          <Typography sx={{ fontSize: 11.5, color: color.textSecondary }}>{active ? count(active) : ''}</Typography>
+        </Box>
+        <Box component="span" aria-hidden sx={{ fontSize: 11, color: color.textSecondary }}>
+          ▾
+        </Box>
+      </Box>
+      <Menu
+        anchorEl={anchor}
+        open={!!anchor}
+        onClose={() => setAnchor(null)}
+        slotProps={{ paper: { sx: { width: 240 } } }}
+      >
+        {providers.map((p) => (
+          <MenuItem
+            key={p.account}
+            role="option"
+            aria-selected={p.account === active?.account}
+            selected={p.account === active?.account}
+            onClick={() => {
+              setAnchor(null);
+              onPick(p.account);
+            }}
+            sx={{ flexDirection: 'column', alignItems: 'flex-start', whiteSpace: 'normal' }}
+          >
+            <Typography sx={{ fontSize: 13, fontWeight: 600 }}>
+              {p.name}
+              {p.account === active?.account ? ' ✓' : ''}
+            </Typography>
+            <Typography sx={{ fontSize: 11.5, color: color.textSecondary }}>{count(p)}</Typography>
+          </MenuItem>
+        ))}
+      </Menu>
+    </>
+  );
+}
+
 export function Shell() {
   const { info, signOut } = useSession();
   const { pathname } = useLocation();
   const areas = roleAreas(info, loadRole());
   const area = areaOf(pathname);
   const byConfig = areas.manager && info?.manager_source === 'backend_config';
-  const providers = providersOf(info);
+  const selectable = selectableProviders(info);
+  const [remembered, setRemembered] = useState<string | null>(() => loadProvider());
+  const provider = activeProvider(info, remembered);
   const [nodeCount, setNodeCount] = useState<number | null>(null);
   return (
     <Box sx={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', backgroundColor: color.page }}>
@@ -235,7 +327,7 @@ export function Shell() {
           </Typography>
         </Logo>
         <Stack direction="row" spacing={2} alignItems="center">
-          {areas.switcher && <RoleSwitch active={area} providers={providers.length} />}
+          {areas.switcher && <RoleSwitch active={area} providers={selectable.length} />}
           <Tooltip
             title={
               byConfig
@@ -281,6 +373,16 @@ export function Shell() {
             </>
           ) : (
             <>
+              {showProviderSelector(info) && (
+                <ProviderSelect
+                  providers={selectable}
+                  active={provider}
+                  onPick={(account) => {
+                    saveProvider(account);
+                    setRemembered(account);
+                  }}
+                />
+              )}
               <Box sx={{ padding: '8px 12px' }}>
                 <Typography sx={{ fontSize: 14, fontWeight: 700 }}>My nodes</Typography>
                 {nodeCount !== null && (
@@ -306,14 +408,14 @@ export function Shell() {
                   color: color.textSecondary,
                 }}
               >
-                Signing as: {providers.map((p) => p.name).join(', ')}
+                Signing as: {provider?.name ?? 'You'}
               </Typography>
             </>
           )}
         </Box>
         <Box component="main" sx={{ flex: 1, minWidth: 0, padding: { xs: '20px 16px 32px', md: '26px 32px 40px' } }}>
           <Box sx={{ maxWidth: 1440, margin: '0 auto' }}>
-            <Outlet context={{ setNodeCount } satisfies ShellContext} />
+            <Outlet context={{ setNodeCount, provider } satisfies ShellContext} />
           </Box>
         </Box>
       </Box>

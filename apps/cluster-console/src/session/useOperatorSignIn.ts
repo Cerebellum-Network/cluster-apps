@@ -2,7 +2,7 @@ import { useCallback, useRef, useState } from 'react';
 import { useWalletConnect, type ConnectedWallet } from '@cef-ai/wallet-react';
 
 import { isNotMember, type Operator } from '~/api/operators';
-import { needsClick, signIn, walletMessage } from '~/api/signIn';
+import { needsClick, signOperator, walletMessage } from '~/api/signIn';
 import { config } from '~/config';
 
 import { describeError } from './SessionProvider';
@@ -20,8 +20,9 @@ export interface OperatorSignInState {
 }
 
 /**
- * Signs the SSCP wallet in to one Inference Operator: the operator's challenge,
- * signed as for the console, answered with a token kept per operator. Mounted by
+ * "Sign in again" on one Inference Operator: the sign-once flow for that
+ * operator alone (one wallet signature over its challenge, plus the session
+ * key's proof), answered with a token kept per operator. Mounted by
  * the Provider page only (one wallet connection for all its operators), so no
  * other page loads the wallet.
  */
@@ -40,22 +41,33 @@ export function useOperatorSignIn(onSignedIn: (op: Operator) => void) {
       [id]: { ...(all[id] ?? EMPTY), ...s },
     }));
 
+  /** With the popup transport the wallet window stays open until the wallet session ends: see `useWalletSignIn`. */
+  const closeWallet = useCallback(async () => {
+    try {
+      if (w.ceremonySurface() === 'popup') await w.logout();
+    } catch {
+      // Nothing to close.
+    }
+  }, [w]);
+
   const sign = useCallback(
     async (op: Operator, cw: ConnectedWallet) => {
       pending.current[op.id] = cw;
       set(op.id, { busy: true, needsClick: false, error: null, notMemberKey: null });
       try {
-        const s = await signIn(operatorSessions.api(op), normalize(cw.publicKeyHex), cw.signer);
+        const s = await signOperator(operatorSessions.api(op), normalize(cw.publicKeyHex), cw.signer);
         delete pending.current[op.id];
         operatorSessions.adopt(op.id, s);
         set(op.id, { busy: false });
         onSignedIn(op);
+        await closeWallet();
       } catch (e) {
         if (needsClick(e)) {
           set(op.id, { busy: false, needsClick: true });
           return;
         }
         delete pending.current[op.id];
+        await closeWallet();
         if (isNotMember(e)) {
           set(op.id, { busy: false, notMemberKey: normalize(cw.publicKeyHex) });
           return;
@@ -64,7 +76,7 @@ export function useOperatorSignIn(onSignedIn: (op: Operator) => void) {
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [onSignedIn],
+    [onSignedIn, closeWallet],
   );
 
   /** The "Sign in" button: connect the wallet if needed, then sign this operator's challenge. */

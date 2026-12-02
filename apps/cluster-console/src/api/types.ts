@@ -20,9 +20,22 @@ export interface Cluster {
 
 export type Role = 'manager' | 'provider';
 
-export interface ProviderMembership {
+/** An Inference Operator admitted by the cluster team, as `GET /operators` lists it. */
+export interface PublicOperator {
   id: string;
   name: string;
+  url: string;
+  provider_account?: string;
+  provider_name?: string;
+}
+
+/** A provider the wallet acts for: itself (`self`) or a team account it is a proxy of. */
+export interface ProviderMembership {
+  /** The provider's chain account (hex public key). */
+  account: string;
+  name: string;
+  /** The wallet itself, as its own provider. */
+  self?: boolean;
   operators: { id: string; name: string; url: string }[];
 }
 

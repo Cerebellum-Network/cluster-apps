@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { Box, Logo, Stack, Typography } from '@cluster-apps/ui';
 import { Button, CircularProgress } from '@mui/material';
@@ -9,8 +8,8 @@ import { useSession } from '~/session/SessionProvider';
 import { useWalletSignIn, type SignInPhase } from '~/session/useWalletSignIn';
 
 /**
- * Sign-in in one step: one button connects the SSCP wallet and signs the
- * console backend's challenge; the backend reads the role from the blockchain.
+ * Sign-in in one step: one button connects the SSCP wallet and signs once for
+ * the console backend and the operators; the backend reads the roles from the blockchain.
  */
 export function Login() {
   const session = useSession();
@@ -33,7 +32,7 @@ export function Login() {
 const PHASE: Record<Exclude<SignInPhase, 'idle' | 'needs-click'>, string> = {
   wallet: 'Confirm with your passkey in the wallet…',
   signing: 'Signing you in…',
-  checking: 'Checking your role on the blockchain…',
+  checking: 'Checking with the console and your operators…',
 };
 
 function SignIn() {
@@ -63,7 +62,8 @@ function SignIn() {
           Sign in
         </Typography>
         <Typography sx={{ ...text.secondary, marginTop: 1 }}>
-          For the cluster manager. Your role is read from the blockchain when you sign in.
+          Sign in with your SSCP wallet once. It opens the cluster manager's pages for a manager and the Provider pages
+          for everyone.
         </Typography>
 
         <Stack spacing={1.25} sx={{ marginTop: 3.5 }}>
@@ -105,46 +105,14 @@ function SignIn() {
             {s.error}
           </Typography>
         )}
-        {s.deniedKey && <DeniedKey publicKey={s.deniedKey} />}
 
         <Typography
           sx={{ ...text.caption, color: color.textTertiary, marginTop: 3, paddingTop: 2, borderTop: hairline }}
         >
-          Signing in has the wallet sign a one-time message, which proves you hold its key. It moves no money and sends
-          no transaction.
+          Signing in has the wallet sign one message, which proves you hold its key and lets this browser tab sign in to
+          the console and your operators. It moves no money and sends no transaction.
         </Typography>
       </Box>
     </Stack>
-  );
-}
-
-/**
- * A refused wallet's full public key, so the person can send it to the cluster
- * manager and be granted access. Nowhere else in the console shows it before
- * sign-in succeeds.
- */
-function DeniedKey({ publicKey }: { publicKey: string }) {
-  const [copied, setCopied] = useState(false);
-  const copy = () => {
-    navigator.clipboard
-      .writeText(publicKey)
-      .then(() => setCopied(true))
-      .catch(() => setCopied(false));
-  };
-  return (
-    <Box sx={{ marginTop: 2, padding: '12px 14px', border: hairline, borderRadius: '10px' }}>
-      <Typography sx={{ ...text.secondary, fontSize: 13 }}>
-        To get access, send this public key to the cluster manager.
-      </Typography>
-      <Typography
-        component="code"
-        sx={{ display: 'block', marginTop: 1, fontFamily: 'monospace', fontSize: 13, overflowWrap: 'anywhere' }}
-      >
-        {publicKey}
-      </Typography>
-      <Button variant="outlined" size="small" onClick={copy} sx={{ marginTop: 1.25 }}>
-        {copied ? 'Copied' : 'Copy key'}
-      </Button>
-    </Box>
   );
 }
