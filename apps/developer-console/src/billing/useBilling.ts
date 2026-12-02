@@ -14,6 +14,7 @@ import {
   type Account,
   type Payment,
   type PaymentApi,
+  type Prices,
   type Statement,
   type TransactionType,
 } from './api';
@@ -38,7 +39,8 @@ export function usePaymentApi(): PaymentApi {
 /**
  * Run `load(api, account)` whenever the account or the wallet changes, plus on
  * `reload()`; `key` names what else `load` reads (a filter, a cursor), so a new
- * key loads again.
+ * key loads again — and drops the old key's data at once, so another filter's
+ * rows never show under this one while it loads. A reload keeps them.
  */
 function useAccountResource<T>(load: (api: PaymentApi, account: string) => Promise<T>, key = ''): Loadable<T> {
   const account = useAccount();
@@ -51,6 +53,12 @@ function useAccountResource<T>(load: (api: PaymentApi, account: string) => Promi
   const [loadedFor, setLoadedFor] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
   const reload = useCallback(() => setTick((t) => t + 1), []);
+  // The key `data` belongs to; another key's data is not shown (state adjusted while rendering).
+  const [dataKey, setDataKey] = useState(key);
+  if (dataKey !== key) {
+    setDataKey(key);
+    setData(null);
+  }
 
   useEffect(() => {
     if (!pubkey) {
@@ -72,7 +80,7 @@ function useAccountResource<T>(load: (api: PaymentApi, account: string) => Promi
       .finally(() => {
         if (!cancelled) {
           setLoading(false);
-          setLoadedFor(pubkey);
+          setLoadedFor(`${pubkey}|${key}`);
         }
       });
     return () => {
@@ -82,7 +90,10 @@ function useAccountResource<T>(load: (api: PaymentApi, account: string) => Promi
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pubkey, api, tick, key]);
 
-  return { data, loading, error, settled: !!pubkey && loadedFor === pubkey && !loading, reload };
+  const current = dataKey === key ? data : null;
+  // Settled for this account and this key: a new key's empty start is "loading", not "none".
+  const settled = !!pubkey && loadedFor === `${pubkey}|${key}` && !loading;
+  return { data: current, loading, error, settled, reload };
 }
 
 const loadStatements = (api: PaymentApi, a: string) => api.statements(a);
@@ -131,6 +142,35 @@ export function useEnsureRegistered(profile: Loadable<Account | null>, onRegiste
       },
     );
   }, [pubkey, settled, error, data, reload, api, email, onRegistered]);
+}
+
+/**
+ * The cluster's unit prices (GET /v1/prices, public), read once a page; null
+ * data while the service doesn't serve them yet.
+ */
+export function usePrices(): Loadable<Prices | null> {
+  const api = usePaymentApi();
+  const [state, setState] = useState<{ data: Prices | null; error: string | null; settled: boolean }>({
+    data: null,
+    error: null,
+    settled: false,
+  });
+  const [tick, setTick] = useState(0);
+  const reload = useCallback(() => setTick((t) => t + 1), []);
+  useEffect(() => {
+    let cancelled = false;
+    setState((s) => ({ ...s, settled: false }));
+    api.prices().then(
+      (data) => !cancelled && setState({ data, error: null, settled: true }),
+      (e: unknown) =>
+        !cancelled &&
+        setState((s) => ({ ...s, error: e instanceof Error ? e.message : 'Something went wrong.', settled: true })),
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [api, tick]);
+  return { ...state, loading: !state.settled, reload };
 }
 
 /** The account's payments and credits, newest first. */

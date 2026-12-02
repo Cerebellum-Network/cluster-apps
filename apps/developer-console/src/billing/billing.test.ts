@@ -2,8 +2,8 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 
 import { usd, usdBalance, money, signedMoney, monthLabel, brandName, runway } from './format';
 import { paymentStatus, topupNote, transactionRow, transactionsToCsv } from './model';
-import type { Payment, Transaction } from './api';
-import { ApiError, isUnconfirmed, paymentApi, toCents, type BillingAuth, type CardSummary } from './api';
+import type { Account, Payment, Transaction } from './api';
+import { ApiError, balanceUsd, isUnconfirmed, paymentApi, toCents, type BillingAuth, type CardSummary } from './api';
 import { cardReturnStatus, cardSignature } from './checkout';
 import { shouldRegister } from './register';
 
@@ -285,6 +285,31 @@ describe('payment-service client', () => {
     expect(await paymentApi(auth(), BASE).balance(ACCT)).toBe(25.5);
     respond([200, { account: ACCT, attention: [] }]);
     await expect(paymentApi(auth(), BASE).balance(ACCT)).rejects.toMatchObject({ code: 'unavailable' });
+  });
+
+  it('balance is whole cents, never the sub-cent usd_micros', async () => {
+    const balance = { cere_planck: '1', usd_cents: 928, usd_micros: 9_278_811, direct_planck: '0' };
+    respond([200, { account: ACCT, balance, attention: [] }]);
+    expect(await paymentApi(auth(), BASE).balance(ACCT)).toBe(9.28);
+    expect(balanceUsd({ balance } as Account)).toBe(9.28);
+    expect(balanceUsd({} as Account)).toBeNull();
+  });
+
+  it('prices are public: no token sent; a missing route is null, a 503 an error', async () => {
+    const prices = {
+      cluster_id: '0xc1',
+      read_at: '2026-12-02T12:00:00Z',
+      cpu_usd_per_unit: '0.000005',
+      ram_usd_per_unit: '0.0000001',
+      gpu_usd_per_unit: '0.00001',
+    };
+    respond([200, prices]);
+    expect(await paymentApi(auth(), BASE).prices()).toEqual(prices);
+    expect(seen[0]).toMatchObject({ url: `${BASE}/v1/prices`, auth: null });
+    respond([404, { message: 'Not Found' }]);
+    expect(await paymentApi(auth(), BASE).prices()).toBeNull();
+    respond([503, { error: { code: 'unavailable', message: 'prices are not readable from the chain yet' } }]);
+    await expect(paymentApi(auth(), BASE).prices()).rejects.toMatchObject({ status: 503 });
   });
 
   it('pages payments by the opaque cursor until it is null, and stops at the cap', async () => {

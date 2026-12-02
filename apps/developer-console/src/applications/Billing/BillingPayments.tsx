@@ -32,8 +32,6 @@ const PAUSED: Record<NonNullable<Account['auto_topup']>['paused'] & string, stri
   requires_action: 'Paused: your bank asked to confirm an automatic charge. Top up once by card, then resume.',
   cap: 'Paused: a spending cap was reached. Resume to charge again.',
 };
-/** One top-up's range until the account says (Account.topup_limits): the service's defaults, $5 to $1,000. */
-const DEFAULT_LIMITS = { min_cents: 500, max_cents: 100_000 };
 const DEFAULT_THRESHOLD = 10;
 const DEFAULT_AMOUNT = 20;
 
@@ -94,11 +92,12 @@ export function BillingPayments({
   const [redirecting, setRedirecting] = useState(false);
 
   // The service refuses an amount outside the account's limits (invalid_amount), so the form does first.
-  const limits = profile?.topup_limits ?? DEFAULT_LIMITS;
-  const min = limits.min_cents / 100;
-  const max = limits.max_cents / 100;
-  const inRange = (n: number) => Number.isFinite(n) && n >= min && n <= max;
-  const range = `${usd(min)} to ${usd(max)}`;
+  // No guessed range: until the account's limits arrive, nothing can be typed or chosen.
+  const limits = profile?.topup_limits ?? null;
+  const min = limits ? limits.min_cents / 100 : NaN;
+  const max = limits ? limits.max_cents / 100 : NaN;
+  const inRange = (n: number) => !!limits && Number.isFinite(n) && n >= min && n <= max;
+  const range = limits ? `${usd(min)} to ${usd(max)}` : 'Reading your top-up limits…';
 
   const amount = Number(input);
   const outOfRange = input !== '' && Number.isFinite(amount) && !inRange(amount);
@@ -229,7 +228,8 @@ export function BillingPayments({
           value={input}
           onChange={(e) => edit(e.target.value)}
           error={outOfRange}
-          helperText={outOfRange ? `A top-up is ${range}` : `${range}, two decimals`}
+          helperText={outOfRange ? `A top-up is ${range}` : limits ? `${range}, two decimals` : range}
+          disabled={!limits}
           inputMode="decimal"
           sx={{ marginTop: '16px' }}
         />
@@ -351,8 +351,9 @@ export function BillingPayments({
                 label="Add (USD)"
                 value={amt}
                 onChange={(e) => /^\d{0,6}(\.\d{0,2})?$/.test(e.target.value) && setAmt(e.target.value)}
-                error={amt !== '' && !inRange(amtNum)}
+                error={!!limits && amt !== '' && !inRange(amtNum)}
                 helperText={range}
+                disabled={!limits}
                 inputMode="decimal"
                 size="small"
               />

@@ -4,36 +4,32 @@ import type { UsageRecord } from '~/compute/types';
 import type { ModelCard } from '~/inference/model';
 import {
   METRICS_KEPT_MS,
-  costOf,
   hours,
-  meterUnit,
   monthOf,
   monthRead,
   monthSpan,
   priceInference,
-  pricedUnits,
+  priceSandboxes,
   sandboxTotals,
+  unitPrices,
   usageText,
 } from './usage';
-import type { DirectionMeters } from './usage';
 import type { Pricing } from './usage';
-import { pricingByModel } from './useMonthUsage';
+import type { Prices } from './api';
+import { pricingByModel, pricesPart } from './useMonthUsage';
 
 const DAY = 86_400_000;
 const glm = { unit: 'token', inputCost: 0.0000005, outputCost: 0.000002 };
-
-/** Meters for one direction: [model, amount, unit label] rows. */
-function meters(rows: [string, number, string][]): DirectionMeters {
-  const all = new Map<string, number>();
-  const byUnit = new Map<string, Map<string, number>>();
-  for (const [model, n, unit] of rows) {
-    all.set(model, (all.get(model) ?? 0) + n);
-    if (!byUnit.has(unit)) byUnit.set(unit, new Map());
-    const u = byUnit.get(unit)!;
-    u.set(model, (u.get(model) ?? 0) + n);
-  }
-  return { all, byUnit };
-}
+/** The contract's example prices: USD per CPU-second, GiB-second, GPU unit. */
+const PRICES: Prices = {
+  cluster_id: '0xc1',
+  read_at: '2026-12-02T12:00:00Z',
+  cpu_usd_per_unit: '0.000005',
+  ram_usd_per_unit: '0.0000001',
+  gpu_usd_per_unit: '0.00001',
+};
+const unit = unitPrices(PRICES)!;
+const map = (rows: [string, number][]) => new Map(rows);
 
 describe('months (UTC, as statements count them)', () => {
   it('names the month and spans it', () => {
@@ -72,91 +68,88 @@ describe('months (UTC, as statements count them)', () => {
   });
 });
 
-describe('inference cost', () => {
-  it('prices input and output each at its own price', () => {
-    expect(costOf(2_000_000, 500_000, glm)).toBeCloseTo(1 + 1, 10);
+describe('unit prices (GET /v1/prices)', () => {
+  it('reads the exact decimal strings as numbers', () => {
+    expect(unit).toEqual({ cpu: 0.000005, ram: 0.0000001, gpu: 0.00001 });
   });
 
-  it('a single price prices every unit; no price is null, not $0', () => {
-    expect(costOf(100, 20, { unit: 'second', inputCost: 0.01 })).toBeCloseTo(1.2, 10);
-    expect(costOf(100, 0, { unit: 'image', outputCost: 0.05 })).toBeCloseTo(5, 10);
-    expect(costOf(100, 20, undefined)).toBeNull();
-    expect(costOf(100, 20, { unit: 'token' })).toBeNull();
+  it('refuses a price that isn’t one, rather than price at $0', () => {
+    expect(unitPrices({ ...PRICES, gpu_usd_per_unit: '' })).toBeNull();
+    expect(unitPrices({ ...PRICES, cpu_usd_per_unit: 'n/a' })).toBeNull();
+    expect(unitPrices({ ...PRICES, ram_usd_per_unit: '-1' })).toBeNull();
+    expect(unitPrices(null)).toBeNull();
   });
 
-  it('sums the priced models, dearest first, and names the ones with no price', () => {
-    const pricing = new Map<string, Pricing | undefined>([
-      ['glm-5.3', glm],
-      ['parakeet', { unit: 'second', inputCost: 0.0001 }],
-    ]);
+  it('is a dash while it loads, and says why when it can’t be had', () => {
+    const base = { loading: false, reload: () => {} };
+    expect(pricesPart({ ...base, data: null, error: null, settled: false, loading: true }).kind).toBe('loading');
+    expect(pricesPart({ ...base, data: null, error: null, settled: true })).toMatchObject({
+      kind: 'unavailable',
+      message: 'The network’s prices aren’t available yet.',
+    });
+    expect(pricesPart({ ...base, data: null, error: 'not readable from the chain yet', settled: true })).toMatchObject({
+      kind: 'error',
+      detail: 'not readable from the chain yet',
+    });
+    expect(pricesPart({ ...base, data: PRICES, error: null, settled: true })).toMatchObject({
+      kind: 'ready',
+      data: unit,
+    });
+  });
+});
+
+describe('inference, as the chain charges it', () => {
+  it('prices GPU units at the GPU price; tokens are only the label', () => {
     const r = priceInference(
-      meters([
-        ['glm-5.3', 2_000_000, 'token'],
-        ['parakeet', 600, 'second'],
-        ['mystery', 10, 'unknown'],
-      ]),
-      meters([['glm-5.3', 500_000, 'token']]),
-      pricing,
+      {
+        input: map([['glm-5.3', 2_000_000]]),
+        output: map([['glm-5.3', 500_000]]),
+        gpu: map([['glm-5.3', 2000]]),
+      },
+      new Map<string, Pricing | undefined>([['glm-5.3', glm]]),
+      unit,
     );
-    expect(r.models.map((m) => m.model)).toEqual(['glm-5.3', 'parakeet', 'mystery']);
-    expect(r.usd).toBeCloseTo(2.06, 10);
-    expect(r.unpriced).toEqual(['mystery']);
-    expect(r.models[2]).toMatchObject({ unit: 'unit', input: 10, usd: null });
+    expect(r.models).toEqual([
+      { model: 'glm-5.3', unit: 'token', input: 2_000_000, output: 500_000, gpuUnits: 2000, usd: 2000 * 0.00001 },
+    ]);
+    expect(r.usd).toBeCloseTo(0.02, 12);
+    expect(r.gpuUnits).toBe(2000);
   });
 
-  it('prices a model only on its use in its manifest’s unit', () => {
-    const pricing = new Map<string, Pricing | undefined>([
-      ['glm-5.3', glm],
-      ['whisper', { unit: 'Second', inputCost: 0.0001 }],
-    ]);
+  it('sums the models dearest first; one with tokens and no GPU units costs $0, as the chain charges it', () => {
     const r = priceInference(
-      meters([
-        ['glm-5.3', 2_000_000, 'token'],
-        ['glm-5.3', 40, 'unknown'],
-        ['whisper', 600, 'token'],
-      ]),
-      meters([['glm-5.3', 500_000, 'token']]),
-      pricing,
+      {
+        input: map([
+          ['gemma', 25],
+          ['mystery', 10],
+          ['parakeet', 600],
+        ]),
+        output: map([['gemma', 8]]),
+        gpu: map([
+          ['gemma', 0.000078],
+          ['parakeet', 3],
+        ]),
+      },
+      new Map<string, Pricing | undefined>([['parakeet', { unit: 'second', inputCost: 0.005 }]]),
+      unit,
     );
-    const glmRow = r.models.find((m) => m.model === 'glm-5.3')!;
-    const whisperRow = r.models.find((m) => m.model === 'whisper')!;
-    // glm: tokens priced, the 40 in another unit not.
-    expect(glmRow).toMatchObject({ input: 2_000_000, output: 500_000, otherUnits: 40 });
-    expect(glmRow.usd).toBeCloseTo(2, 10);
-    // whisper is priced per second but metered in tokens: no price, not tokens × the per-second price.
-    expect(whisperRow).toMatchObject({ input: 0, output: 0, otherUnits: 600, usd: null });
-    expect(r.usd).toBeCloseTo(2, 10);
-    expect(r.unpriced).toEqual(['glm-5.3', 'whisper']);
+    expect(r.models.map((m) => m.model)).toEqual(['parakeet', 'gemma', 'mystery']);
+    expect(r.models[2]).toMatchObject({ unit: 'unit', input: 10, gpuUnits: 0, usd: 0 });
+    expect(r.usd).toBeCloseTo((3 + 0.000078) * 0.00001, 15);
   });
 
-  it('reads the meters in each unit a priced manifest names, lower-cased', () => {
-    const pricing = new Map<string, Pricing | undefined>([
-      ['a', glm],
-      ['b', { unit: 'Second', inputCost: 1 }],
-      ['c', { unit: 'image' }],
-      ['d', undefined],
-      ['e', { inputCost: 1 }],
-    ]);
-    expect(pricedUnits(pricing)).toEqual(['second', 'token', 'unknown']);
-    expect(meterUnit(undefined)).toBe('unknown');
+  it('a model metered only in GPU units still shows', () => {
+    const r = priceInference({ input: map([]), output: map([]), gpu: map([['x', 5]]) }, new Map(), unit);
+    expect(r.models).toEqual([{ model: 'x', unit: 'unit', input: 0, output: 0, gpuUnits: 5, usd: 5 * 0.00001 }]);
   });
 
   it('describes the use in the model’s unit', () => {
-    expect(usageText({ model: 'glm', unit: 'token', input: 2_400_000, output: 310_000, otherUnits: 0, usd: 1 })).toBe(
-      '2.4M tokens in · 310K out',
-    );
-    expect(usageText({ model: 'p', unit: 'second', input: 1200, output: 0, otherUnits: 0, usd: 1 })).toBe(
-      '1.2K seconds',
-    );
-    expect(usageText({ model: 'p', unit: 'second', input: 1200, output: 0, otherUnits: 40, usd: 1 })).toBe(
-      '1.2K seconds + 40 in other units',
-    );
-    expect(usageText({ model: 'p', unit: 'second', input: 0, output: 0, otherUnits: 600, usd: null })).toBe(
-      '600 in other units',
-    );
+    const m = { model: 'glm', unit: 'token', input: 2_400_000, output: 310_000, gpuUnits: 1, usd: 1 };
+    expect(usageText(m)).toBe('2.4M tokens in · 310K out');
+    expect(usageText({ ...m, unit: 'second', input: 1200, output: 0 })).toBe('1.2K seconds');
   });
 
-  it('finds a model’s price by the meters’ label and by its shown name', () => {
+  it('finds a model’s manifest by the meters’ label and by its shown name', () => {
     const card = { id: '1338/glm-5.3/v1.0.0', name: 'GLM', pricing: glm } as unknown as ModelCard;
     const bare = { id: 'gemma', name: 'gemma', pricing: null } as unknown as ModelCard;
     const m = pricingByModel([card, bare]);
@@ -171,7 +164,7 @@ describe('sandboxes', () => {
   const rec = (period_start: string, billed_cpu_s: number, billed_ram_gib_s: number) =>
     ({ period_start, billed_cpu_s, billed_ram_gib_s }) as UsageRecord;
 
-  it('sums the records that started in the month, as billed, in hours', () => {
+  it('sums the records that started in the month, as billed (CPU-seconds, GiB-seconds)', () => {
     const t = sandboxTotals(
       [
         rec('2026-12-01T00:00:00Z', 3600, 7200),
@@ -181,7 +174,14 @@ describe('sandboxes', () => {
       ],
       '2026-12',
     );
-    expect(t).toEqual({ cpuHours: 1.5, ramGibHours: 2, partial: false });
+    expect(t).toEqual({ cpuSeconds: 5400, ramGibSeconds: 7200, partial: false });
+  });
+
+  it('prices billed CPU and RAM at the chain’s unit prices', () => {
+    const p = priceSandboxes({ cpuSeconds: 5400, ramGibSeconds: 7200, partial: false }, unit);
+    expect(p.cpu).toBeCloseTo(5400 * 0.000005, 12);
+    expect(p.ram).toBeCloseTo(7200 * 0.0000001, 12);
+    expect(p.usd).toBeCloseTo(0.027 + 0.00072, 12);
   });
 
   it('a cut-short read is a floor', () => {

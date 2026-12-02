@@ -101,6 +101,26 @@ export interface Statement {
   csv_url: string | null;
 }
 
+/**
+ * GET /v1/prices: the cluster's unit prices from the chain
+ * (DdcClusters.ClustersGovParams), in USD as exact decimal strings, per
+ * compute unit: one CPU-second, one GiB-second of RAM, one GPU unit (one
+ * H100-second) — the units DAC charges. Public; the service caches a minute.
+ */
+export interface Prices {
+  cluster_id: string;
+  read_at: string;
+  cpu_usd_per_unit: string;
+  ram_usd_per_unit: string;
+  gpu_usd_per_unit: string;
+}
+
+/**
+ * The balance in dollars: what is left of the service's top-ups, in whole
+ * cents (`usd_cents`). null when the service couldn't read it from the chain.
+ */
+export const balanceUsd = (acc: Account): number | null => (acc.balance ? acc.balance.usd_cents / 100 : null);
+
 export type TransactionType = 'topup' | 'charge';
 
 /**
@@ -266,7 +286,19 @@ export function paymentApi(auth: BillingAuth | null, base = config.paymentUrl) {
       const acc = await account(a);
       if (!acc) return null;
       if (!acc.balance) throw new ApiError(503, 'The balance is unavailable right now.', 'unavailable');
-      return acc.balance.usd_micros != null ? acc.balance.usd_micros / 1e6 : acc.balance.usd_cents / 100;
+      return acc.balance.usd_cents / 100;
+    },
+    /**
+     * The cluster's unit prices. null when the service doesn't serve them yet
+     * (404 on the route); a 503 (not readable from the chain yet) is an error.
+     */
+    prices: async (): Promise<Prices | null> => {
+      try {
+        return await call<Prices>(`${base}/v1/prices`);
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 404) return null;
+        throw e;
+      }
     },
     /**
      * The account's months, newest first; none for an account not registered

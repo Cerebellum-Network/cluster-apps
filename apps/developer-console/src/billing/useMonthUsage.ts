@@ -1,9 +1,11 @@
 /**
- * The Billing page's live "Used": each month's inference read from the
- * inference gateway's meters and priced with the models' manifests, and its
- * sandboxes from the compute gateway's usage records. Both are read with the
- * console's COMPUTE token for the wallet's first bucket (the one Inference and
- * Sandboxes bill to), shared with those pages. The arithmetic is in usage.ts.
+ * The Billing page's live "Used": each month's inference (GPU units, with
+ * tokens as the label) read from the inference gateway's meters, and its
+ * sandboxes (CPU and RAM as billed) from the compute gateway's usage records,
+ * both priced at the cluster's unit prices from payment-service's /v1/prices,
+ * as the chain charges. The meters and records are read with the console's
+ * COMPUTE token for the wallet's first bucket (the one Inference and Sandboxes
+ * bill to), shared with those pages. The arithmetic is in usage.ts.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 
@@ -14,17 +16,21 @@ import type { ModelCard } from '~/inference/model';
 import { byLabel, secondsWindow } from '~/inference/usageMath';
 import { isAuthError, metricsNotConfigured } from '~/inference/usageReads';
 import { useUsageKey } from '~/inference/useUsage';
+import type { Prices } from './api';
+import type { Loadable } from './useBilling';
 import {
   monthOf,
   monthRead,
   monthSpan,
   priceInference,
-  pricedUnits,
+  priceSandboxes,
   sandboxTotals,
-  type DirectionMeters,
+  unitPrices,
+  type InferenceMeters,
   type InferenceUsage,
   type Pricing,
   type SandboxUsage,
+  type UnitPrices,
 } from './usage';
 
 /** How often the open month is read again. */
@@ -42,11 +48,27 @@ export type Part<T> =
   | { kind: 'error'; message: string; detail?: string };
 
 /** Per-model use as the meters read it, before pricing (prices may arrive later). */
-interface Meters {
-  input: DirectionMeters;
-  output: DirectionMeters;
+interface Meters extends InferenceMeters {
   /** Where the read starts when the meters no longer keep the month's start. */
   from: number | null;
+}
+
+/** The unit prices as a part: a dash while they load, and why when they can't be had. */
+export function pricesPart(prices: Loadable<Prices | null>): Part<UnitPrices> {
+  if (prices.error) return { kind: 'error', message: 'Couldn’t read the network’s prices.', detail: prices.error };
+  if (!prices.settled) return { kind: 'loading' };
+  if (!prices.data) return { kind: 'unavailable', message: 'The network’s prices aren’t available yet.' };
+  const p = unitPrices(prices.data);
+  return p
+    ? { kind: 'ready', data: p, at: Date.parse(prices.data.read_at) || Date.now() }
+    : { kind: 'error', message: 'The network’s prices couldn’t be read.', detail: JSON.stringify(prices.data) };
+}
+
+/** A part priced with another: not ready until both are. */
+function withPrices<T, R>(part: Part<T>, prices: Part<UnitPrices>, price: (t: T, p: UnitPrices) => R): Part<R> {
+  if (part.kind !== 'ready') return part;
+  if (prices.kind !== 'ready') return prices;
+  return { kind: 'ready', data: price(part.data, prices.data), at: part.at };
 }
 
 const shortDay = (ms: number) =>
@@ -54,7 +76,7 @@ const shortDay = (ms: number) =>
 
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-/** Prices by the model's name as the meters label it ("bucket/name/version" → name), and by its shown name. */
+/** Manifest pricing (its unit names the label) by the model's name as the meters label it ("bucket/name/version" → name), and by its shown name. */
 export function pricingByModel(cards: ModelCard[]): Map<string, Pricing | undefined> {
   const out = new Map<string, Pricing | undefined>();
   for (const c of cards) {
@@ -94,26 +116,23 @@ export function useMeterKey(): { key: string | null; down: Part<never> | null; o
 }
 
 /**
- * A month's inference, priced. The open month (`live`) is read again every
- * LIVE_MS; a past month once. Keeps the last answer on screen while it reads.
- *
- * Per direction it reads the meters over every unit, and once per unit the
- * priced models' manifests name, so each model is priced only on its use in
- * its own unit (usage.ts, priceInference).
+ * A month's inference at the GPU price. The open month (`live`) is read again
+ * every LIVE_MS; a past month once. Keeps the last answer on screen while it
+ * reads. Three reads: GPU units (the dollars), and tokens in and out (the label).
  */
 export function useMonthInference(
   month: string,
   live: boolean,
   meter: { key: string | null; down: Part<never> | null; onAuthError: () => void },
-  pricing: Map<string, Pricing | undefined>,
+  manifests: Map<string, Pricing | undefined>,
+  prices: Part<UnitPrices>,
 ): Part<InferenceUsage & { from: string | null }> {
   const [state, setState] = useState<{ tag: string; value: Part<Meters> } | null>(null);
   const [tick, setTick] = useState(0);
   const authRef = useRef(meter.onAuthError);
   authRef.current = meter.onAuthError;
   const { key } = meter;
-  const units = useMemo(() => pricedUnits(pricing).join(','), [pricing]);
-  const tag = `${key}|${month}|${units}`;
+  const tag = `${key}|${month}`;
 
   useEffect(() => {
     if (!live) return undefined;
@@ -125,28 +144,27 @@ export function useMonthInference(
     const read = key ? monthRead(month, Date.now()) : null;
     if (!key || read?.kind !== 'read') return undefined;
     const ctl = new AbortController();
-    const q = (direction: string, unit?: string) =>
+    const q = (metric: 'inference_gateway_usage_total' | 'inference_gateway_gpu_units_total', direction?: string) =>
       queryMetrics(
         key,
         {
-          metric: 'inference_gateway_usage_total',
+          metric,
           stat: 'increase',
           at: new Date(read.at),
           window: secondsWindow(read.windowMs),
           groupBy: 'model',
-          labels: unit ? { direction, unit } : { direction },
+          labels: direction ? { direction } : undefined,
         },
         ctl.signal,
       ).then(byLabel);
-    const unitList = units ? units.split(',') : [];
-    const direction = async (d: string): Promise<DirectionMeters> => {
-      const [all, ...each] = await Promise.all([q(d), ...unitList.map((u) => q(d, u))]);
-      return { all, byUnit: new Map(unitList.map((u, n) => [u, each[n]])) };
-    };
-    Promise.all([direction('input'), direction('output')]).then(
-      ([input, output]) => {
+    Promise.all([
+      q('inference_gateway_usage_total', 'input'),
+      q('inference_gateway_usage_total', 'output'),
+      q('inference_gateway_gpu_units_total'),
+    ]).then(
+      ([input, output, gpu]) => {
         if (ctl.signal.aborted) return;
-        setState({ tag, value: { kind: 'ready', data: { input, output, from: read.from }, at: Date.now() } });
+        setState({ tag, value: { kind: 'ready', data: { input, output, gpu, from: read.from }, at: Date.now() } });
       },
       (e: unknown) => {
         if (ctl.signal.aborted) return;
@@ -168,31 +186,33 @@ export function useMonthInference(
       },
     );
     return () => ctl.abort();
-  }, [key, month, tag, tick, units]);
+  }, [key, month, tag, tick]);
 
-  return useMemo(() => {
+  return useMemo((): Part<InferenceUsage & { from: string | null }> => {
     const read = monthRead(month, Date.now());
     if (read.kind === 'future') return { kind: 'unavailable', message: 'This month hasn’t started.' };
     // The meters keep METRICS_KEPT_MS: say so rather than show $0.
     if (read.kind === 'expired') return { kind: 'unavailable', message: 'Usage older than 31 days isn’t kept.' };
     if (!key) return meter.down ?? { kind: 'loading' };
     if (!state || state.tag !== tag) return { kind: 'loading' };
-    if (state.value.kind !== 'ready') return state.value;
-    const { input, output, from } = state.value.data;
-    return {
-      kind: 'ready',
-      data: { ...priceInference(input, output, pricing), from: from == null ? null : shortDay(from) },
-      at: state.value.at,
-    };
-  }, [key, meter.down, month, state, tag, pricing]);
+    return withPrices(state.value, prices, ({ from, ...meters }, p) => ({
+      ...priceInference(meters, manifests, p),
+      from: from == null ? null : shortDay(from),
+    }));
+  }, [key, meter.down, month, state, tag, manifests, prices]);
 }
+
+export type PricedSandboxes = SandboxUsage & ReturnType<typeof priceSandboxes>;
 
 /**
  * Sandbox totals per month: the open month's records read every LIVE_MS, the
  * past months' read once (since the oldest month the page shows), so the live
  * read doesn't grow with the history.
  */
-export function useSandboxMonths(oldestMonth: string | null): (month: string) => Part<SandboxUsage> {
+export function useSandboxMonths(
+  oldestMonth: string | null,
+  prices: Part<UnitPrices>,
+): (month: string) => Part<PricedSandboxes> {
   const compute = useCompute();
   const current = monthOf(Date.now());
   const liveSince = new Date(monthSpan(current).start).toISOString();
@@ -201,11 +221,11 @@ export function useSandboxMonths(oldestMonth: string | null): (month: string) =>
   const live = useUsageRecords({ since: liveSince }, RECORDS_LIVE_MAX, LIVE_MS);
   // Read once: a past month's records don't change. With no past month this is one unused read.
   const past = useUsageRecords({ since: pastSince ?? liveSince }, RECORDS_PAST_MAX, null);
-  return (month: string): Part<SandboxUsage> => {
+  const totals = (month: string): Part<SandboxUsage> => {
     if (compute.status === 'not-configured')
       return { kind: 'unavailable', message: 'Sandboxes aren’t available on this network yet.' };
     if (compute.status === 'no-bucket')
-      return { kind: 'ready', data: { cpuHours: 0, ramGibHours: 0, partial: false }, at: Date.now() };
+      return { kind: 'ready', data: { cpuSeconds: 0, ramGibSeconds: 0, partial: false }, at: Date.now() };
     if (compute.status === 'buckets-error' || compute.status === 'token-error')
       return {
         kind: 'error',
@@ -222,4 +242,5 @@ export function useSandboxMonths(oldestMonth: string | null): (month: string) =>
     if (polled.error) return { kind: 'error', message: 'Couldn’t read your sandboxes.', detail: polled.error };
     return { kind: 'loading' };
   };
+  return (month) => withPrices(totals(month), prices, (t, p) => ({ ...t, ...priceSandboxes(t, p) }));
 }

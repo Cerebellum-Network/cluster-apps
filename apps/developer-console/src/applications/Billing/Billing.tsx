@@ -8,9 +8,10 @@ import { useSearchParams } from 'react-router-dom';
 import { useAccount } from '~/hooks';
 import { PageHeader, Section, ComingSoon } from '~/components';
 import { text } from '~/theme/tokens';
-import { useStatements, useBalance, useProfile, usePayments, useEnsureRegistered } from '~/billing/useBilling';
-import { money, usdBalance, brandName, runway } from '~/billing/format';
-import { normalizeAccount, newIdempotencyKey, toCents } from '~/billing/api';
+import { useStatements, useProfile, usePayments, usePrices, useEnsureRegistered } from '~/billing/useBilling';
+import { money, num, brandName, runway } from '~/billing/format';
+import { balanceUsd, normalizeAccount, newIdempotencyKey, toCents } from '~/billing/api';
+import { cereOf } from '~/billing/model';
 import { cardReturnStatus, readCardBefore, readCheckoutAmount } from '~/billing/checkout';
 import { isBillingConfigured } from '~/billing/billingConfig';
 import { ComputeProvider } from '~/compute/ComputeProvider';
@@ -29,12 +30,13 @@ import { ReplaceCardDialog } from './ReplaceCardDialog';
 const Billing = () => {
   const account = useAccount();
   const statements = useStatements();
-  const balance = useBalance();
+  // One read of the account: balance, card, auto top-up and top-up limits.
   const profile = useProfile();
   const payments = usePayments();
+  const prices = usePrices();
   // Register the account on first visit so a top-up doesn't fail with
-  // not_registered (#190 follow-up); the balance reads once it is registered.
-  useEnsureRegistered(profile, balance.reload);
+  // not_registered (#190 follow-up); the account reads again once it is registered.
+  useEnsureRegistered(profile);
   const [addOpen, setAddOpen] = useState(false);
 
   // The account menu and the low-balance alert deep-link to `/billing?add=1` to
@@ -53,7 +55,6 @@ const Billing = () => {
   };
 
   const reloadPayments = () => {
-    balance.reload();
     profile.reload();
     payments.reload();
   };
@@ -125,7 +126,10 @@ const Billing = () => {
   }
 
   const pubkey = account.account ? normalizeAccount(account.account) : null;
-  const bal = balance.data;
+  const bal = profile.data ? balanceUsd(profile.data) : null;
+  // A registered account whose balance the service couldn't read from the chain: say so, never $0.
+  const balanceError = profile.data && bal == null ? 'The balance is unavailable right now.' : null;
+  const direct = cereOf(profile.data?.balance?.direct_planck);
   // How long the balance lasts at this month's use, as the open month's statement estimates it.
   const runwayDays = statements.data?.find((s) => s.status === 'open')?.estimate?.runway_days;
   const runwayText =
@@ -158,9 +162,9 @@ const Billing = () => {
     <Stack spacing="20px">
       <PageHeader title="Billing" subtitle="US dollars" />
 
-      {(balance.error || profile.error) && (
+      {(profile.error || balanceError) && (
         <Typography color="error" variant="body2">
-          {balance.error ?? profile.error}
+          {profile.error ?? balanceError}
         </Typography>
       )}
 
@@ -192,9 +196,12 @@ const Billing = () => {
         }}
       >
         <Section title="Balance" fill>
-          <Typography sx={{ ...text.amount, fontVariantNumeric: 'tabular-nums' }}>
-            {balance.loading && bal == null ? '…' : usdBalance(bal)}
-          </Typography>
+          <Typography sx={{ ...text.amount, fontVariantNumeric: 'tabular-nums' }}>{money(bal)}</Typography>
+          {direct > 0 && (
+            <Typography
+              sx={{ ...text.secondary, marginTop: '4px' }}
+            >{`${num(direct, 2)} CERE topped up directly`}</Typography>
+          )}
           <Typography sx={{ ...text.secondary, marginTop: '4px' }}>{runwayText ?? autoStatus}</Typography>
           <Stack direction="row" alignItems="center" spacing={1.5} sx={{ marginTop: 'auto', paddingTop: '16px' }}>
             <Button variant="outlined" color="secondary" size="small" onClick={() => setAddOpen(true)}>
@@ -271,7 +278,7 @@ const Billing = () => {
 
       {/* The months: Used (live, from the gateways), Charged and Top-ups (statements). */}
       <ComputeProvider>
-        <BillingMonths statements={statements} payments={payments.data} />
+        <BillingMonths statements={statements} payments={payments.data} prices={prices} />
       </ComputeProvider>
 
       {/* Transactions: top-ups and charges, from payment-service's /transactions. */}

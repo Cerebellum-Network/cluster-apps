@@ -5,26 +5,63 @@ import { useMemo, useState, type ReactNode } from 'react';
 import { Section, Pill } from '~/components';
 import { color, text } from '~/theme/tokens';
 import { useModels } from '~/inference/useInference';
-import type { Payment, Statement } from '~/billing/api';
+import type { Payment, Prices, Statement } from '~/billing/api';
 import type { Loadable } from '~/billing/useBilling';
-import { money, monthLabel, runway, shortDate } from '~/billing/format';
+import { compact as compactNum, money, monthLabel, plainSmall, runway, shortDate, usd } from '~/billing/format';
 import { topupNote } from '~/billing/model';
-import { hours, monthOf, monthSpan, usageText, type InferenceUsage, type SandboxUsage } from '~/billing/usage';
+import { hours, monthOf, monthSpan, usageText, type InferenceUsage, type UnitPrices } from '~/billing/usage';
 import {
   LIVE_MS,
+  pricesPart,
   pricingByModel,
   useMeterKey,
   useMonthInference,
   useSandboxMonths,
   type Part,
+  type PricedSandboxes,
 } from '~/billing/useMonthUsage';
 
 /** Cents → "$4.80"; a missing figure is a dash. */
 const cents = (c: number | undefined | null) => (c == null ? '—' : money(c / 100));
 
-/** A part's money: an ellipsis while it reads, a dash when it can't be read. */
-const partMoney = (p: Part<InferenceUsage>) =>
-  p.kind === 'ready' ? money(p.data.usd) : p.kind === 'loading' ? '…' : '—';
+/**
+ * Used is an estimate at the network's unit prices, which are fractions of a
+ * cent: it keeps three significant figures below a cent ("$0.00151"), so it
+ * visibly moves as it is used. Charged and Top-ups stay in whole cents.
+ */
+const usedMoney = (v: number) => (v > 0 && v < 0.00001 ? '< $0.00001' : usd(v));
+
+/** A part's money: a dash until it is read, and when it can't be. */
+const partMoney = (p: Part<{ usd: number }>) => (p.kind === 'ready' ? usedMoney(p.data.usd) : '—');
+
+/**
+ * Used: inference plus sandboxes, once both are read. A part this network
+ * doesn't have adds nothing and is named; a part that failed blanks the total.
+ */
+function usedOf(
+  inference: Part<InferenceUsage & { from: string | null }>,
+  sandboxes: Part<PricedSandboxes>,
+): Part<{ usd: number; without: string[]; from: string | null }> {
+  const parts = [
+    ['inference', inference],
+    ['sandboxes', sandboxes],
+  ] as const;
+  const failed = parts.find(([, p]) => p.kind === 'error');
+  if (failed) return failed[1] as Part<never>;
+  if (parts.some(([, p]) => p.kind === 'loading')) return { kind: 'loading' };
+  const ready = parts.filter(([, p]) => p.kind === 'ready');
+  if (!ready.length) return inference as Part<never>;
+  return {
+    kind: 'ready',
+    data: {
+      usd:
+        (inference.kind === 'ready' ? inference.data.usd : 0) + (sandboxes.kind === 'ready' ? sandboxes.data.usd : 0),
+      without: parts.filter(([, p]) => p.kind === 'unavailable').map(([name]) => name),
+      from: inference.kind === 'ready' ? inference.data.from : null,
+    },
+    at: Math.max(...ready.map(([, p]) => (p.kind === 'ready' ? p.at : 0))),
+  };
+}
 
 const tabular = { fontVariantNumeric: 'tabular-nums' } as const;
 
@@ -42,9 +79,11 @@ const tabular = { fontVariantNumeric: 'tabular-nums' } as const;
 export function BillingMonths({
   statements,
   payments,
+  prices,
 }: {
   statements: Loadable<Statement[] | null>;
   payments: Payment[] | null;
+  prices: Loadable<Prices | null>;
 }) {
   const current = monthOf(Date.now());
   const byMonth = useMemo(() => new Map((statements.data ?? []).map((s) => [s.month, s])), [statements.data]);
@@ -66,11 +105,12 @@ export function BillingMonths({
     });
 
   const models = useModels();
-  const pricing = useMemo(() => pricingByModel(models.cards), [models.cards]);
+  const manifests = useMemo(() => pricingByModel(models.cards), [models.cards]);
   const meter = useMeterKey();
-  const sandboxFor = useSandboxMonths(past[past.length - 1] ?? current);
+  const unit = useMemo(() => pricesPart(prices), [prices]);
+  const sandboxFor = useSandboxMonths(past[past.length - 1] ?? current, unit);
 
-  const shared = { meter, pricing, payments, statementsLoading: statements.loading && !statements.data };
+  const shared = { meter, manifests, prices: unit, payments };
   // The service doesn't serve statements yet (404): say so once, not $0 per month.
   const noStatements = statements.settled && statements.data === null;
 
@@ -117,11 +157,11 @@ interface MonthProps {
   open: boolean;
   onToggle?: () => void;
   statement: Statement | null;
-  statementsLoading: boolean;
   payments: Payment[] | null;
   meter: ReturnType<typeof useMeterKey>;
-  pricing: ReturnType<typeof pricingByModel>;
-  sandboxes: Part<SandboxUsage>;
+  manifests: ReturnType<typeof pricingByModel>;
+  prices: Part<UnitPrices>;
+  sandboxes: Part<PricedSandboxes>;
 }
 
 const STATUS: Record<Statement['status'], { label: string; tone: 'warning' | 'neutral' | 'success' }> = {
@@ -131,12 +171,13 @@ const STATUS: Record<Statement['status'], { label: string; tone: 'warning' | 'ne
 };
 
 function MonthBlock(props: MonthProps) {
-  const { month, live, open, onToggle, statement, statementsLoading, payments, meter, pricing, sandboxes } = props;
-  const inference = useMonthInference(month, live, meter, pricing);
+  const { month, live, open, onToggle, statement, payments, meter, manifests, prices, sandboxes } = props;
+  const inference = useMonthInference(month, live, meter, manifests, prices);
+  const used = usedOf(inference, sandboxes);
   const t = statement?.totals;
-  const pending = statementsLoading ? '…' : '—';
-  const charged = t ? cents(t.charges_usd_cents ?? 0) : pending;
-  const topups = t ? cents(t.payments_in_cents ?? 0) : pending;
+  // No statement (loading, or none for this month): a dash, never $0.00.
+  const charged = t ? cents(t.charges_usd_cents ?? 0) : '—';
+  const topups = t ? cents(t.payments_in_cents ?? 0) : '—';
   const label = monthLabel(month);
   const status = statement ? STATUS[statement.status] : live ? STATUS.open : null;
 
@@ -194,7 +235,7 @@ function MonthBlock(props: MonthProps) {
                 sx={{ ...text.secondary, ...tabular, flexWrap: 'wrap', justifyContent: 'flex-end', columnGap: '20px' }}
               >
                 <span>
-                  Used <b style={{ color: color.text }}>{partMoney(inference)}</b>
+                  Used <b style={{ color: color.text }}>{partMoney(used)}</b>
                 </span>
                 <span>
                   Charged <b style={{ color: color.text }}>{charged}</b>
@@ -218,9 +259,10 @@ function MonthBlock(props: MonthProps) {
             <Tile
               accent
               label={live ? 'Used this month' : 'Used'}
-              value={partMoney(inference)}
-              note={usedNote(inference, live)}
-              detail={inference.kind === 'error' ? inference.detail : undefined}
+              value={partMoney(used)}
+              note={usedNote(used, live)}
+              detail={used.kind === 'error' ? used.detail : undefined}
+              error={used.kind === 'error'}
             />
             <Tile label="Charged" value={charged} note={t ? 'Taken from your balance' : undefined} />
             {/* The line explains the figure, so it shows only with one (no statement: a dash, no line). */}
@@ -228,7 +270,7 @@ function MonthBlock(props: MonthProps) {
           </Box>
 
           <Box marginTop="18px">
-            <Row head item={live ? 'Used this month' : `Used in ${label}`} used="Usage" amount="At list price" />
+            <Row head item={live ? 'Used this month' : `Used in ${label}`} used="Usage" amount="At network prices" />
             <InferenceRows part={inference} />
             <SandboxRows part={sandboxes} />
           </Box>
@@ -238,18 +280,25 @@ function MonthBlock(props: MonthProps) {
   );
 }
 
-function usedNote(p: Part<InferenceUsage & { from: string | null }>, live: boolean): string | undefined {
-  if (p.kind === 'loading') return undefined;
+function usedNote(p: Part<{ without: string[]; from: string | null }>, live: boolean): string | undefined {
+  if (p.kind === 'loading') return 'Reading…';
   if (p.kind !== 'ready') return p.message;
-  const notes = [live ? `Live · updates every ${LIVE_MS / 1000} s · estimate` : 'At list price · estimate'];
+  const notes = [live ? `Live · updates every ${LIVE_MS / 1000} s · estimate` : 'At network prices · estimate'];
   // The meters no longer keep the month's start: the figure is from this day on.
   if (p.data.from) notes.push(`from ${p.data.from}, older use isn’t kept`);
-  if (p.data.unpriced.length) notes.push(`without ${p.data.unpriced.join(', ')} (no price)`);
+  if (p.data.without.length) notes.push(`without ${p.data.without.join(' and ')} (not on this network)`);
   return notes.join(' · ');
 }
 
-function Tile(props: { label: string; value: string; note?: string; detail?: string; accent?: boolean }) {
-  const { label, value, note, detail, accent } = props;
+function Tile(props: {
+  label: string;
+  value: string;
+  note?: string;
+  detail?: string;
+  accent?: boolean;
+  error?: boolean;
+}) {
+  const { label, value, note, detail, accent, error } = props;
   return (
     <Box
       sx={{
@@ -264,7 +313,7 @@ function Tile(props: { label: string; value: string; note?: string; detail?: str
         {value}
       </Typography>
       {note && (
-        <Typography sx={{ ...text.caption, marginTop: '4px' }} title={detail}>
+        <Typography sx={{ ...text.caption, marginTop: '4px' }} title={detail} color={error ? 'error' : undefined}>
           {note}
         </Typography>
       )}
@@ -301,6 +350,9 @@ function Note({ children }: { children: ReactNode }) {
   return <Typography sx={{ ...text.caption, padding: '2px 0 4px 18px' }}>{children}</Typography>;
 }
 
+/** GPU units, H100-seconds: "0.000078 GPU units", "1.2K GPU units". */
+const gpuText = (n: number) => `${n >= 1 ? compactNum(n) : plainSmall(n)} GPU unit${n === 1 ? '' : 's'}`;
+
 function InferenceRows({ part }: { part: Part<InferenceUsage> }) {
   const n = part.kind === 'ready' ? part.data.models.length : 0;
   const group = (
@@ -325,14 +377,14 @@ function InferenceRows({ part }: { part: Part<InferenceUsage> }) {
       {group}
       {!n && <Note>No inference this month.</Note>}
       {part.data.models.map((m) => (
-        <Row key={m.model} item={m.model} used={usageText(m)} amount={m.usd == null ? 'No price' : money(m.usd)} />
+        <Row key={m.model} item={m.model} used={`${usageText(m)} · ${gpuText(m.gpuUnits)}`} amount={usedMoney(m.usd)} />
       ))}
     </>
   );
 }
 
-function SandboxRows({ part }: { part: Part<SandboxUsage> }) {
-  const group = <Row group item="Sandboxes" used="CPU and RAM" amount="No price list yet" />;
+function SandboxRows({ part }: { part: Part<PricedSandboxes> }) {
+  const group = <Row group item="Sandboxes" used="CPU and RAM, as billed" amount={partMoney(part)} />;
   if (part.kind === 'loading')
     return (
       <>
@@ -347,8 +399,8 @@ function SandboxRows({ part }: { part: Part<SandboxUsage> }) {
         <Note>{part.message}</Note>
       </>
     );
-  const { cpuHours, ramGibHours, partial } = part.data;
-  if (cpuHours === 0 && ramGibHours === 0)
+  const { cpuSeconds, ramGibSeconds, partial, cpu, ram } = part.data;
+  if (cpuSeconds === 0 && ramGibSeconds === 0)
     return (
       <>
         {group}
@@ -359,8 +411,8 @@ function SandboxRows({ part }: { part: Part<SandboxUsage> }) {
   return (
     <>
       {group}
-      <Row item="CPU" used={`${floor}${hours(cpuHours)} vCPU-h`} amount="—" />
-      <Row item="RAM" used={`${floor}${hours(ramGibHours)} GB-h`} amount="—" />
+      <Row item="CPU" used={`${floor}${hours(cpuSeconds / 3600)} vCPU-h`} amount={usedMoney(cpu)} />
+      <Row item="RAM" used={`${floor}${hours(ramGibSeconds / 3600)} GiB-h`} amount={usedMoney(ram)} />
     </>
   );
 }
