@@ -223,7 +223,8 @@ function MonthBlock(props: MonthProps) {
               detail={inference.kind === 'error' ? inference.detail : undefined}
             />
             <Tile label="Charged" value={charged} note={t ? 'Taken from your balance' : undefined} />
-            <Tile label="Top-ups" value={topups} note={topupLine || undefined} />
+            {/* The line explains the figure, so it shows only with one (no statement: a dash, no line). */}
+            <Tile label="Top-ups" value={topups} note={(t && topupLine) || undefined} />
           </Box>
 
           <Box marginTop="18px">
