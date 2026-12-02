@@ -1,4 +1,4 @@
-import type { ConsoleApi } from './client';
+import { ApiError, type ConsoleApi } from './client';
 import type { SessionInfo } from './types';
 
 /** The part of the wallet's signer sign-in needs (`CefSigner` from @cef-ai/wallet). */
@@ -43,6 +43,9 @@ export async function signIn(
   onSigned?.();
   return api.verify({ challenge_id: challenge.challenge_id, account, signature: toHex(signature), scheme });
 }
+
+/** The backend refused the wallet because it has no role in this cluster. */
+export const isNoRole = (e: unknown): boolean => e instanceof ApiError && e.code === 'no_role';
 
 /** Wallet error codes that mean "the wallet needs one more click from the page" to sign. */
 const NEEDS_CLICK = new Set(['gesture-required', 'popup-blocked']);
