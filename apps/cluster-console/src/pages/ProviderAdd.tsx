@@ -145,7 +145,7 @@ export function ProviderAdd() {
               Renting at a cloud needs an operator admitted by the cluster team. This provider has none yet.
             </Typography>
           ) : access.signedIn(op) ? (
-            <RentAt op={op} access={access} />
+            <RentAt key={op.id} op={op} access={access} />
           ) : (
             <OperatorSignIn op={op} access={access} />
           )}
