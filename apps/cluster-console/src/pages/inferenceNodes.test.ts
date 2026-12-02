@@ -301,6 +301,35 @@ describe('gpuUse', () => {
   });
 });
 
+describe('node order and model errors', () => {
+  const served = (id: string, in_flight: number | null, first_seen?: string) => ({
+    ...node(id, { devices: [dev('0')], models: [{ ...mod('glm', ['0']), in_flight }] }),
+    first_seen,
+  });
+
+  it('orders serving nodes by requests in flight, then newest first seen, then name', () => {
+    const nodes = [
+      served('quiet-old', 0, '2026-01-01T00:00:00Z'),
+      served('quiet-new', 0, '2026-12-01T00:00:00Z'),
+      served('busy', 7, '2026-02-01T00:00:00Z'),
+      served('unknown-a', null),
+    ];
+    const rows = nodeRows(
+      nodes,
+      nodes.map((n) => metrics(`${n.id}-host`, [0.5])),
+    );
+    expect(rows.map((r) => r.key)).toEqual(['busy', 'quiet-new', 'quiet-old', 'unknown-a']);
+    expect(rows.find((r) => r.key === 'busy')?.inFlight).toBe(7);
+  });
+
+  it('carries a failed model’s reason and raw detail to its instance', () => {
+    const failed = { ...mod('glm', ['0'], 'error'), error: 'Out of GPU memory', error_detail: 'CUDA OOM at …' };
+    const [r] = nodeRows([node('n', { devices: [dev('0')], models: [failed] })], []);
+    expect(r.instances[0].load.error).toBe('Out of GPU memory');
+    expect(r.instances[0].load.error_detail).toBe('CUDA OOM at …');
+  });
+});
+
 describe('node status groups', () => {
   it('sorts up first, then loading, then down; by name within a group', () => {
     const nodes = [
@@ -319,7 +348,7 @@ describe('node status groups', () => {
       metrics('0-up-host', [0.5]),
     ]);
     expect(rows.map((r) => r.key)).toEqual(['0-up', 'a-up', 'b-loading', 'c-down']);
-    expect(rows.map(nodeGroup)).toEqual([0, 0, 1, 3]);
+    expect(rows.map(nodeGroup)).toEqual([0, 0, 1, 4]);
   });
 
   it('a down node shows its models as was loaded, not ready', () => {

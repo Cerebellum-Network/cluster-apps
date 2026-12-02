@@ -30,7 +30,8 @@ import { nodeFromSearch } from '~/modelControl/location';
 import { useDownRows } from './DownRows';
 import { NodeDetail, nodeColumns } from './NodesTable';
 import { capacityByCard, poolCapacity, poolHosts, type CardCapacity } from './gpuPool';
-import { GROUP_DOWN, nodeGroup, nodeRows, rowToOpen, stateWords, type NodeRow } from './inferenceNodes';
+import { GROUP } from './nodeOrder';
+import { nodeGroup, nodeRows, rowToOpen, stateWords, type NodeRow } from './inferenceNodes';
 import { aligned, joinModels, lastKnown, missingLine, nowLoad, peakOf, sumKnown, type ModelRow } from './serviceMath';
 
 const DEFAULT_DAYS = 7;
@@ -72,7 +73,7 @@ export function Inference() {
 
   const down = useDownRows(
     nodes ?? [],
-    (r) => nodeGroup(r) === GROUP_DOWN,
+    (r) => nodeGroup(r) === GROUP.down,
     (r) => r.key,
     openNode,
   );

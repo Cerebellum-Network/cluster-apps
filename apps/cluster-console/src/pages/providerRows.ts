@@ -1,6 +1,7 @@
 import type { CloudHost } from '~/api/cloud';
 
-import { GROUP_DOWN, markStale, nodeGroup, type NodeRow } from './inferenceNodes';
+import { markStale, nodeGroup, type NodeRow } from './inferenceNodes';
+import { compareNodes, GROUP, type Group } from './nodeOrder';
 
 /**
  * The rows of My nodes: every host of every operator of the provider, joined by
@@ -30,14 +31,14 @@ export interface ProviderRow {
   removing: CloudHost | null;
 }
 
-/** Where a host sorts: 0 up, 1 starting, 2 stopped or being removed, 3 down (running, its node reported down). */
-export function hostGroup(row: Pick<ProviderRow, 'host' | 'node' | 'joined' | 'removing'>): number {
+/** Where a host sorts: its node's group once it runs (serving, loading, booting or down), booting while it starts, stopped when it is stopped or being removed. */
+export function hostGroup(row: Pick<ProviderRow, 'host' | 'node' | 'joined' | 'removing'>): Group {
   const s = row.host.status;
-  if (row.removing || s === 'stopped' || s === 'stopping' || s === 'failed') return 2;
-  if (s === 'provisioning' || s === 'booting') return 1;
-  // running: its node says whether it is up (a wallet that cannot read the cluster only has the host's own word).
-  if (row.joined) return nodeGroup(row.node) === GROUP_DOWN ? GROUP_DOWN : 0;
-  return row.host.node_id ? 0 : 1;
+  if (row.removing || s === 'stopped' || s === 'stopping' || s === 'failed') return GROUP.stopped;
+  if (s === 'provisioning' || s === 'booting') return GROUP.booting;
+  // running: its node says how it is (a wallet that cannot read the cluster only has the host's own word).
+  if (row.joined) return nodeGroup(row.node);
+  return row.host.node_id ? GROUP.serving : GROUP.booting;
 }
 
 /** The stand-in node of a host the cluster has no node state for: what the host itself says. */
@@ -53,14 +54,15 @@ export function hostNode(h: Pick<CloudHost, 'id' | 'node_id' | 'name' | 'label'>
     up: null,
     version: null,
     lastSeen: null,
+    inFlight: 0,
+    since: null,
     instances: [],
     gpus: [],
   };
 }
 
 /**
- * Rows for hosts: up first, then starting, then stopped, then down; by name
- * within each. Each takes the node of its `node_id` from `nodes` when that is
+ * Rows for hosts in the shared node order (`compareNodes`), a host's created time being its age. Each takes the node of its `node_id` from `nodes` when that is
  * there; the node's instances are marked stale while its host stops, is
  * stopped or is being removed.
  */
@@ -99,9 +101,15 @@ export function providerRows(
     })
     .sort(
       (a, b) =>
-        hostGroup(a) - hostGroup(b) ||
-        a.node.name.localeCompare(b.node.name) ||
+        compareNodes({ ...hostOrder(a), name: a.node.name }, { ...hostOrder(b), name: b.node.name }) ||
         a.operator.localeCompare(b.operator) ||
         a.host.id.localeCompare(b.host.id),
     );
 }
+
+const hostOrder = (r: ProviderRow) => ({
+  group: hostGroup(r),
+  inFlight: r.node.inFlight,
+  since: r.host.created_at,
+  key: r.key,
+});

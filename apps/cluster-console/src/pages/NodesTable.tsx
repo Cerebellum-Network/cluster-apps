@@ -7,6 +7,7 @@ import { QuotaBar } from '~/components/charts';
 import { color, Facts, hairline, Meter, Mono, NARROW, text, UpStatus, type Column } from '~/components/ui';
 import { ago, bytes, percent, shortKey } from '~/format';
 import { EngineLog } from '~/modelControl/EngineLog';
+import { failed, ModelError } from '~/modelControl/ModelError';
 import { InstanceActions } from '~/modelControl/InstanceActions';
 import { LoadModelButton } from '~/modelControl/LoadModelButton';
 import { settingsUrl } from '~/modelControl/location';
@@ -160,6 +161,7 @@ export function Instances({ r, open, readOnly }: { r: NodeRow; open: boolean; re
             </Typography>
             {line.gpus && <Typography sx={text.caption}>{line.gpus}</Typography>}
             <LoadNote i={i} now={now} />
+            {!i.stale && <ModelError p={i.load} />}
           </Box>
         );
       })}
@@ -252,7 +254,10 @@ function ModelControl({ r, onChanged, readOnly }: { r: NodeRow; onChanged?: () =
                   {line.gpus ? ` · ${line.gpus}` : ''}
                 </Typography>
                 <LoadNote i={i} now={now} />
-                {i.load.phase === 'loading' && !i.stale && <EngineLog p={i.load} />}
+                {!i.stale && <ModelError p={i.load} />}
+                {!i.stale && (i.load.phase === 'loading' || failed({ status: i.status, ...i.load })) && (
+                  <EngineLog p={i.load} />
+                )}
               </Box>
               {!readOnly && !i.stale && (
                 <InstanceActions
