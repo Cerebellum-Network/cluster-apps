@@ -9,6 +9,7 @@ import type { Payment, Prices, Statement } from '~/billing/api';
 import type { Loadable } from '~/billing/useBilling';
 import { compact as compactNum, money, monthLabel, plainSmall, runway, shortDate, usd } from '~/billing/format';
 import { topupNote } from '~/billing/model';
+import { usedOf } from '~/billing/usedOf';
 import { hours, monthOf, monthSpan, usageText, type InferenceUsage, type UnitPrices } from '~/billing/usage';
 import {
   LIVE_MS,
@@ -33,35 +34,6 @@ const usedMoney = (v: number) => (v > 0 && v < 0.00001 ? '< $0.00001' : usd(v));
 
 /** A part's money: a dash until it is read, and when it can't be. */
 const partMoney = (p: Part<{ usd: number }>) => (p.kind === 'ready' ? usedMoney(p.data.usd) : '—');
-
-/**
- * Used: inference plus sandboxes, once both are read. A part this network
- * doesn't have adds nothing and is named; a part that failed blanks the total.
- */
-function usedOf(
-  inference: Part<InferenceUsage & { from: string | null }>,
-  sandboxes: Part<PricedSandboxes>,
-): Part<{ usd: number; without: string[]; from: string | null }> {
-  const parts = [
-    ['inference', inference],
-    ['sandboxes', sandboxes],
-  ] as const;
-  const failed = parts.find(([, p]) => p.kind === 'error');
-  if (failed) return failed[1] as Part<never>;
-  if (parts.some(([, p]) => p.kind === 'loading')) return { kind: 'loading' };
-  const ready = parts.filter(([, p]) => p.kind === 'ready');
-  if (!ready.length) return inference as Part<never>;
-  return {
-    kind: 'ready',
-    data: {
-      usd:
-        (inference.kind === 'ready' ? inference.data.usd : 0) + (sandboxes.kind === 'ready' ? sandboxes.data.usd : 0),
-      without: parts.filter(([, p]) => p.kind === 'unavailable').map(([name]) => name),
-      from: inference.kind === 'ready' ? inference.data.from : null,
-    },
-    at: Math.max(...ready.map(([, p]) => (p.kind === 'ready' ? p.at : 0))),
-  };
-}
 
 const tabular = { fontVariantNumeric: 'tabular-nums' } as const;
 
@@ -377,7 +349,12 @@ function InferenceRows({ part }: { part: Part<InferenceUsage> }) {
       {group}
       {!n && <Note>No inference this month.</Note>}
       {part.data.models.map((m) => (
-        <Row key={m.model} item={m.model} used={`${usageText(m)} · ${gpuText(m.gpuUnits)}`} amount={usedMoney(m.usd)} />
+        <Row
+          key={m.model}
+          item={m.model}
+          used={m.gpuUnits === 0 ? usageText(m) : `${usageText(m)} · ${gpuText(m.gpuUnits)}`}
+          amount={m.gpuUnits === 0 ? 'not priced' : usedMoney(m.usd)}
+        />
       ))}
     </>
   );

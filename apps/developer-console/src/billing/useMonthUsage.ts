@@ -11,7 +11,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { useCompute } from '~/compute/ComputeProvider';
 import { useUsageRecords } from '~/compute/hooks';
-import { nameOf, queryMetrics } from '~/inference/metricsApi';
+import { GatewayError, nameOf, queryMetrics } from '~/inference/metricsApi';
 import type { ModelCard } from '~/inference/model';
 import { byLabel, secondsWindow } from '~/inference/usageMath';
 import { isAuthError, metricsNotConfigured } from '~/inference/usageReads';
@@ -73,6 +73,12 @@ function withPrices<T, R>(part: Part<T>, prices: Part<UnitPrices>, price: (t: T,
 
 const shortDay = (ms: number) =>
   new Date(ms).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+
+/** Why the sandbox usage couldn't be read, as the Sandboxes row says it. */
+export const sandboxReadNote = (error: string) =>
+  /\b(401|403)\b|unauthori[sz]ed|forbidden/i.test(error)
+    ? 'Couldn’t read sandbox usage: no access. Counted as $0.'
+    : 'Couldn’t read sandbox usage. Counted as $0.';
 
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -165,7 +171,12 @@ export function useMonthInference(
           labels: direction ? { direction } : undefined,
         },
         ctl.signal,
-      ).then(byLabel);
+      ).then(byLabel, (e: unknown) => {
+        // A gateway that doesn't serve one meter (older allow-list, 400/404) leaves it empty rather
+        // than blanking the month: the others still price and label what was used.
+        if (e instanceof GatewayError && (e.status === 400 || e.status === 404)) return new Map<string, number>();
+        throw e;
+      });
     Promise.all([
       q('inference_gateway_usage_total', 'input'),
       q('inference_gateway_usage_total', 'output'),
@@ -249,7 +260,7 @@ export function useSandboxMonths(
         data: sandboxTotals(polled.data.items, month, polled.data.truncated),
         at: polled.at ?? Date.now(),
       };
-    if (polled.error) return { kind: 'error', message: 'Couldn’t read your sandboxes.', detail: polled.error };
+    if (polled.error) return { kind: 'error', message: sandboxReadNote(polled.error), detail: polled.error };
     return { kind: 'loading' };
   };
   return (month) => withPrices(totals(month), prices, (t, p) => ({ ...t, ...priceSandboxes(t, p) }));

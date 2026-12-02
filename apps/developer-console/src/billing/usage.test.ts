@@ -195,3 +195,22 @@ describe('sandboxes', () => {
     expect(hours(1234.5)).toBe('1,234.5');
   });
 });
+
+describe('priceInference without model-card pricing', () => {
+  const unit = { cpu: 0, ram: 0, gpu: 2 } as ReturnType<typeof unitPrices> & object;
+  const map = (e: [string, number][]) => new Map(e);
+  it('a card without pricing still prices by gpu units', () => {
+    const r = priceInference(
+      { input: map([['m', 10]]), output: map([['m', 5]]), gpu: map([['m', 3]]) },
+      pricingByModel([{ id: '1/m/1', name: 'm' } as ModelCard]),
+      unit,
+    );
+    expect(r.usd).toBe(6);
+    expect(r.models[0].unit).toBe('unit');
+  });
+  it('tokens but no gpu units: shown, $0, no throw', () => {
+    const r = priceInference({ input: map([['m', 100]]), output: map([['m', 40]]), gpu: map([]) }, new Map(), unit);
+    expect(r.usd).toBe(0);
+    expect(r.models[0]).toMatchObject({ input: 100, output: 40, gpuUnits: 0, usd: 0 });
+  });
+});
