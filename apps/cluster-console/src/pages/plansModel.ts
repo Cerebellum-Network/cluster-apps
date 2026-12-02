@@ -67,6 +67,8 @@ export function nextPeriod(now: Date): Date {
 export const dayLabel = (d: Date) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 
 const accounts = (n: number) => `${intFmt.format(n)} ${n === 1 ? 'account' : 'accounts'}`;
+/** A verb agreeing with a count: verb(1, 'keep') is 'keeps'. */
+const verb = (n: number, v: string) => (n === 1 ? (v === 'have' ? 'has' : `${v}s`) : v);
 
 /** Who a published version reaches, and when, in the words of the confirm step. */
 export function publishImpact(p: AdminPlan, applyTo: ApplyTo, now: Date): string[] {
@@ -79,7 +81,9 @@ export function publishImpact(p: AdminPlan, applyTo: ApplyTo, now: Date): string
     return [
       n === 0
         ? `No account is on ${p.name} yet.`
-        : `The ${accounts(n)} on ${p.name} now keep the version they have: they are pinned to it.`,
+        : n === 1
+          ? `The 1 account on ${p.name} now keeps the version it has: it is pinned to it.`
+          : `The ${accounts(n)} on ${p.name} now keep the version they have: they are pinned to it.`,
       `${takers} from now get version ${next}.`,
     ];
   }
@@ -87,16 +91,16 @@ export function publishImpact(p: AdminPlan, applyTo: ApplyTo, now: Date): string
     following === 0
       ? [`No account follows ${p.name}'s current version.`]
       : [
-          `${accounts(following)} on ${p.name} keep version ${p.version} until their next fee on ${on}, then move to version ${next}: its limits, fee and included use.`,
+          `${accounts(following)} on ${p.name} ${verb(following, 'keep')} version ${p.version} until ${following === 1 ? 'its' : 'their'} next fee on ${on}, then ${verb(following, 'move')} to version ${next}: its limits, fee and included use.`,
         ];
   out.push(`${takers} from now get version ${next} at once.`);
-  if (p.pinned > 0) out.push(`${accounts(p.pinned)} pinned to an older version stay on it.`);
+  if (p.pinned > 0) out.push(`${accounts(p.pinned)} pinned to an older version ${verb(p.pinned, 'stay')} on it.`);
   return out;
 }
 
 /** The pinned accounts' move to the current version, as the unpin confirm says it. */
 export function unpinImpact(p: AdminPlan, now: Date): string {
-  return `${accounts(p.pinned)} pinned to an older version of ${p.name} move to version ${p.version} on ${dayLabel(nextPeriod(now))}, at their next fee.`;
+  return `${accounts(p.pinned)} pinned to an older version of ${p.name} ${verb(p.pinned, 'move')} to version ${p.version} on ${dayLabel(nextPeriod(now))}, at ${p.pinned === 1 ? 'its' : 'their'} next fee.`;
 }
 
 /**

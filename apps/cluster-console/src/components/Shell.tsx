@@ -20,8 +20,8 @@ const MANAGE: NavItem[] = [
   { to: '/', label: 'Overview' },
   { to: '/nodes', label: 'Nodes' },
   { to: '/customers', label: 'Customers' },
-  { to: '/revenue', label: 'Revenue' },
   { to: '/plans', label: 'Plans' },
+  { to: '/revenue', label: 'Revenue' },
 ];
 
 /** One entry per service the cluster runs; each page shows its use of each node. */

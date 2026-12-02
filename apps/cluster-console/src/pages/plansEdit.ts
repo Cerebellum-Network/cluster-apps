@@ -1,0 +1,195 @@
+import type { AdminPlan, PlanLimits, PlanSettings, PlanTerms } from '~/api/plans';
+
+import { formFromTerms, givesLess, holders, termsDiff, termsFromForm } from './plansModel';
+
+/**
+ * The Plans board (canvas e0): every plan is a column the manager edits in
+ * place, and the changes are saved together. This is the logic apart from
+ * React: a column's draft, what it changes, and the check against the
+ * cluster's capacity.
+ */
+
+/** One plan's column as the manager edits it. A blank field is left out of the plan. */
+export interface Draft {
+  fee: string;
+  included: string;
+  /** Requests at once on each model (the limits' "*"). */
+  inference: string;
+  storage: string;
+  delivery: string;
+  offered: boolean;
+  /** Sell up to: blank is no cap. */
+  cap: string;
+}
+
+export type Field = keyof Draft;
+
+export function draftOf(p: AdminPlan): Draft {
+  const f = formFromTerms(p);
+  const star = p.limits.inference?.models?.['*']?.maxInFlight;
+  return {
+    fee: f.fee,
+    included: p.included_cents ? f.included : '',
+    inference: star === undefined ? '' : `${star}`,
+    storage: f.storage,
+    delivery: f.delivery,
+    offered: p.public,
+    cap: p.for_sale === null ? '' : `${p.for_sale}`,
+  };
+}
+
+/** What a column's draft changes: a new version for its terms, settings for the rest. */
+export interface PlanChange {
+  plan: AdminPlan;
+  terms?: PlanTerms;
+  settings?: PlanSettings;
+  /** One line per change, as the unsaved-changes bar says it: "Pro: Requests per model 20 at once → 24 at once". */
+  lines: string[];
+  errors: Partial<Record<Field, string>>;
+  /** The new terms cost more or give less. */
+  less: boolean;
+}
+
+export function changeOf(p: AdminPlan, d: Draft): PlanChange {
+  const base = formFromTerms(p);
+  const others = base.models.filter((m) => m.pattern !== '*' && m.pattern !== '');
+  const models = [...others, ...(d.inference.trim() ? [{ pattern: '*', max: d.inference }] : [])];
+  const r = termsFromForm({
+    fee: d.fee.trim() || '0',
+    included: d.included.trim() || '0',
+    models,
+    storage: d.storage,
+    delivery: d.delivery,
+  });
+  const out: PlanChange = { plan: p, lines: [], errors: {}, less: false };
+  if ('errors' in r) {
+    const e = r.errors;
+    if (e.fee) out.errors.fee = e.fee;
+    if (e.included) out.errors.included = e.included;
+    if (e.storage) out.errors.storage = e.storage;
+    if (e.delivery) out.errors.delivery = e.delivery;
+    const star = e[`model${models.length - 1}`];
+    if (star && d.inference.trim()) out.errors.inference = star;
+  } else if (termsDiff(p, r.terms).length) {
+    out.terms = r.terms;
+    out.less = givesLess(p, r.terms);
+    for (const x of termsDiff(p, r.terms)) out.lines.push(`${p.name}: ${x.what} ${x.from} → ${x.to}`);
+  }
+
+  const settings: PlanSettings = {};
+  if (d.offered !== p.public) {
+    settings.public = d.offered;
+    out.lines.push(`${p.name}: ${d.offered ? 'shown in the Developer Console' : 'hidden from the Developer Console'}`);
+  }
+  const cap = d.cap.trim();
+  if (cap && !/^\d+$/.test(cap)) out.errors.cap = 'A whole number, or blank for no limit.';
+  else {
+    const forSale = cap ? Number(cap) : null;
+    if (forSale !== p.for_sale) {
+      settings.for_sale = forSale;
+      const say = (n: number | null) => (n === null ? 'no limit' : `${n}`);
+      out.lines.push(`${p.name}: sell up to ${say(p.for_sale)} → ${say(forSale)}`);
+    }
+  }
+  if (Object.keys(settings).length) out.settings = settings;
+  return out;
+}
+
+export const dirty = (c: PlanChange) => !!c.terms || !!c.settings;
+
+// ------------------------------------------------------------ capacity
+
+/** What the plans sell is checked against this share of capacity by default (nothing is reserved). */
+export const SELL_UP_TO = 150;
+/** Copies of each byte on the storage nodes: a quota of 1 GB takes 3 GB of disk. */
+export const DISK_COPIES = 3;
+
+const globRe = (pattern: string) =>
+  new RegExp(`^${pattern.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`);
+
+/** The requests at once a plan allows on a model: its own entry, then a matching pattern, then "*". */
+export function limitFor(l: PlanLimits, model: string): number | undefined {
+  const ms = l.inference?.models;
+  if (!ms) return undefined;
+  if (ms[model]) return ms[model].maxInFlight;
+  for (const [pattern, v] of Object.entries(ms)) {
+    if (pattern !== '*' && pattern.includes('*') && globRe(pattern).test(model)) return v.maxInFlight;
+  }
+  return ms['*']?.maxInFlight;
+}
+
+/** Free is best effort: a public plan with no fee is not counted against capacity. */
+export const counted = (p: AdminPlan) => !(p.public && p.fee_cents === 0);
+
+export interface Load {
+  name: string;
+  /** What the counted plans' accounts may take at once (requests, or GB of quota). */
+  sold: number;
+  /** Null: not known (no ready replica reports one, or the disk was not read). */
+  capacity: number | null;
+  /** sold ÷ capacity, in percent. */
+  share: number | null;
+  over: boolean;
+}
+
+export interface CapacityCheck {
+  models: Load[];
+  /** Storage quotas against the usable disk (disk ÷ copies), in GB. */
+  storage: Load | null;
+  /** Counted plans that set no inference limit, so cannot be counted. */
+  unlimited: string[];
+  /** Per counted plan: how many more accounts fit, and what stops them first. */
+  fits: Record<string, { n: number; by: string } | null>;
+}
+
+/**
+ * "If every paying customer ran all they may on one model at once": for each
+ * model, the counted plans' accounts × their limit on it, against the model's
+ * capacity; and their storage quotas against the usable disk. A check for the
+ * manager, not a rule.
+ */
+export function capacityCheck(
+  plans: AdminPlan[],
+  models: { model: string; capacity: number | null }[],
+  diskTotalBytes: number | null,
+  sellUpTo: number,
+): CapacityCheck {
+  const paying = plans.filter(counted);
+  const share = (sold: number, capacity: number | null) => (capacity ? (sold / capacity) * 100 : null);
+  const load = (name: string, sold: number, capacity: number | null): Load => {
+    const s = share(sold, capacity);
+    return { name, sold, capacity, share: s, over: s !== null && s > sellUpTo };
+  };
+  const out: CapacityCheck = {
+    models: models.map((m) =>
+      load(
+        m.model,
+        paying.reduce((n, p) => n + holders(p) * (limitFor(p.limits, m.model) ?? 0), 0),
+        m.capacity || null,
+      ),
+    ),
+    storage:
+      diskTotalBytes === null
+        ? null
+        : load(
+            'Storage quotas',
+            paying.reduce((n, p) => n + holders(p) * (p.limits.storage_gb ?? 0), 0),
+            diskTotalBytes / 1e9 / DISK_COPIES,
+          ),
+    unlimited: paying.filter((p) => !p.limits.inference?.models).map((p) => p.name),
+    fits: {},
+  };
+  const room = (l: Load) => (l.capacity === null ? null : (sellUpTo / 100) * l.capacity - l.sold);
+  for (const p of paying) {
+    let best: { n: number; by: string } | null = null;
+    const consider = (by: string, left: number | null, each: number | undefined) => {
+      if (left === null || !each) return;
+      const n = Math.max(0, Math.floor(left / each));
+      if (!best || n < best.n) best = { n, by };
+    };
+    for (const m of out.models) consider(m.name, room(m), limitFor(p.limits, m.name));
+    if (out.storage) consider('storage', room(out.storage), p.limits.storage_gb);
+    out.fits[p.id] = best;
+  }
+  return out;
+}
