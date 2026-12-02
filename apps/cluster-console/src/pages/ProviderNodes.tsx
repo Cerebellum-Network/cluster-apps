@@ -11,7 +11,8 @@ import { useCloud } from '~/cloud/useCloud';
 import { Loading, PageHeader, Panel, RowsTable, text } from '~/components/ui';
 import type { ShellContext } from '~/components/Shell';
 import { color } from '~/components/ui';
-import { providersOf } from '~/session/role';
+import { NoMachines } from '~/pages/NoMachines';
+import { hasNoMachines } from '~/session/role';
 import { useSession } from '~/session/SessionProvider';
 
 const VISUALLY_HIDDEN = {
@@ -108,24 +109,25 @@ function OperatorPanel({
 /** My nodes: the provider's cloud hosts, one section per Inference Operator. */
 export function ProviderNodes() {
   const { info } = useSession();
-  const { setNodeCount } = useOutletContext<ShellContext>();
+  const { setNodeCount, provider } = useOutletContext<ShellContext>();
   const access = useOperatorAccess();
-  const operators = useMemo(() => providersOf(info).flatMap((p) => p.operators), [info]);
+  const operators = useMemo(() => provider?.operators ?? [], [provider]);
   const [counts, setCounts] = useState<Record<string, number>>({});
-  const total = Object.values(counts).reduce((a, b) => a + b, 0);
+  const total = operators.reduce((a, op) => a + (counts[op.id] ?? 0), 0);
   useEffect(() => setNodeCount(total), [total, setNodeCount]);
 
   return (
     <>
       <PageHeader
         title="My nodes"
-        subtitle="The cloud hosts you run, at each operator your wallet belongs to."
+        subtitle={`The cloud hosts you run${provider && !provider.self ? ` for ${provider.name}` : ''}, at each operator that provider uses.`}
         actions={
           <Button component={Link} to="/provider/add" size="small" variant="contained">
             Add a machine
           </Button>
         }
       />
+      {hasNoMachines(provider) && <NoMachines account={provider?.account || info?.account || ''} />}
       <Box sx={{ display: 'grid', gap: 2 }}>
         {operators.map((op) => (
           <OperatorPanel
@@ -135,9 +137,6 @@ export function ProviderNodes() {
             onCount={(n) => setCounts((c) => (c[op.id] === n ? c : { ...c, [op.id]: n }))}
           />
         ))}
-        {operators.length === 0 && (
-          <Typography sx={text.secondary}>This wallet has no operator to run nodes at.</Typography>
-        )}
       </Box>
     </>
   );

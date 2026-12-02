@@ -108,4 +108,21 @@ describe('OperatorSessions', () => {
     sessions.adopt('verda', { account: 'aa', expires_at: '2030-01-01T00:00:00Z' });
     expect(sessions.signedIn('verda')).toBe(false);
   });
+
+  it('records what sign-once got: tokens kept per operator, failures kept for "Sign in again"', () => {
+    const store = memory();
+    const sessions = new OperatorSessions(() => store);
+    const boom = new Error('down');
+    sessions.record([
+      { op: verda, result: { ok: true, info: { ...info('tok'), roles: [], cluster: { id: 'c', name: '' } } } },
+      { op: nebius, result: { ok: false, error: boom } },
+    ]);
+    expect(sessions.token('verda')).toBe('tok');
+    expect(sessions.failure('verda')).toBeNull();
+    expect(sessions.signedIn('nebius')).toBe(false);
+    expect(sessions.failure('nebius')).toBe(boom);
+    // A later sign-in clears the failure.
+    sessions.adopt('nebius', info('t2'));
+    expect(sessions.failure('nebius')).toBeNull();
+  });
 });

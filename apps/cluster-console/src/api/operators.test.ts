@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { ApiError, ConsoleApi } from './client';
 import { isNotMember } from './operators';
-import { signIn } from './signIn';
+import { signOperator } from './signIn';
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -15,7 +15,7 @@ describe('isNotMember', () => {
     expect(isNotMember(new Error('not_member'))).toBe(false);
   });
 
-  it('is what an operator sign-in throws for a wallet outside HOSTS_MEMBERS', async () => {
+  it('is what an operator sign-in throws for a wallet that may not act for the provider', async () => {
     const fetchImpl = vi.fn(async (url: RequestInfo | URL) =>
       String(url).endsWith('/auth/challenge')
         ? json(200, { challenge_id: 'c', message: 'm', expires_at: '' })
@@ -23,7 +23,7 @@ describe('isNotMember', () => {
     );
     const api = new ConsoleApi('https://io', () => null, fetchImpl as unknown as typeof fetch);
     const signer = { type: 'sr25519', sign: async () => new Uint8Array([1]) };
-    const err = await signIn(api, 'aa', signer).catch((e: unknown) => e);
+    const err = await signOperator(api, 'aa', signer).catch((e: unknown) => e);
     expect(isNotMember(err)).toBe(true);
     expect(fetchImpl.mock.calls.map(([u]) => String(u))).toEqual([
       'https://io/api/v1/auth/challenge',

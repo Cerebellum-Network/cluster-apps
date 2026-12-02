@@ -1,5 +1,6 @@
 import { ConsoleApi } from '../api/client';
 import type { Operator, OperatorSessionInfo } from '../api/operators';
+import type { OperatorOutcome } from '../api/signIn';
 
 import {
   clearOperatorStored,
@@ -19,6 +20,7 @@ const trim = (v: string) => v.replace(/\/$/, '');
  */
 export class OperatorSessions {
   private readonly tokens = new Map<string, string>();
+  private readonly failures = new Map<string, unknown>();
   private readonly clients = new Map<string, { url: string; api: ConsoleApi }>();
 
   constructor(
@@ -47,12 +49,31 @@ export class OperatorSessions {
 
   adopt(id: string, s: OperatorSessionInfo) {
     if (!s.session) return;
+    this.failures.delete(id);
     this.tokens.set(id, s.session);
     saveOperatorStored(id, { token: s.session, account: s.account, expiresAt: s.expires_at }, this.store);
   }
 
+  /** Why the last sign-in to this operator did not give a session (it was down, or it refused), if so. */
+  failure(id: string): unknown {
+    return this.failures.get(id) ?? null;
+  }
+
+  fail(id: string, error: unknown) {
+    this.failures.set(id, error);
+  }
+
+  /** What `signOnce` got from each operator: sessions are kept, failures are remembered for "Sign in again". */
+  record(outcomes: OperatorOutcome[]) {
+    for (const o of outcomes) {
+      if (o.result.ok) this.adopt(o.op.id, o.result.info);
+      else this.fail(o.op.id, o.result.error);
+    }
+  }
+
   drop(id: string) {
     this.tokens.delete(id);
+    this.failures.delete(id);
     clearOperatorStored(id, this.store);
   }
 

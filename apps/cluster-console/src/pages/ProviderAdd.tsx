@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useOutletContext } from 'react-router-dom';
 import { Box, Stack, Typography } from '@cluster-apps/ui';
 import { ToggleButton, ToggleButtonGroup } from '@mui/material';
 
@@ -7,9 +7,9 @@ import type { Operator } from '~/api/operators';
 import { AddHostForm } from '~/cloud/AddHostForm';
 import { OperatorSignIn, useOperatorAccess, type OperatorAccess } from '~/cloud/OperatorAccess';
 import { useCloud } from '~/cloud/useCloud';
+import type { ShellContext } from '~/components/Shell';
 import { Loading, PageHeader, Pill, color, hairline, text } from '~/components/ui';
-import { providersOf, PROVIDER_HOME } from '~/session/role';
-import { useSession } from '~/session/SessionProvider';
+import { PROVIDER_HOME } from '~/session/role';
 
 function Choice({
   title,
@@ -81,11 +81,11 @@ function RentAt({ op, access }: { op: Operator; access: OperatorAccess }) {
 
 /** Add a machine: how, then the form. Renting at a cloud is the way today; installing on your own server is later. */
 export function ProviderAdd() {
-  const { info } = useSession();
+  const { provider } = useOutletContext<ShellContext>();
   const access = useOperatorAccess();
-  const operators = providersOf(info).flatMap((p) => p.operators);
+  const operators = provider?.operators ?? [];
   const [opId, setOpId] = useState(operators[0]?.id ?? '');
-  const op = operators.find((o) => o.id === opId) ?? null;
+  const op = operators.find((o) => o.id === opId) ?? operators[0] ?? null;
 
   return (
     <>
@@ -107,7 +107,9 @@ export function ProviderAdd() {
             sx={{ display: 'grid', gap: 1.25, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' } }}
           >
             <Choice title="Rent at a cloud" selected>
-              Start a GPU machine at one of your operators.
+              {operators.length > 0
+                ? 'Start a GPU machine at one of your operators.'
+                : 'Needs an operator admitted by the cluster team.'}
             </Choice>
             <Choice title="Install on your server" later>
               Run the node on a machine you own.
@@ -126,7 +128,7 @@ export function ProviderAdd() {
             <ToggleButtonGroup
               size="small"
               exclusive
-              value={opId}
+              value={op?.id ?? ''}
               onChange={(_, v: string | null) => v && setOpId(v)}
               aria-label="Operator"
               sx={{ marginBottom: 2 }}
@@ -139,7 +141,9 @@ export function ProviderAdd() {
             </ToggleButtonGroup>
           )}
           {!op ? (
-            <Typography sx={text.secondary}>This wallet has no operator to rent at.</Typography>
+            <Typography sx={text.secondary}>
+              Renting at a cloud needs an operator admitted by the cluster team. This provider has none yet.
+            </Typography>
           ) : access.signedIn(op) ? (
             <RentAt op={op} access={access} />
           ) : (

@@ -24,6 +24,8 @@ export function useOperatorAccess() {
   );
   return {
     ...signIn,
+    /** Why the sign-in at login did not give a session at this operator, if it did not. */
+    failure: (op: Operator): unknown => operatorSessions.failure(op.id),
     apiFor: (op: Operator) => operatorSessions.api(op),
     signedIn: (op: Operator) => operatorSessions.signedIn(op.id),
     signOut,
@@ -55,11 +57,12 @@ export function CopyKey({ publicKey }: { publicKey: string }) {
 /** "Sign in to Cere · Nebius": one compact button, or why the operator refused the wallet. */
 export function OperatorSignIn({ op, access }: { op: Operator; access: OperatorAccess }) {
   const s = access.state(op.id);
+  const failed = access.failure(op);
   if (s.notMemberKey) {
     return (
       <Stack spacing={1}>
         <Typography sx={{ fontSize: 13, color: color.warning }} role="status">
-          This wallet is not a member of {op.name}. Send this key to its owner to be added.
+          This wallet may not act at {op.name}. Send this key to the provider team's owner to be added as a proxy.
         </Typography>
         <CopyKey publicKey={s.notMemberKey} />
       </Stack>
@@ -80,13 +83,15 @@ export function OperatorSignIn({ op, access }: { op: Operator; access: OperatorA
             onClick={() => access.start(op)}
             startIcon={s.busy ? <CircularProgress size={14} color="inherit" /> : undefined}
           >
-            Sign in to {op.name}
+            {failed ? 'Sign in again' : `Sign in to ${op.name}`}
           </Button>
         )}
         <Typography sx={text.caption}>
           {s.needsClick
             ? 'The wallet needs one more click to sign you in.'
-            : 'The operator holds its own session for this wallet.'}
+            : failed
+              ? `${op.name} did not sign you in with the console: it may be down or refused this wallet.`
+              : 'The operator holds its own session for this wallet.'}
         </Typography>
       </Stack>
       {s.error && (

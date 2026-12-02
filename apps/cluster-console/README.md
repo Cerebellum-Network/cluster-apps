@@ -11,16 +11,25 @@ One button, **Sign in with SSCP wallet** (`@cef-ai/wallet-react`, appId `cluster
 
 1. The wallet connects. The passkey ceremony runs at the wallet; a wallet resumed from an earlier visit is offered as
    "Continue as …".
-2. In the same click, the console asks the wallet to sign the backend's challenge (`cluster-console sign-in`, cluster,
-   account, nonce, expiry) as raw bytes with the `data` intent. A wallet that has just logged in signs without a prompt;
-   a resumed one runs one passkey step-up in its own frame. If the wallet answers `gesture-required` or `popup-blocked`,
-   one **Continue** button signs from a fresh click.
-3. The backend checks the signature, reads the account's roles from the blockchain and returns a session. An account
-   with no role gets "This wallet has no role in this cluster".
+2. **Sign once.** The console makes a WebCrypto ECDSA P-256 session key (private half non-extractable), fetches the
+   console backend's challenge and that of every operator in the public `GET /api/v1/operators`, and asks the wallet to
+   sign ONE delegation message (`cluster-console sign-in`, the session key, then the challenges separated by `---`).
+   A wallet that has just logged in signs without a prompt; a resumed one runs one passkey step-up in its own frame. If
+   the wallet answers `gesture-required` or `popup-blocked`, one **Continue** button signs from a fresh click.
+3. The console backend verifies it (signature plus the session key's P1363 `r||s` proof over its own challenge), reads
+   the account's roles from the blockchain and returns a session with the providers the wallet acts for. Then each
+   operator in those providers verifies the same wallet signature with its own proof. An operator that is down is
+   skipped; its section on My nodes offers **Sign in again** (one wallet signature for that operator only). Any wallet
+   that proves its key gets a session: a manager sees the manager pages, every wallet the Provider pages.
 
 The signature is what proves the person holds the wallet's key; it moves no money and sends no transaction. The
-session is a bearer in `sessionStorage` (this tab only, never in a URL). A manager granted by the backend's devnet-only
-`EXTRA_MANAGERS` is shown as **Manager · set by backend config** under the account.
+sessions are bearers in `sessionStorage` (this tab only, never in a URL), one per service. A manager granted by the
+backend's devnet-only `EXTRA_MANAGERS` is shown as **Manager · set by backend config** under the account.
+
+Wallet transport: `walletTransport` in `/config.js` (runtime) or `VITE_WALLET_TRANSPORT` (build/dev). Unset, the wallet
+SDK uses the iframe on https (the console's origin must be on wallet-api's `WALLET_API_EMBED_TOP_ORIGINS`) and the popup
+on http. With the popup the wallet window stays on "Waiting for host" until the wallet session ends and the SDK has no
+close-only call, so the console logs the wallet out after a sign-in finishes or fails.
 
 ## Menu and screens
 
@@ -68,7 +77,10 @@ allows `https://localhost:5173` (certificates from `mkcert localhost`). Set `VIT
 popup instead.
 
 Runtime config (`/config.js`, mounted by the `cef-cluster-console` Helm chart): `consoleBackendUrl`, `walletOrigin`,
-`walletTransport`, `network`. Image: `cerebellumnetwork/cluster-console` (`.github/workflows/docker-build.yml` with `app: cluster-console`).
+`walletTransport`, `network`. Content-Security-Policy: `csp.conf` (baked default allows `*.ddcdragon.com`, which covers the
+devnet operators; the chart may mount its own copy, which must list the operator origins in `connect-src`). Without a
+mounted copy, `CSP_CONNECT_EXTRA` / `CSP_FRAME_EXTRA` (space-separated origins) extend `connect-src` / `frame-src` at
+container start. Image: `cerebellumnetwork/cluster-console` (`.github/workflows/docker-build.yml` with `app: cluster-console`).
 
 ```bash
 npm run check-types -w apps/cluster-console

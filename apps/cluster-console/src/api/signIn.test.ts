@@ -1,72 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { ApiError, ConsoleApi, query } from './client';
-import { failureOf, isCancelled, isNoRole, signIn, toHex } from './signIn';
+import { toHex } from './delegation';
+import { failureOf, isCancelled, normalizeKey } from './signIn';
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
-
-describe('signIn', () => {
-  it('signs the challenge message as raw bytes and verifies it', async () => {
-    const calls: { url: string; body?: unknown }[] = [];
-    const fetchImpl = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
-      const body = init?.body ? JSON.parse(init.body as string) : undefined;
-      calls.push({ url: String(url), body });
-      if (String(url).endsWith('/auth/challenge')) {
-        return json(200, { challenge_id: 'ch-1', message: 'cluster-console sign-in\nnonce: ab', expires_at: '' });
-      }
-      return json(200, {
-        session: 'tok',
-        account: 'aa',
-        roles: ['manager'],
-        expires_at: '',
-        cluster: { id: 'c', name: '' },
-      });
-    });
-    const api = new ConsoleApi('https://backend', () => null, fetchImpl as unknown as typeof fetch);
-    const signed: Uint8Array[] = [];
-    const signer = {
-      type: 'ed25519',
-      sign: vi.fn(async (bytes: Uint8Array) => {
-        signed.push(bytes);
-        return new Uint8Array([0, 1, 254, 255]);
-      }),
-    };
-
-    const out = await signIn(api, 'aa', signer);
-    expect(out.session).toBe('tok');
-    expect(new TextDecoder().decode(signed[0])).toBe('cluster-console sign-in\nnonce: ab');
-    expect(signer.sign.mock.calls[0][1]).toBe('data');
-    expect(calls[0]).toEqual({ url: 'https://backend/api/v1/auth/challenge', body: { account: 'aa' } });
-    expect(calls[1].body).toEqual({ challenge_id: 'ch-1', account: 'aa', signature: '0001feff', scheme: 'ed25519' });
-  });
-
-  it('passes sr25519 through as the scheme', async () => {
-    const fetchImpl = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) =>
-      String(url).endsWith('/auth/challenge')
-        ? json(200, { challenge_id: 'x', message: 'm', expires_at: '' })
-        : json(200, JSON.parse(init!.body as string)),
-    );
-    const api = new ConsoleApi('', () => null, fetchImpl as unknown as typeof fetch);
-    const out = (await signIn(api, 'aa', { type: 'sr25519', sign: async () => new Uint8Array([1]) })) as unknown as {
-      scheme: string;
-    };
-    expect(out.scheme).toBe('sr25519');
-  });
-
-  it('surfaces a refusal as an ApiError with its code', async () => {
-    const fetchImpl = vi.fn(async (url: RequestInfo | URL) =>
-      String(url).endsWith('/auth/challenge')
-        ? json(200, { challenge_id: 'x', message: 'm', expires_at: '' })
-        : json(403, { error: 'no role', code: 'no_role' }),
-    );
-    const api = new ConsoleApi('', () => null, fetchImpl as unknown as typeof fetch);
-    await expect(signIn(api, 'aa', { type: 'ed25519', sign: async () => new Uint8Array() })).rejects.toMatchObject({
-      status: 403,
-      code: 'no_role',
-    });
-  });
-});
 
 describe('ConsoleApi', () => {
   it('sends the session bearer and maps source_unavailable', async () => {
@@ -108,33 +47,7 @@ describe('helpers', () => {
   });
 });
 
-describe('signIn in one step', () => {
-  it('tells the caller once the wallet has signed, before the backend answers', async () => {
-    const order: string[] = [];
-    const fetchImpl = vi.fn(async (url: RequestInfo | URL) => {
-      order.push(String(url).endsWith('/auth/challenge') ? 'challenge' : 'verify');
-      return String(url).endsWith('/auth/challenge')
-        ? json(200, { challenge_id: 'x', message: 'm', expires_at: '' })
-        : json(200, {
-            session: 't',
-            account: 'aa',
-            roles: ['manager'],
-            expires_at: '',
-            cluster: { id: 'c', name: '' },
-          });
-    });
-    const api = new ConsoleApi('', () => null, fetchImpl as unknown as typeof fetch);
-    const signer = {
-      type: 'ed25519',
-      sign: async () => {
-        order.push('sign');
-        return new Uint8Array([1]);
-      },
-    };
-    await signIn(api, 'aa', signer, () => order.push('signed'));
-    expect(order).toEqual(['challenge', 'sign', 'signed', 'verify']);
-  });
-
+describe('wallet errors', () => {
   it('knows when the wallet needs one more click', async () => {
     const { needsClick, walletMessage } = await import('./signIn');
     expect(needsClick({ code: 'gesture-required' })).toBe(true);
@@ -144,51 +57,34 @@ describe('signIn in one step', () => {
     expect(walletMessage(new Error('x'))).toBeNull();
   });
 });
-
-describe('isNoRole', () => {
-  it('is true only for the backend refusing a wallet with no role', () => {
-    expect(isNoRole(new ApiError(403, 'no_role', 'no role'))).toBe(true);
-    expect(isNoRole(new ApiError(403, 'manager_only', 'managers only'))).toBe(false);
-    expect(isNoRole(new Error('no_role'))).toBe(false);
+describe('bearer', () => {
+  it('post sends the bearer when a session exists and none otherwise', async () => {
+    const seen: (string | undefined)[] = [];
+    const fetchImpl = vi.fn(async (_u: RequestInfo | URL, init?: RequestInit) => {
+      seen.push((init?.headers as Record<string, string>).Authorization);
+      return json(200, {});
+    });
+    let token: string | null = null;
+    const api = new ConsoleApi('https://backend', () => token, fetchImpl as unknown as typeof fetch);
+    await api.post('/x', {});
+    token = 'tok';
+    await api.post('/x', {});
+    expect(seen).toEqual([undefined, 'Bearer tok']);
   });
 });
 
-describe('isNoRole', () => {
-  it('is true only for the backend refusing a wallet with no role', () => {
-    expect(isNoRole(new ApiError(403, 'no_role', 'no role'))).toBe(true);
-    expect(isNoRole(new ApiError(403, 'manager_only', 'managers only'))).toBe(false);
-    expect(isNoRole(new Error('no_role'))).toBe(false);
-  });
-});
-
-describe('create a new wallet', () => {
-  const key = '0xAB12cd34';
-  const createWallet = async () => ({
-    publicKeyHex: key,
-    signer: { type: 'sr25519', sign: async () => new Uint8Array([1]) },
-  });
-
-  it('registers, signs, and a wallet with no role shows its full key', async () => {
-    const fetchImpl = vi.fn(async (url: RequestInfo | URL) =>
-      String(url).endsWith('/auth/challenge')
-        ? json(200, { challenge_id: 'x', message: 'm', expires_at: '' })
-        : json(403, { error: 'no role', code: 'no_role' }),
-    );
-    const api = new ConsoleApi('', () => null, fetchImpl as unknown as typeof fetch);
-    const cw = await createWallet();
-    const err = await signIn(api, 'ab12cd34', cw.signer).catch((e) => e);
-    expect(isNoRole(err)).toBe(true);
-    const shown = failureOf(err, cw.publicKeyHex, (e) => String(e));
-    expect(shown.deniedKey).toBe('ab12cd34');
-    expect(shown.error).toBeTruthy();
-  });
-
+describe('a failed sign-in', () => {
   it('a closed or cancelled wallet window is not an error', () => {
     for (const code of ['popup-closed', 'user-cancelled']) {
       const e = Object.assign(new Error('x'), { code });
       expect(isCancelled(e)).toBe(true);
-      expect(failureOf(e, null, String)).toEqual({ error: null, deniedKey: null });
+      expect(failureOf(e, String)).toBeNull();
     }
-    expect(failureOf(new Error('boom'), null, () => 'boom').error).toBe('boom');
+    expect(failureOf(new Error('boom'), () => 'boom')).toBe('boom');
+    expect(failureOf({ code: 'popup-blocked' }, String)).toMatch(/blocked the wallet window/);
+  });
+
+  it('reads a wallet key as the backend knows the account', () => {
+    expect(normalizeKey(' 0xAB12cd34 ')).toBe('ab12cd34');
   });
 });

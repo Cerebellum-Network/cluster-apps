@@ -44,12 +44,11 @@ function RequireArea({ area }: { area: Area }) {
   const { info } = useSession();
   const a = roleAreas(info, loadRole());
   const allowed = area === 'manager' ? a.manager : a.provider;
-  // A wallet with both roles opens in the one it used last.
+  // A manager opens in the area it used last.
   useEffect(() => {
-    if (a.switcher) saveRole(area);
-  }, [a.switcher, area]);
-  // A session with neither role keeps the manager pages: the backend decides what they show.
-  if (!allowed && a.home && a.home !== area) return <Navigate to={homeOf(a.home)} replace />;
+    if (a.switcher && allowed) saveRole(area);
+  }, [a.switcher, allowed, area]);
+  if (!allowed) return <Navigate to={homeOf(a.home)} replace />;
   return <Outlet />;
 }
 
