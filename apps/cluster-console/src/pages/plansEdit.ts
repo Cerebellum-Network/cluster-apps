@@ -1,4 +1,4 @@
-import type { AdminPlan, PlanLimits, PlanSettings, PlanTerms } from '~/api/plans';
+import type { AdminPlan, CapacitySettings, PlanLimits, PlanSettings, PlanTerms } from '~/api/plans';
 
 import { formFromTerms, givesLess, holders, termsDiff, termsFromForm } from './plansModel';
 
@@ -130,6 +130,23 @@ function modelCap(l: PlanLimits, model: string): number | undefined {
 export function limitFor(l: PlanLimits, model: string): number | undefined {
   const caps = [l.inference_max_in_flight, modelCap(l, model)].filter((n): n is number => n !== undefined);
   return caps.length ? Math.min(...caps) : undefined;
+}
+
+/**
+ * The models to check and each one's capacity. With the cluster's settings
+ * (console backend), a model's capacity is its setting, and a model with
+ * none is not checked; what the nodes report is kept beside it. Without them
+ * (a backend before the settings), the nodes' ceilings stand in.
+ */
+export function capacityModels(
+  nodes: { model: string; ceiling: number | null }[] | null,
+  settings: CapacitySettings | null,
+): { model: string; capacity: number | null; observed: number | null }[] | null {
+  if (!settings) return nodes?.map((m) => ({ model: m.model, capacity: m.ceiling, observed: m.ceiling })) ?? null;
+  const observed = new Map((nodes ?? []).map((m) => [m.model, m.ceiling]));
+  const set = new Map(settings.models.map((m) => [m.model, m.capacity]));
+  const names = [...new Set([...set.keys(), ...observed.keys()])].sort();
+  return names.map((model) => ({ model, capacity: set.get(model) ?? null, observed: observed.get(model) ?? null }));
 }
 
 /** Free is best effort: a public plan with no fee is not counted against capacity. */

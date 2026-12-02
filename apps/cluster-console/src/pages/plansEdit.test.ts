@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { AdminPlan } from '~/api/plans';
 
-import { capacityCheck, changeOf, counted, dirty, draftOf, limitFor } from './plansEdit';
+import { capacityCheck, capacityModels, changeOf, counted, dirty, draftOf, limitFor } from './plansEdit';
 
 const base: Omit<AdminPlan, 'id' | 'name'> = {
   fee_cents: 0,
@@ -146,5 +146,35 @@ describe('capacity', () => {
     expect(qwenFirst.fits.pro).toEqual({ n: 0, by: 'qwen3-32b-awq' });
     expect(tight.models.find((m) => m.name === 'qwen3-32b-awq')?.over).toBe(false);
     expect(capacityCheck([{ ...pro, accounts: 5 }], models, null, 150).models[1].over).toBe(true);
+  });
+});
+
+describe('capacityModels', () => {
+  const nodes = [
+    { model: 'glm-5.3', ceiling: 48 },
+    { model: 'gemma4_31b', ceiling: null },
+  ];
+  it("takes the cluster's settings, keeping what the nodes report beside them", () => {
+    expect(
+      capacityModels(nodes, {
+        overcommit_percent: 150,
+        source: 'backend_config',
+        models: [
+          { model: 'glm-5.3', capacity: 64 },
+          { model: 'qwen3-8b', capacity: 16 },
+        ],
+      }),
+    ).toEqual([
+      { model: 'gemma4_31b', capacity: null, observed: null },
+      { model: 'glm-5.3', capacity: 64, observed: 48 },
+      { model: 'qwen3-8b', capacity: 16, observed: null },
+    ]);
+  });
+  it("without settings, the nodes' ceilings stand in", () => {
+    expect(capacityModels(nodes, null)).toEqual([
+      { model: 'glm-5.3', capacity: 48, observed: 48 },
+      { model: 'gemma4_31b', capacity: null, observed: null },
+    ]);
+    expect(capacityModels(null, null)).toBeNull();
   });
 });
