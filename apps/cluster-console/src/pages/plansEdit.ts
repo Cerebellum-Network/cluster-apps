@@ -13,8 +13,10 @@ import { formFromTerms, givesLess, holders, termsDiff, termsFromForm } from './p
 export interface Draft {
   fee: string;
   included: string;
-  /** Requests at once on each model (the limits' "*"). */
+  /** Requests at once for the whole account, all models together. */
   inference: string;
+  /** A cap on each model under it (the limits' "*"). */
+  perModel: string;
   storage: string;
   delivery: string;
   offered: boolean;
@@ -30,7 +32,8 @@ export function draftOf(p: AdminPlan): Draft {
   return {
     fee: f.fee,
     included: p.included_cents ? f.included : '',
-    inference: star === undefined ? '' : `${star}`,
+    inference: f.atOnce,
+    perModel: star === undefined ? '' : `${star}`,
     storage: f.storage,
     delivery: f.delivery,
     offered: p.public,
@@ -53,10 +56,11 @@ export interface PlanChange {
 export function changeOf(p: AdminPlan, d: Draft): PlanChange {
   const base = formFromTerms(p);
   const others = base.models.filter((m) => m.pattern !== '*' && m.pattern !== '');
-  const models = [...others, ...(d.inference.trim() ? [{ pattern: '*', max: d.inference }] : [])];
+  const models = [...others, ...(d.perModel.trim() ? [{ pattern: '*', max: d.perModel }] : [])];
   const r = termsFromForm({
     fee: d.fee.trim() || '0',
     included: d.included.trim() || '0',
+    atOnce: d.inference,
     models,
     storage: d.storage,
     delivery: d.delivery,
@@ -68,8 +72,9 @@ export function changeOf(p: AdminPlan, d: Draft): PlanChange {
     if (e.included) out.errors.included = e.included;
     if (e.storage) out.errors.storage = e.storage;
     if (e.delivery) out.errors.delivery = e.delivery;
+    if (e.atOnce) out.errors.inference = e.atOnce;
     const star = e[`model${models.length - 1}`];
-    if (star && d.inference.trim()) out.errors.inference = star;
+    if (star && d.perModel.trim()) out.errors.perModel = star;
   } else if (termsDiff(p, r.terms).length) {
     out.terms = r.terms;
     out.less = givesLess(p, r.terms);
@@ -107,8 +112,8 @@ export const DISK_COPIES = 3;
 const globRe = (pattern: string) =>
   new RegExp(`^${pattern.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`);
 
-/** The requests at once a plan allows on a model: its own entry, then a matching pattern, then "*". */
-export function limitFor(l: PlanLimits, model: string): number | undefined {
+/** A plan's cap on one model: its own entry, then a matching pattern, then "*". */
+function modelCap(l: PlanLimits, model: string): number | undefined {
   const ms = l.inference?.models;
   if (!ms) return undefined;
   if (ms[model]) return ms[model].maxInFlight;
@@ -116,6 +121,15 @@ export function limitFor(l: PlanLimits, model: string): number | undefined {
     if (pattern !== '*' && pattern.includes('*') && globRe(pattern).test(model)) return v.maxInFlight;
   }
   return ms['*']?.maxInFlight;
+}
+
+/**
+ * The most requests at once one account on the plan can put on a model: its
+ * whole-account limit, or its cap on that model if lower.
+ */
+export function limitFor(l: PlanLimits, model: string): number | undefined {
+  const caps = [l.inference_max_in_flight, modelCap(l, model)].filter((n): n is number => n !== undefined);
+  return caps.length ? Math.min(...caps) : undefined;
 }
 
 /** Free is best effort: a public plan with no fee is not counted against capacity. */
@@ -176,7 +190,9 @@ export function capacityCheck(
             paying.reduce((n, p) => n + holders(p) * (p.limits.storage_gb ?? 0), 0),
             diskTotalBytes / 1e9 / DISK_COPIES,
           ),
-    unlimited: paying.filter((p) => !p.limits.inference?.models).map((p) => p.name),
+    unlimited: paying
+      .filter((p) => p.limits.inference_max_in_flight === undefined && !p.limits.inference?.models)
+      .map((p) => p.name),
     fits: {},
   };
   const room = (l: Load) => (l.capacity === null ? null : (sellUpTo / 100) * l.capacity - l.sold);

@@ -13,6 +13,9 @@ export interface ModelLimit {
 }
 
 export interface PlanLimits {
+  /** Requests at once for the whole account, across all its models and keys. */
+  inference_max_in_flight?: number;
+  /** A cap per model under that, in the inference gateway's profile format. */
   inference?: { models: Record<string, ModelLimit> };
   storage_gb?: number;
   delivery_gb_month?: number;
