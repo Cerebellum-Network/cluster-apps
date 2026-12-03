@@ -1,10 +1,8 @@
-import type { ConsoleApi } from './client';
+import type { PaymentApi } from './payment';
 
 /**
- * The cluster's plan catalogue (M15). The console backend serves it at
- * `/api/v1/plans…` in the Payment Service's admin shape
- * (`/v1/admin/plans…`), so the backend passes calls through and the shapes
- * here are the service's own.
+ * The cluster's plan catalogue (M15): the Payment Service's `/v1/admin/plans…`,
+ * called with the cluster manager's delegation token (api/payment.ts).
  */
 
 /** One model pattern's limit, in the inference gateway's profile format. */
@@ -75,18 +73,20 @@ export interface PlanSettings {
 /** Every change carries an Idempotency-Key: one per change, held across retries. */
 const once = (key: string) => ({ 'Idempotency-Key': key });
 
-export const plansApi = (api: ConsoleApi) => ({
-  update: (id: string, s: PlanSettings, key: string) =>
-    api.patch<AdminPlan>(`/plans/${encodeURIComponent(id)}`, s, once(key)),
-  create: (p: NewPlan, key: string) => api.post<PlanTerms & { id: string; name: string }>('/plans', p, once(key)),
+const plan = (id: string) => `/v1/admin/plans/${encodeURIComponent(id)}`;
+
+export const plansApi = (api: PaymentApi) => ({
+  list: (signal?: AbortSignal) => api.get<{ plans: AdminPlan[] }>('/v1/admin/plans', signal),
+  update: (id: string, s: PlanSettings, key: string) => api.patch<AdminPlan>(plan(id), s, once(key)),
+  create: (p: NewPlan, key: string) =>
+    api.post<PlanTerms & { id: string; name: string }>('/v1/admin/plans', p, once(key)),
   publish: (id: string, terms: PlanTerms, applyTo: ApplyTo, key: string) =>
     api.post<{ version: number; pinned: number; moving: number; at?: string }>(
-      `/plans/${encodeURIComponent(id)}/versions`,
+      `${plan(id)}/versions`,
       { terms, apply_to: applyTo },
       once(key),
     ),
-  unpin: (id: string, key: string) =>
-    api.post<{ accounts: number; at: string }>(`/plans/${encodeURIComponent(id)}/unpin`, {}, once(key)),
+  unpin: (id: string, key: string) => api.post<{ accounts: number; at: string }>(`${plan(id)}/unpin`, {}, once(key)),
 });
 
 /**
