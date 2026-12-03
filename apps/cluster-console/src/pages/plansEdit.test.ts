@@ -13,6 +13,7 @@ const base: Omit<AdminPlan, 'id' | 'name'> = {
   version: 1,
   for_sale: null,
   retired_at: null,
+  contact: null,
   accounts: 0,
   pinned: 0,
   default: false,
@@ -54,6 +55,7 @@ describe('draft and change', () => {
       delivery: '500',
       offered: true,
       cap: '20',
+      contact: '',
     });
     expect(draftOf(free).included).toBe('');
     expect(dirty(changeOf(pro, draftOf(pro)))).toBe(false);
@@ -88,6 +90,24 @@ describe('draft and change', () => {
     expect(c.terms).toBeUndefined();
     expect(c.settings).toEqual({ public: false, for_sale: null });
     expect(c.lines).toEqual(['Pro: hidden from the Developer Console', 'Pro: sell up to 20 → no limit']);
+  });
+
+  it('a contact is a setting: set, cleared, checked', () => {
+    const set = changeOf(custom, { ...draftOf(custom), contact: ' team@example.com ' });
+    expect(set.terms).toBeUndefined();
+    expect(set.settings).toEqual({ contact: 'team@example.com' });
+    expect(set.lines).toEqual(['Custom: “Talk to us” goes to team@example.com']);
+
+    const withMail = { ...custom, contact: 'team@example.com' };
+    expect(draftOf(withMail).contact).toBe('team@example.com');
+    expect(dirty(changeOf(withMail, draftOf(withMail)))).toBe(false);
+    const cleared = changeOf(withMail, { ...draftOf(withMail), contact: '  ' });
+    expect(cleared.settings).toEqual({ contact: null });
+    expect(cleared.lines).toEqual(['Custom: no “Talk to us” in the Developer Console']);
+
+    const bad = changeOf(custom, { ...draftOf(custom), contact: 'talk to us' });
+    expect(bad.errors.contact).toMatch(/e-mail/);
+    expect(dirty(bad)).toBe(false);
   });
 
   it('says what is wrong, on its field', () => {

@@ -22,6 +22,8 @@ export interface Draft {
   offered: boolean;
   /** Sell up to: blank is no cap. */
   cap: string;
+  /** Where "Talk to us" goes, for a plan that isn't offered: blank is none. */
+  contact: string;
 }
 
 export type Field = keyof Draft;
@@ -38,8 +40,12 @@ export function draftOf(p: AdminPlan): Draft {
     delivery: f.delivery,
     offered: p.public,
     cap: p.for_sale === null ? '' : `${p.for_sale}`,
+    contact: p.contact ?? '',
   };
 }
+
+/** An e-mail address, as the Payment Service takes it for a contact. */
+const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
 /** What a column's draft changes: a new version for its terms, settings for the rest. */
 export interface PlanChange {
@@ -95,6 +101,15 @@ export function changeOf(p: AdminPlan, d: Draft): PlanChange {
       const say = (n: number | null) => (n === null ? 'no limit' : `${n}`);
       out.lines.push(`${p.name}: sell up to ${say(p.for_sale)} → ${say(forSale)}`);
     }
+  }
+  const contact = d.contact.trim();
+  if (contact && (contact.length > 254 || !EMAIL.test(contact)))
+    out.errors.contact = 'An e-mail address, or blank for none.';
+  else if (contact !== (p.contact ?? '')) {
+    settings.contact = contact || null;
+    out.lines.push(
+      contact ? `${p.name}: “Talk to us” goes to ${contact}` : `${p.name}: no “Talk to us” in the Developer Console`,
+    );
   }
   if (Object.keys(settings).length) out.settings = settings;
   return out;
