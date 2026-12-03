@@ -141,11 +141,6 @@ export interface Transaction {
   usd_micros?: number;
   /** Charge only: CERE taken from the direct deposit, in planck. */
   direct_planck?: string;
-  /** Charge only: the real usage window (RFC3339); null/absent on an older service or an unknown window. */
-  usage_from?: string | null;
-  usage_to?: string | null;
-  /** Charge only: the eras the charge covers. */
-  eras?: number[] | null;
   /** Charge only: where the period the charge covers starts (`at` is where it ends). */
   period_start?: string;
   /** Top-up only. */

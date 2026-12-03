@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 
 import { usd, usdExact, usdBalance, money, signedMoney, monthLabel, brandName, runway } from './format';
-import { paymentStatus, topupNote, transactionRow, usageText, transactionsToCsv } from './model';
+import { paymentStatus, topupNote, transactionRow, transactionsToCsv } from './model';
 import type { Account, Payment, Transaction } from './api';
 import { ApiError, balanceUsd, isUnconfirmed, paymentApi, toCents, type BillingAuth, type CardSummary } from './api';
 import { cardReturnStatus, cardSignature, topUpProgress, topUpBanner, topUpAdding } from './checkout';
@@ -123,30 +123,18 @@ describe('transactions (board dv_13_bill)', () => {
     );
   });
 
-  it('a charge: money out, no usage period; one only on direct CERE is shown in CERE', () => {
+  it('a charge: money out, empty details; one only on direct CERE is shown in CERE', () => {
     expect(transactionRow(charge)).toMatchObject({
       when: 'Dec 2, 11:40',
       label: 'Charge',
       amount: '−$0.42',
       credit: false,
-      details: 'Charged by the network',
+      details: '',
     });
     const cere = transactionRow({ ...charge, usd_cents: 0, direct_planck: '125000000000' });
     expect(cere.amount).toBe('−12.5 CERE');
-    expect(cere.details).toBe('Charged by the network');
-    expect(transactionRow({ ...charge, direct_planck: '10000000000' }).details).toBe(
-      'Charged by the network · and 1 CERE',
-    );
-  });
-
-  it('usage window: local time, dates when days differ, never period_start–at', () => {
-    const d = (day: number, h: number, m = 0) => new Date(2026, 11, day, h, m).toISOString();
-    expect(usageText({ usage_from: d(2, 19), usage_to: d(2, 20) })).toBe('Usage 19:00–20:00');
-    expect(usageText({ usage_from: d(1, 23, 30), usage_to: d(2, 0, 30) })).toBe('Usage Dec 1 23:30 – Dec 2 00:30');
-    expect(usageText({ usage_from: null, usage_to: null })).toBe('Charged by the network');
-    expect(usageText({})).toBe('Charged by the network');
-    const r = transactionRow({ ...charge, usage_from: d(2, 19), usage_to: d(2, 20), direct_planck: '10000000000' });
-    expect(r.details).toBe('Usage 19:00–20:00 · and 1 CERE');
+    expect(cere.details).toBe('');
+    expect(transactionRow({ ...charge, direct_planck: '10000000000' }).details).toBe('and 1 CERE');
   });
 
   it('a sub-cent charge uses usd_micros and is never hidden by cents rounding to 0', () => {
