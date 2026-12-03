@@ -73,7 +73,12 @@ export function useOwnerBuckets(): OwnerBuckets {
   // Tagged with the account they were read for: after a wallet switch the old
   // account's buckets are gone in the same render, so nothing (a usage token
   // mint, a new key) ever pairs the new owner with the old owner's bucket.
-  const [state, setState] = useState<{ for: string | null } & OwnerBucketsState>({ for: null, buckets: [], loading: false, error: null });
+  const [state, setState] = useState<{ for: string | null } & OwnerBucketsState>({
+    for: null,
+    buckets: [],
+    loading: false,
+    error: null,
+  });
 
   useEffect(() => {
     if (!pubkey) {
@@ -84,10 +89,17 @@ export function useOwnerBuckets(): OwnerBuckets {
     setState({ for: pubkey, buckets: [], loading: true, error: null });
     listOwnerBuckets(pubkey)
       .then((list) => {
-        if (!cancelled) setState({ for: pubkey, buckets: list.filter((b) => !b.isRemoved), loading: false, error: null });
+        if (!cancelled)
+          setState({ for: pubkey, buckets: list.filter((b) => !b.isRemoved), loading: false, error: null });
       })
       .catch((e: unknown) => {
-        if (!cancelled) setState({ for: pubkey, buckets: [], loading: false, error: e instanceof Error ? e.message : 'Could not read your buckets.' });
+        if (!cancelled)
+          setState({
+            for: pubkey,
+            buckets: [],
+            loading: false,
+            error: e instanceof Error ? e.message : 'Could not read your buckets.',
+          });
       });
     return () => {
       cancelled = true;
@@ -97,7 +109,11 @@ export function useOwnerBuckets(): OwnerBuckets {
   const current = state.for === pubkey ? state : { buckets: [], loading: !!pubkey, error: null };
   const ensureBucket = useCallback(async () => {
     if (!pubkey) throw new Error('Sign in first.');
-    const id = await ensureBillingBucket({ current: current.buckets, create: () => account.createBucket(), list: () => listOwnerBuckets(pubkey) });
+    const id = await ensureBillingBucket({
+      current: current.buckets,
+      create: () => account.createBucket(),
+      list: () => listOwnerBuckets(pubkey),
+    });
     if (current.buckets.length === 0) {
       // Show the new bucket from now on (the pages read buckets[0]).
       const list = await listOwnerBuckets(pubkey).catch(() => null);

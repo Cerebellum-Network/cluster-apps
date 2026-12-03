@@ -116,7 +116,6 @@ const ContentDelivery = () => {
           </TextField>
         }
       >
-
         {currentBucket ? (
           <Stack spacing={1.5}>
             <AccessCard selected={currentAccess === 'public'} onClick={() => setAccess('public')}>

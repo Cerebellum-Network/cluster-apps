@@ -56,7 +56,12 @@ export interface Rates {
 
 // payment-service (ddc-node cluster/payment-service, openapi.yaml). Money is
 // integer cents; the service never sends floats.
-export type CardSummary = { brand: string | null; last4: string | null; exp_month: number | null; exp_year: number | null };
+export type CardSummary = {
+  brand: string | null;
+  last4: string | null;
+  exp_month: number | null;
+  exp_year: number | null;
+};
 
 export interface AutoTopup {
   threshold_cents: number;
@@ -90,7 +95,15 @@ export type PaymentStatus =
   | 'canceled'
   | 'refunded'
   | 'disputed';
-export type FundingStatus = 'queued' | 'signed' | 'submitted' | 'in_block' | 'finalized' | 'held' | 'expired' | 'failed';
+export type FundingStatus =
+  | 'queued'
+  | 'signed'
+  | 'submitted'
+  | 'in_block'
+  | 'finalized'
+  | 'held'
+  | 'expired'
+  | 'failed';
 
 /** One payment or credit: GET /v1/accounts/{account}/payments, POST …/topups. */
 export interface Payment {
@@ -236,10 +249,14 @@ export function paymentApi(auth: BillingAuth | null, base = config.paymentUrl) {
     account,
     /** Registers the account (an upsert: safe to repeat) and records the terms version shown. */
     register: (a: string, termsVersion: string, email?: string | null) =>
-      call<Account>(`${acct(a)}/register`, {
-        method: 'POST',
-        ...json({ terms_version: termsVersion, ...(email ? { email } : {}) }, newIdempotencyKey()),
-      }, auth),
+      call<Account>(
+        `${acct(a)}/register`,
+        {
+          method: 'POST',
+          ...json({ terms_version: termsVersion, ...(email ? { email } : {}) }, newIdempotencyKey()),
+        },
+        auth,
+      ),
     /**
      * The active on-chain deposit in USD, or null for an account not registered
      * yet. A registered account whose balance the service could not read is an
@@ -257,7 +274,11 @@ export function paymentApi(auth: BillingAuth | null, base = config.paymentUrl) {
       let cursor: string | null = null;
       do {
         const q: string = cursor ? `?cursor=${encodeURIComponent(cursor)}` : '';
-        const page: { payments: Payment[]; next_cursor: string | null } = await call(`${acct(a)}/payments${q}`, undefined, auth);
+        const page: { payments: Payment[]; next_cursor: string | null } = await call(
+          `${acct(a)}/payments${q}`,
+          undefined,
+          auth,
+        );
         out.push(...page.payments);
         cursor = page.payments.length > 0 ? page.next_cursor : null;
       } while (cursor && out.length < cap);
@@ -273,10 +294,14 @@ export function paymentApi(auth: BillingAuth | null, base = config.paymentUrl) {
      * refused.
      */
     topUp: (a: string, amountCents: number, newCard: boolean, idempotencyKey: string) =>
-      call<Payment>(`${acct(a)}/topups`, {
-        method: 'POST',
-        ...json({ amount_cents: amountCents, ...(newCard ? { new_card: true } : {}) }, idempotencyKey),
-      }, auth),
+      call<Payment>(
+        `${acct(a)}/topups`,
+        {
+          method: 'POST',
+          ...json({ amount_cents: amountCents, ...(newCard ? { new_card: true } : {}) }, idempotencyKey),
+        },
+        auth,
+      ),
     /** Stripe Checkout in setup mode: saves a card without charging; it becomes the saved card. */
     saveCard: (a: string) =>
       call<{ checkout_url: string }>(
@@ -286,10 +311,14 @@ export function paymentApi(auth: BillingAuth | null, base = config.paymentUrl) {
       ).then((r) => r.checkout_url),
     /** Turns auto top-up on or updates it; also clears a pause. Needs a saved card (409 card_required). */
     setAutoTopUp: (a: string, thresholdCents: number, amountCents: number) =>
-      call<Account>(acct(a), {
-        method: 'PATCH',
-        ...json({ auto_topup: { threshold_cents: thresholdCents, amount_cents: amountCents } }),
-      }, auth),
+      call<Account>(
+        acct(a),
+        {
+          method: 'PATCH',
+          ...json({ auto_topup: { threshold_cents: thresholdCents, amount_cents: amountCents } }),
+        },
+        auth,
+      ),
     disableAutoTopUp: (a: string) => call<Account>(acct(a), { method: 'PATCH', ...json({ auto_topup: null }) }, auth),
   };
 }

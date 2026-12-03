@@ -1,13 +1,5 @@
 import { useEffect } from 'react';
-import {
-  Box,
-  Button,
-  CircularProgress,
-  LoadingAnimation,
-  styled,
-  Typography,
-  BoxProps,
-} from '@cluster-apps/ui';
+import { Box, Button, CircularProgress, LoadingAnimation, styled, Typography, BoxProps } from '@cluster-apps/ui';
 import { AnalyticsId } from '@cluster-apps/analytics';
 
 import { Row } from './Row.tsx';
@@ -108,12 +100,7 @@ export const FileManager = ({
 
   return (
     <CssReset>
-      <StyledBox
-        locked={lockUi && userHasBuckets}
-        display="flex"
-        alignItems="center"
-        padding="8px 22px"
-      >
+      <StyledBox locked={lockUi && userHasBuckets} display="flex" alignItems="center" padding="8px 22px">
         <Typography flex={4} sx={text.label}>
           Bucket
         </Typography>
@@ -157,7 +144,14 @@ export const FileManager = ({
             />
           ))
         )}
-        <Box marginTop="20px" paddingBottom="24px" display="flex" alignItems="center" justifyContent="center" flexDirection="column">
+        <Box
+          marginTop="20px"
+          paddingBottom="24px"
+          display="flex"
+          alignItems="center"
+          justifyContent="center"
+          flexDirection="column"
+        >
           {isBucketCreating && (
             <Box
               display="flex"

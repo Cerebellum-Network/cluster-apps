@@ -14,7 +14,17 @@ import {
 } from '@cluster-apps/ui';
 import { KeyboardArrowRight } from '@mui/icons-material';
 import { alpha } from '@mui/material';
-import { Bar, CartesianGrid, Cell, ComposedChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import {
+  Bar,
+  CartesianGrid,
+  Cell,
+  ComposedChart,
+  ReferenceLine,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
 
 import { ComingSoon, Section } from '~/components';
 import {
@@ -43,7 +53,17 @@ export function evenTicks(top: number): number[] {
 }
 
 /** A pill that applies a filter when clicked; tinted while that filter is on. */
-export function FilterPill({ label, active, onClick, title }: { label: string; active: boolean; onClick: () => void; title: string }) {
+export function FilterPill({
+  label,
+  active,
+  onClick,
+  title,
+}: {
+  label: string;
+  active: boolean;
+  onClick: () => void;
+  title: string;
+}) {
   return (
     <Box
       component="button"
@@ -78,10 +98,29 @@ function PeakCell({ row }: { row: UsageRow }) {
   const full = row.limit !== null && row.peak >= row.limit;
   return (
     <Stack direction="row" alignItems="center" gap="8px">
-      <Box aria-hidden sx={{ width: 56, height: 6, backgroundColor: color.grid, borderRadius: '3px', overflow: 'hidden', flexShrink: 0 }}>
-        <Box sx={{ height: '100%', width: `${Math.min(1, ratio) * 100}%`, backgroundColor: full ? AT_LIMIT : 'primary.main' }} />
+      <Box
+        aria-hidden
+        sx={{
+          width: 56,
+          height: 6,
+          backgroundColor: color.grid,
+          borderRadius: '3px',
+          overflow: 'hidden',
+          flexShrink: 0,
+        }}
+      >
+        <Box
+          sx={{
+            height: '100%',
+            width: `${Math.min(1, ratio) * 100}%`,
+            backgroundColor: full ? AT_LIMIT : 'primary.main',
+          }}
+        />
       </Box>
-      <Box component="span" sx={{ fontVariantNumeric: 'tabular-nums', color: full ? AT_LIMIT : undefined, fontWeight: full ? 600 : 400 }}>
+      <Box
+        component="span"
+        sx={{ fontVariantNumeric: 'tabular-nums', color: full ? AT_LIMIT : undefined, fontWeight: full ? 600 : 400 }}
+      >
         {row.limit ? `${fmtCount(row.peak)} / ${fmtCount(row.limit)}` : fmtCount(row.peak)}
       </Box>
     </Stack>
@@ -92,11 +131,18 @@ function Stat({ label, value, share, fill }: { label: string; value: string; sha
   return (
     <Box>
       <Stack direction="row" justifyContent="space-between" gap="8px" sx={{ fontSize: 13 }}>
-        <Box component="span" sx={{ color: 'text.secondary' }}>{label}</Box>
-        <Box component="b" sx={{ fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>{value}</Box>
+        <Box component="span" sx={{ color: 'text.secondary' }}>
+          {label}
+        </Box>
+        <Box component="b" sx={{ fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>
+          {value}
+        </Box>
       </Stack>
       {share !== undefined && (
-        <Box aria-hidden sx={{ height: 5, marginTop: '4px', backgroundColor: color.grid, borderRadius: '3px', overflow: 'hidden' }}>
+        <Box
+          aria-hidden
+          sx={{ height: 5, marginTop: '4px', backgroundColor: color.grid, borderRadius: '3px', overflow: 'hidden' }}
+        >
           <Box sx={{ height: '100%', width: `${Math.min(100, share * 100)}%`, backgroundColor: fill }} />
         </Box>
       )}
@@ -126,7 +172,12 @@ function TokenStats({ row, tokensAvailable }: { row: UsageRow; tokensAvailable: 
       {tokensAvailable && (
         <>
           <Stat label="In" value={cell(row.tokensIn)} share={share(row.tokensIn)} fill={color.primary} />
-          <Stat label="of which cached" value={cell(row.tokensCached)} share={share(row.tokensCached)} fill={alpha(color.primary, 0.4)} />
+          <Stat
+            label="of which cached"
+            value={cell(row.tokensCached)}
+            share={share(row.tokensCached)}
+            fill={alpha(color.primary, 0.4)}
+          />
           <Stat label="Out" value={cell(row.tokensOut)} share={share(row.tokensOut)} fill={color.primaryDark} />
         </>
       )}
@@ -135,7 +186,17 @@ function TokenStats({ row, tokensAvailable }: { row: UsageRow; tokensAvailable: 
   );
 }
 
-function InflightPlot({ gatewayKey, row, window: w, onAuthError }: { gatewayKey: string; row: UsageRow; window: UsageWindow; onAuthError: () => void }) {
+function InflightPlot({
+  gatewayKey,
+  row,
+  window: w,
+  onAuthError,
+}: {
+  gatewayKey: string;
+  row: UsageRow;
+  window: UsageWindow;
+  onAuthError: () => void;
+}) {
   const detail = useModelDetail(gatewayKey, row.model, w, onAuthError);
   if (detail.kind === 'loading') {
     return <Typography sx={text.secondary}>Loading…</Typography>;
@@ -148,7 +209,10 @@ function InflightPlot({ gatewayKey, row, window: w, onAuthError }: { gatewayKey:
     );
   }
   const steps = detailSteps(detail.data.peak, detail.data.refused, w);
-  const time = timeAxis(steps.map((s) => s.t), w.barMs);
+  const time = timeAxis(
+    steps.map((s) => s.t),
+    w.barMs,
+  );
   const limit = row.limit;
   const slotTicks = evenTicks(Math.max(limit ?? 0, ...steps.map((s) => s.peak ?? 0), 1));
   const refusedTop = Math.max(...steps.map((s) => s.refusedLimit + s.refusedFull), 0);
@@ -158,7 +222,17 @@ function InflightPlot({ gatewayKey, row, window: w, onAuthError }: { gatewayKey:
   const margin = { top: 6, right: 8, bottom: 0, left: 0 };
   const gap = steps.length > 60 ? 0 : '10%';
   const xAxis = (hide: boolean) => (
-    <XAxis dataKey="t" hide={hide} tickFormatter={time.tick} ticks={time.ticks} interval={time.ticks ? 0 : 'preserveEnd'} minTickGap={24} tick={TICK} tickLine={false} stroke={color.border} />
+    <XAxis
+      dataKey="t"
+      hide={hide}
+      tickFormatter={time.tick}
+      ticks={time.ticks}
+      interval={time.ticks ? 0 : 'preserveEnd'}
+      minTickGap={24}
+      tick={TICK}
+      tickLine={false}
+      stroke={color.border}
+    />
   );
   const tooltip = (
     <Tooltip
@@ -170,16 +244,37 @@ function InflightPlot({ gatewayKey, row, window: w, onAuthError }: { gatewayKey:
   return (
     <>
       {/* Peak in flight against the limit: one axis, even integer ticks. */}
-      <Box role="img" aria-label={`Peak in flight per ${stepPhrase(w.barMs)} for ${row.model}`} sx={{ height: refusedAny ? 130 : 160 }}>
+      <Box
+        role="img"
+        aria-label={`Peak in flight per ${stepPhrase(w.barMs)} for ${row.model}`}
+        sx={{ height: refusedAny ? 130 : 160 }}
+      >
         <ResponsiveContainer width="100%" height="100%">
-          <ComposedChart data={steps} syncId={sync} margin={{ ...margin, bottom: refusedAny ? 8 : 0 }} barCategoryGap={gap}>
+          <ComposedChart
+            data={steps}
+            syncId={sync}
+            margin={{ ...margin, bottom: refusedAny ? 8 : 0 }}
+            barCategoryGap={gap}
+          >
             <CartesianGrid vertical={false} stroke={color.grid} />
             {xAxis(refusedAny)}
-            <YAxis width={36} domain={[0, slotTicks[slotTicks.length - 1]]} ticks={slotTicks} interval={0} tick={TICK} tickLine={false} axisLine={false} />
+            <YAxis
+              width={36}
+              domain={[0, slotTicks[slotTicks.length - 1]]}
+              ticks={slotTicks}
+              interval={0}
+              tick={TICK}
+              tickLine={false}
+              axisLine={false}
+            />
             {tooltip}
             <Bar dataKey="peak" name="Peak in flight" isAnimationActive={false}>
               {steps.map((s) => (
-                <Cell key={s.t} fill={limit && (s.peak ?? 0) >= limit ? AT_LIMIT : color.primary} fillOpacity={limit && (s.peak ?? 0) >= limit ? 1 : 0.35} />
+                <Cell
+                  key={s.t}
+                  fill={limit && (s.peak ?? 0) >= limit ? AT_LIMIT : color.primary}
+                  fillOpacity={limit && (s.peak ?? 0) >= limit ? 1 : 0.35}
+                />
               ))}
             </Bar>
             {limit !== null && <ReferenceLine y={limit} stroke={color.text} strokeDasharray="4 3" strokeWidth={1.5} />}
@@ -189,23 +284,51 @@ function InflightPlot({ gatewayKey, row, window: w, onAuthError }: { gatewayKey:
       {/* Refusals on their own strip and axis, under the same time axis, so they never cover a peak. */}
       {refusedAny && (
         <>
-          <Typography sx={{ ...text.caption, color: color.textTertiary, margin: '6px 0 0 36px' }}>Refused per {stepPhrase(w.barMs)}</Typography>
-          <Box role="img" aria-label={`Requests refused per ${stepPhrase(w.barMs)} for ${row.model}`} sx={{ height: 76 }}>
+          <Typography sx={{ ...text.caption, color: color.textTertiary, margin: '6px 0 0 36px' }}>
+            Refused per {stepPhrase(w.barMs)}
+          </Typography>
+          <Box
+            role="img"
+            aria-label={`Requests refused per ${stepPhrase(w.barMs)} for ${row.model}`}
+            sx={{ height: 76 }}
+          >
             <ResponsiveContainer width="100%" height="100%">
               <ComposedChart data={steps} syncId={sync} margin={margin} barCategoryGap={gap}>
                 <CartesianGrid vertical={false} stroke={color.grid} />
                 {xAxis(false)}
-                <YAxis width={36} domain={[0, refusedTicks[1]]} ticks={refusedTicks} interval={0} tick={TICK} tickLine={false} axisLine={false} />
+                <YAxis
+                  width={36}
+                  domain={[0, refusedTicks[1]]}
+                  ticks={refusedTicks}
+                  interval={0}
+                  tick={TICK}
+                  tickLine={false}
+                  axisLine={false}
+                />
                 {tooltip}
-                <Bar dataKey="refusedLimit" name="Refused, your limit" stackId="r" fill={AT_LIMIT} isAnimationActive={false} />
-                <Bar dataKey="refusedFull" name="Refused, model full" stackId="r" fill={FULL} isAnimationActive={false} />
+                <Bar
+                  dataKey="refusedLimit"
+                  name="Refused, your limit"
+                  stackId="r"
+                  fill={AT_LIMIT}
+                  isAnimationActive={false}
+                />
+                <Bar
+                  dataKey="refusedFull"
+                  name="Refused, model full"
+                  stackId="r"
+                  fill={FULL}
+                  isAnimationActive={false}
+                />
               </ComposedChart>
             </ResponsiveContainer>
           </Box>
         </>
       )}
       <Stack direction="row" flexWrap="wrap" gap="6px 14px" sx={{ ...text.caption, marginTop: '4px' }}>
-        <Legend swatch={color.primary} opacity={0.35}>Peak</Legend>
+        <Legend swatch={color.primary} opacity={0.35}>
+          Peak
+        </Legend>
         <Legend swatch={AT_LIMIT}>At the limit</Legend>
         {limit !== null && (
           <Stack direction="row" alignItems="center" gap="5px">
@@ -227,7 +350,13 @@ const Legend = ({ swatch, opacity = 1, children }: { swatch: string; opacity?: n
   </Stack>
 );
 
-function Details({ row, gatewayKey, window: w, tokensAvailable, onAuthError }: {
+function Details({
+  row,
+  gatewayKey,
+  window: w,
+  tokensAvailable,
+  onAuthError,
+}: {
   row: UsageRow;
   gatewayKey: string;
   window: UsageWindow;
@@ -265,7 +394,20 @@ function Details({ row, gatewayKey, window: w, tokensAvailable, onAuthError }: {
  * filters: out-of-view rows are greyed. A model's name and its type each
  * toggle their filter; the arrow opens its details.
  */
-const UsageModelsTable = ({ rows, colorOf, isInView, selected, onPickModel, kindOf, selectedKinds, onPickKind, gatewayKey, window: w, tokensAvailable, onAuthError }: {
+const UsageModelsTable = ({
+  rows,
+  colorOf,
+  isInView,
+  selected,
+  onPickModel,
+  kindOf,
+  selectedKinds,
+  onPickKind,
+  gatewayKey,
+  window: w,
+  tokensAvailable,
+  onAuthError,
+}: {
   rows: UsageRow[];
   colorOf: (model: string) => string;
   /** Rows out of view (filtered away) stay listed, greyed. */
@@ -315,7 +457,10 @@ const UsageModelsTable = ({ rows, colorOf, isInView, selected, onPickModel, kind
                   <TableRow
                     hover
                     selected={selected.includes(row.model)}
-                    sx={{ '& td': { borderBottom: isOpen ? 'none' : undefined, fontSize: 14 }, opacity: isInView(row.model) ? 1 : 0.45 }}
+                    sx={{
+                      '& td': { borderBottom: isOpen ? 'none' : undefined, fontSize: 14 },
+                      opacity: isInView(row.model) ? 1 : 0.45,
+                    }}
                   >
                     <TableCell sx={{ paddingRight: 0 }}>
                       <IconButton
@@ -324,17 +469,36 @@ const UsageModelsTable = ({ rows, colorOf, isInView, selected, onPickModel, kind
                         aria-label={`${isOpen ? 'Hide' : 'Show'} details for ${row.model}`}
                         onClick={() => toggle(row.model)}
                       >
-                        <KeyboardArrowRight sx={{ fontSize: 20, transition: 'transform 150ms', transform: isOpen ? 'rotate(90deg)' : 'none' }} />
+                        <KeyboardArrowRight
+                          sx={{
+                            fontSize: 20,
+                            transition: 'transform 150ms',
+                            transform: isOpen ? 'rotate(90deg)' : 'none',
+                          }}
+                        />
                       </IconButton>
                     </TableCell>
                     <TableCell>
                       <Stack direction="row" alignItems="center" gap="8px">
-                        <Box aria-hidden sx={{ width: 10, height: 10, borderRadius: '2px', backgroundColor: colorOf(row.model), flexShrink: 0 }} />
+                        <Box
+                          aria-hidden
+                          sx={{
+                            width: 10,
+                            height: 10,
+                            borderRadius: '2px',
+                            backgroundColor: colorOf(row.model),
+                            flexShrink: 0,
+                          }}
+                        />
                         <Box
                           component="button"
                           type="button"
                           onClick={() => onPickModel(row.model)}
-                          title={selected.includes(row.model) ? `Remove ${row.model} from the filter` : `Filter to ${row.model}`}
+                          title={
+                            selected.includes(row.model)
+                              ? `Remove ${row.model} from the filter`
+                              : `Filter to ${row.model}`
+                          }
                           sx={{
                             all: 'unset',
                             cursor: 'pointer',
@@ -354,32 +518,70 @@ const UsageModelsTable = ({ rows, colorOf, isInView, selected, onPickModel, kind
                         label={kindOf(row.model)}
                         active={selectedKinds.includes(kindOf(row.model))}
                         onClick={() => onPickKind(kindOf(row.model))}
-                        title={selectedKinds.includes(kindOf(row.model)) ? `Remove ${kindOf(row.model)} from the filter` : `Filter to ${kindOf(row.model)}`}
+                        title={
+                          selectedKinds.includes(kindOf(row.model))
+                            ? `Remove ${kindOf(row.model)} from the filter`
+                            : `Filter to ${kindOf(row.model)}`
+                        }
                       />
                     </TableCell>
-                    <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums' }}>{fmtCount(row.requests)}</TableCell>
-                    <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums', fontWeight: 600 }}>{gpuWords(row.gpu)}</TableCell>
+                    <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums' }}>
+                      {fmtCount(row.requests)}
+                    </TableCell>
+                    <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums', fontWeight: 600 }}>
+                      {gpuWords(row.gpu)}
+                    </TableCell>
                     <TableCell>
                       {share === null ? (
-                        <Box component="span" sx={{ color: color.textTertiary }}>—</Box>
+                        <Box component="span" sx={{ color: color.textTertiary }}>
+                          —
+                        </Box>
                       ) : (
                         <Stack direction="row" alignItems="center" gap="8px">
-                          <Box aria-hidden sx={{ width: 40, height: 6, backgroundColor: color.grid, borderRadius: '3px', overflow: 'hidden' }}>
-                            <Box sx={{ height: '100%', width: `${Math.max(2, share * 100)}%`, backgroundColor: color.primary }} />
+                          <Box
+                            aria-hidden
+                            sx={{
+                              width: 40,
+                              height: 6,
+                              backgroundColor: color.grid,
+                              borderRadius: '3px',
+                              overflow: 'hidden',
+                            }}
+                          >
+                            <Box
+                              sx={{
+                                height: '100%',
+                                width: `${Math.max(2, share * 100)}%`,
+                                backgroundColor: color.primary,
+                              }}
+                            />
                           </Box>
-                          <Box component="span" sx={{ fontVariantNumeric: 'tabular-nums' }}>{`${(share * 100).toFixed(1)}%`}</Box>
+                          <Box
+                            component="span"
+                            sx={{ fontVariantNumeric: 'tabular-nums' }}
+                          >{`${(share * 100).toFixed(1)}%`}</Box>
                         </Stack>
                       )}
                     </TableCell>
                     <TableCell>
                       <PeakCell row={row} />
                     </TableCell>
-                    <TableCell sx={{ color: REFUSED_COLOR[refused.tone], fontWeight: refused.tone === 'none' ? 400 : 600 }}>{refused.text}</TableCell>
+                    <TableCell
+                      sx={{ color: REFUSED_COLOR[refused.tone], fontWeight: refused.tone === 'none' ? 400 : 600 }}
+                    >
+                      {refused.text}
+                    </TableCell>
                   </TableRow>
                   <TableRow>
                     <TableCell colSpan={8} sx={{ padding: 0, borderBottom: isOpen ? undefined : 'none' }}>
                       <Collapse in={isOpen} unmountOnExit>
-                        <Details row={row} gatewayKey={gatewayKey} window={w} tokensAvailable={tokensAvailable} onAuthError={onAuthError} />
+                        <Details
+                          row={row}
+                          gatewayKey={gatewayKey}
+                          window={w}
+                          tokensAvailable={tokensAvailable}
+                          onAuthError={onAuthError}
+                        />
                       </Collapse>
                     </TableCell>
                   </TableRow>
