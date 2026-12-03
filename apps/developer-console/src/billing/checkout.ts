@@ -33,7 +33,6 @@ export function readCheckoutAmount(): number | null {
 
 // ── Replace card ─────────────────────────────────────────────────────────────
 
-
 const CARD_KEY = 'dc-billing:card-before';
 
 /** A card as one comparable string; '' for no card. */
@@ -69,7 +68,11 @@ export function readCardBefore(): string | null {
  * `now` is undefined while the profile hasn't loaded. With no stashed card
  * (`before` null: storage blocked, or another tab) any card counts as the new one.
  */
-export function cardReturnStatus(before: string | null, now: CardSummary | null | undefined, pollDone: boolean): 'saving' | 'updated' | 'slow' {
+export function cardReturnStatus(
+  before: string | null,
+  now: CardSummary | null | undefined,
+  pollDone: boolean,
+): 'saving' | 'updated' | 'slow' {
   if (now) {
     const sig = cardSignature(now);
     if (before === null || sig !== before) return 'updated';

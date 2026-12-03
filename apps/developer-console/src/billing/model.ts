@@ -105,7 +105,16 @@ export function paymentStatus(p: Payment): { label: string; tone: StatusTone } {
 
 /** The payments as CSV (#190 review: Download CSV for the history). */
 export function paymentsToCsv(payments: Payment[] | null | undefined): string {
-  const header = ['Date', 'Type', 'Amount (USD)', 'Status', 'Payment status', 'Deposit status', 'Failure', 'Payment ID'];
+  const header = [
+    'Date',
+    'Type',
+    'Amount (USD)',
+    'Status',
+    'Payment status',
+    'Deposit status',
+    'Failure',
+    'Payment ID',
+  ];
   const esc = (v: string) => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
   const rows = (payments ?? []).map((p) =>
     [
@@ -195,7 +204,10 @@ export function kpis(bills: Bills | null, balance: number | null): Kpi[] {
     {
       label: 'Month to date',
       value: usd(mtd),
-      sub: cur.days_covered > 0 ? `${cur.days_covered.toFixed(1)} of ${cur.days_in_month} days settled` : 'no settled usage this month yet',
+      sub:
+        cur.days_covered > 0
+          ? `${cur.days_covered.toFixed(1)} of ${cur.days_in_month} days settled`
+          : 'no settled usage this month yet',
       emphasis: true,
     },
     { label: 'Forecast', value: forecast == null ? '—' : usd(forecast), delta, deltaColor, sub: forecastSub },
@@ -262,7 +274,10 @@ export function chart(bills: Bills): ChartModel {
   if (covered > Math.floor(covered)) curPts.push([covered, mtd]);
 
   const prevCum = cumulative(bills, prevMonth, prevDays);
-  const prevPts: [number, number][] = [[0, 0], ...prevCum.map((v, i): [number, number] => [((i + 1) * dim) / prevDays, v])];
+  const prevPts: [number, number][] = [
+    [0, 0],
+    ...prevCum.map((v, i): [number, number] => [((i + 1) * dim) / prevDays, v]),
+  ];
   const prevTotal = prevCum[prevCum.length - 1] ?? 0;
 
   const step = niceStep(Math.max(forecast ?? 0, prevTotal, mtd));
@@ -270,10 +285,9 @@ export function chart(bills: Bills): ChartModel {
 
   const asOf = new Date(bills.as_of);
   const mShort = asOf.toLocaleDateString('en-US', { month: 'short', timeZone: 'UTC' });
-  const monthShort = new Date(Date.UTC(Number(cur.month.slice(0, 4)), Number(cur.month.slice(5, 7)) - 1, 1)).toLocaleDateString(
-    'en-US',
-    { month: 'short', timeZone: 'UTC' },
-  );
+  const monthShort = new Date(
+    Date.UTC(Number(cur.month.slice(0, 4)), Number(cur.month.slice(5, 7)) - 1, 1),
+  ).toLocaleDateString('en-US', { month: 'short', timeZone: 'UTC' });
 
   return {
     monthLabel: monthName(cur.month),
@@ -283,7 +297,13 @@ export function chart(bills: Bills): ChartModel {
     yLabels: [3, 2, 1, 0].map((k) => axisLabel(k * step, step)),
     cur: curPts,
     prev: prevPts,
-    forecast: forecast != null && covered < dim ? [[covered, mtd], [dim, forecast]] : null,
+    forecast:
+      forecast != null && covered < dim
+        ? [
+            [covered, mtd],
+            [dim, forecast],
+          ]
+        : null,
     today: covered > 0 ? { x: covered, y: mtd, label: `Today · ${mShort} ${asOf.getUTCDate()}` } : null,
     xLabels: [1, 8, 15, 22, dim].map((d) => `${monthShort} ${d}`),
   };
@@ -372,9 +392,27 @@ function rate(chainPrice: number | null, amount: number, quantity: number, unit:
 function computeRows(b: MonthBill, rates: Rates | null): LineRow[] {
   const compute = n(b.lines.compute_usd);
   const res = [
-    { item: 'GPU', units: n(b.usage.gpu_units), unit: 'unit', label: 'units', price: rates ? n(rates.gpu_usd_per_unit) : null },
-    { item: 'CPU', units: n(b.usage.cpu_units), unit: 'CPU-s', label: 'CPU-s', price: rates ? n(rates.cpu_usd_per_unit) : null },
-    { item: 'RAM', units: n(b.usage.ram_units), unit: 'GB-s', label: 'GB-s', price: rates ? n(rates.ram_usd_per_unit) : null },
+    {
+      item: 'GPU',
+      units: n(b.usage.gpu_units),
+      unit: 'unit',
+      label: 'units',
+      price: rates ? n(rates.gpu_usd_per_unit) : null,
+    },
+    {
+      item: 'CPU',
+      units: n(b.usage.cpu_units),
+      unit: 'CPU-s',
+      label: 'CPU-s',
+      price: rates ? n(rates.cpu_usd_per_unit) : null,
+    },
+    {
+      item: 'RAM',
+      units: n(b.usage.ram_units),
+      unit: 'GB-s',
+      label: 'GB-s',
+      price: rates ? n(rates.ram_usd_per_unit) : null,
+    },
   ];
   const weights = res.map((r) => (r.price == null ? null : r.units * r.price));
   const sum = weights.every((w) => w != null) ? (weights as number[]).reduce((a, w) => a + w, 0) : null;
@@ -450,8 +488,20 @@ export function billSections(b: MonthBill, rates: Rates | null): BillSection[] {
       title: 'Requests',
       amount: usd(requestsUsd(b)),
       rows: [
-        { item: 'Writes', sub: '', used: num(writes, 0), rate: rate(chain(rates?.put_usd_per_request), put, writes, 'M', 1e6), amount: usd(put) },
-        { item: 'Reads', sub: '', used: num(reads, 0), rate: rate(chain(rates?.get_usd_per_request), get, reads, 'M', 1e6), amount: usd(get) },
+        {
+          item: 'Writes',
+          sub: '',
+          used: num(writes, 0),
+          rate: rate(chain(rates?.put_usd_per_request), put, writes, 'M', 1e6),
+          amount: usd(put),
+        },
+        {
+          item: 'Reads',
+          sub: '',
+          used: num(reads, 0),
+          rate: rate(chain(rates?.get_usd_per_request), get, reads, 'M', 1e6),
+          amount: usd(get),
+        },
       ],
     },
   ];

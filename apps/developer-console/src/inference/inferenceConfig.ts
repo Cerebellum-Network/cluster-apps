@@ -28,7 +28,9 @@ const pick = (key: keyof InferenceRuntime, fromEnv: string | undefined, fallback
   (runtime.inference?.[key] as string | undefined) || fromEnv || fallback;
 
 export const inferenceConfig = {
-  gatewayUrl: trim(pick('gatewayUrl', env.VITE_INFERENCE_GATEWAY_URL, 'https://inference-gateway.compute.dev.ddcdragon.com')),
+  gatewayUrl: trim(
+    pick('gatewayUrl', env.VITE_INFERENCE_GATEWAY_URL, 'https://inference-gateway.compute.dev.ddcdragon.com'),
+  ),
   modelsCdnUrl: trim(pick('modelsCdnUrl', env.VITE_MODELS_CDN_URL, 'https://cdn.dragon-1.xyz')),
 };
 

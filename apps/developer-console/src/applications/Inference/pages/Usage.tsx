@@ -19,9 +19,7 @@ import { color, CONTROL_HEIGHT, text } from '~/theme/tokens';
  * account and bucket (usageToken.ts); when none is, it is minted as the page
  * opens and the wallet shows its own consent — there is no in-page step.
  */
-const Muted = ({ children }: { children: React.ReactNode }) => (
-  <Typography sx={text.secondary}>{children}</Typography>
-);
+const Muted = ({ children }: { children: React.ReactNode }) => <Typography sx={text.secondary}>{children}</Typography>;
 
 /** Auto-refresh choices, as ROC offers them; 0 is off. */
 const AUTO_REFRESH: Array<{ ms: number; label: string }> = [
@@ -96,7 +94,10 @@ const Usage = () => {
                     fontWeight: 600,
                     color: color.textSecondary,
                     borderColor: color.border,
-                    '&.Mui-selected, &.Mui-selected:hover': { color: color.primaryDark, backgroundColor: color.primaryTint },
+                    '&.Mui-selected, &.Mui-selected:hover': {
+                      color: color.primaryDark,
+                      backgroundColor: color.primaryTint,
+                    },
                   }}
                 >
                   {p}
@@ -121,11 +122,20 @@ const Usage = () => {
               aria-label="Auto-refresh"
               sx={{
                 minWidth: 112,
-                '& .MuiInputBase-root': { height: CONTROL_HEIGHT, fontSize: 13, fontWeight: 600, backgroundColor: color.surface },
+                '& .MuiInputBase-root': {
+                  height: CONTROL_HEIGHT,
+                  fontSize: 13,
+                  fontWeight: 600,
+                  backgroundColor: color.surface,
+                },
                 '& .MuiSelect-select': { paddingTop: 0, paddingBottom: 0 },
                 '& .MuiOutlinedInput-notchedOutline': { borderColor: color.border },
               }}
-              InputProps={{ startAdornment: <Typography sx={{ ...text.secondary, marginRight: '6px', whiteSpace: 'nowrap' }}>Auto</Typography> }}
+              InputProps={{
+                startAdornment: (
+                  <Typography sx={{ ...text.secondary, marginRight: '6px', whiteSpace: 'nowrap' }}>Auto</Typography>
+                ),
+              }}
             >
               {AUTO_REFRESH.map((o) => (
                 <MenuItem key={o.ms} value={String(o.ms)} sx={{ fontSize: 14 }}>

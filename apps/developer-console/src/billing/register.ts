@@ -11,5 +11,7 @@ export function shouldRegister(
   termsVersion: string | undefined,
   alreadyFor: string | null,
 ): boolean {
-  return !!account && !!termsVersion && profile.settled && !profile.error && profile.data === null && alreadyFor !== account;
+  return (
+    !!account && !!termsVersion && profile.settled && !profile.error && profile.data === null && alreadyFor !== account
+  );
 }
