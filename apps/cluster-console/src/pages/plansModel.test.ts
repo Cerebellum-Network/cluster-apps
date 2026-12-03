@@ -32,6 +32,7 @@ const pro: AdminPlan = {
   version: 2,
   for_sale: 50,
   retired_at: null,
+  contact: null,
   accounts: 12,
   pinned: 3,
   default: false,

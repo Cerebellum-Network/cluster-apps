@@ -370,6 +370,8 @@ function Cell({
   prefix,
   suffix,
   label,
+  width = 120,
+  align = 'right',
 }: {
   value: string;
   onChange: (v: string) => void;
@@ -379,6 +381,8 @@ function Cell({
   prefix?: string;
   suffix?: string;
   label: string;
+  width?: number;
+  align?: 'left' | 'right';
 }) {
   return (
     <Tooltip title={error ?? ''} open={error ? undefined : false}>
@@ -388,13 +392,13 @@ function Cell({
         placeholder={placeholder}
         onChange={(e) => onChange(e.target.value)}
         error={!!error}
-        inputProps={{ 'aria-label': label, style: { textAlign: 'right' } }}
+        inputProps={{ 'aria-label': label, style: { textAlign: align } }}
         InputProps={{
           startAdornment: prefix ? <Box sx={{ color: color.textTertiary, marginRight: 0.5 }}>{prefix}</Box> : null,
           endAdornment: suffix ? <Box sx={{ color: color.textTertiary, marginLeft: 0.5 }}>{suffix}</Box> : null,
         }}
         sx={{
-          width: 120,
+          width,
           '& .MuiOutlinedInput-root': { fontSize: 14, backgroundColor: color.surface },
           ...(changed && !error && { '& fieldset': { borderColor: `${color.primary} !important`, borderWidth: 2 } }),
         }}
@@ -524,9 +528,9 @@ function Catalogue({
           {row('Storage', 'quota', field('storage', 'storage', 'not in plan', undefined, 'GB'))}
           {row('Delivery', 'a month', field('delivery', 'delivery', 'not in plan', undefined, 'GB'))}
           {section('Selling')}
-          {row('Shown in the Developer Console', 'a deal is not: it is agreed one to one', (p) => {
+          {row('Shown in the Developer Console', 'a deal is not; it shows “Talk to us” when it has an address', (p) => {
             const d = draft(p);
-            return (
+            const offer = (
               <FormControlLabel
                 labelPlacement="end"
                 sx={{
@@ -539,6 +543,25 @@ function Catalogue({
                 }
                 label="On sale"
               />
+            );
+            if (d.offered) return offer;
+            return (
+              <Stack alignItems="flex-end">
+                {offer}
+                <Cell
+                  label={`${p.name} contact`}
+                  value={d.contact}
+                  onChange={(v) => set(p, 'contact', v)}
+                  changed={d.contact !== draftOf(p).contact}
+                  error={byId[p.id]?.errors.contact}
+                  placeholder="cluster team email"
+                  width={200}
+                  align="left"
+                />
+                <Typography sx={{ ...text.caption, color: color.textTertiary, marginTop: 0.5 }}>
+                  where “Talk to us” goes
+                </Typography>
+              </Stack>
             );
           })}
           {row('Sell up to', 'subscriptions; then the plan shows sold out', (p) => {

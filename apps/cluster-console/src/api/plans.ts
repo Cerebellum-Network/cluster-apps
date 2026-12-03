@@ -39,6 +39,8 @@ export interface AdminPlan extends PlanTerms {
   /** How many accounts may be on it at once; null is no cap. */
   for_sale: number | null;
   retired_at: string | null;
+  /** Where "Talk to us" goes for a plan agreed one to one; null: none, and the Developer Console doesn't show it. */
+  contact: string | null;
   /** Accounts with this plan as their own now (not those on it as the default). */
   accounts: number;
   /** Of them, pinned to an older version. */
@@ -65,6 +67,8 @@ export interface PlanSettings {
   public?: boolean;
   /** null: no cap. */
   for_sale?: number | null;
+  /** null: no "Talk to us". */
+  contact?: string | null;
   retired?: boolean;
 }
 
