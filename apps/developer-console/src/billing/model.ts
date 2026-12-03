@@ -2,7 +2,7 @@
 // rules are easy to test and read: payments (statuses), transactions (rows, CSV) and months.
 
 import type { Payment, PaymentKind, Transaction } from './api';
-import { money, num, shortDate } from './format';
+import { num, shortDate, usdExact } from './format';
 
 export const n = (s: string | null | undefined) => (s == null ? 0 : Number(s));
 
@@ -101,7 +101,6 @@ export const cereOf = (planck: string | null | undefined): number => (planck ? N
 
 /** "11:40", UTC (as the months are counted). */
 const hm = (d: Date) => d.toISOString().slice(11, 16);
-const sameDay = (a: Date, b: Date) => a.toISOString().slice(0, 10) === b.toISOString().slice(0, 10);
 
 export interface TransactionRow {
   key: string;
@@ -121,7 +120,7 @@ export interface TransactionRow {
 export function transactionRow(t: Transaction, index = 0): TransactionRow {
   const at = new Date(t.at);
   const when = `${shortDate(at)}, ${hm(at)}`;
-  const usd = t.usd_cents / 100;
+  const usd = t.usd_micros != null ? t.usd_micros / 1e6 : t.usd_cents / 100;
   if (t.type === 'topup') {
     const status = t.status && t.status !== 'succeeded' ? ` · ${t.status}` : '';
     return {
@@ -129,19 +128,12 @@ export function transactionRow(t: Transaction, index = 0): TransactionRow {
       when,
       label: 'Top-up',
       tone: 'success',
-      amount: `+${money(usd)}`,
+      amount: `+${usdExact(usd)}`,
       credit: true,
       details: `${t.card_last4 ? `Card •••• ${t.card_last4}` : 'Card top-up'}${status}`,
     };
   }
   const cere = cereOf(t.direct_planck);
-  let period = 'Usage';
-  if (t.period_start) {
-    const from = new Date(t.period_start);
-    period = sameDay(from, at)
-      ? `Usage ${hm(from)}–${hm(at)}`
-      : `Usage ${shortDate(from)} ${hm(from)} – ${shortDate(at)} ${hm(at)}`;
-  }
   // The service's top-ups are dollars; CERE deposited directly stays in CERE (no rate here).
   const onlyCere = usd === 0 && cere > 0;
   const extra = onlyCere ? '' : cere > 0 ? ` · and ${num(cere, 2)} CERE` : '';
@@ -150,32 +142,24 @@ export function transactionRow(t: Transaction, index = 0): TransactionRow {
     when,
     label: 'Charge',
     tone: 'neutral',
-    amount: onlyCere ? `−${num(cere, 2)} CERE` : money(-usd),
+    amount: onlyCere ? `−${num(cere, 2)} CERE` : usdExact(-usd),
     credit: false,
-    details: period + extra,
+    details: `Charged by the network${extra}`,
   };
 }
 
 /** The transactions as CSV, for "Download CSV". Amounts are signed: a charge is negative. */
 export function transactionsToCsv(transactions: Transaction[] | null | undefined): string {
-  const header = [
-    'Date (UTC)',
-    'Type',
-    'Amount (USD)',
-    'CERE deposited directly',
-    'Period start',
-    'Card',
-    'Status',
-    'Payment ID',
-  ];
+  const header = ['Date (UTC)', 'Type', 'Amount (USD)', 'CERE deposited directly', 'Card', 'Status', 'Payment ID'];
   const esc = (v: string) => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
   const rows = (transactions ?? []).map((t) =>
     [
       t.at,
       t.type === 'topup' ? 'Top-up' : 'Charge',
-      ((t.type === 'topup' ? 1 : -1) * (t.usd_cents / 100)).toFixed(2),
+      ((t.type === 'topup' ? 1 : -1) * (t.usd_micros != null ? t.usd_micros / 1e6 : t.usd_cents / 100))
+        .toFixed(6)
+        .replace(/0{1,4}$/, ''),
       t.type === 'charge' && t.direct_planck ? String(-cereOf(t.direct_planck)) : '',
-      t.period_start ?? '',
       t.card_last4 ?? '',
       t.status ?? '',
       t.payment_id ?? '',

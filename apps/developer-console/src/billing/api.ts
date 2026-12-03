@@ -90,14 +90,16 @@ export interface Statement {
   status: 'open' | 'closing' | 'final';
   totals: {
     payments_in_cents?: number;
+    payments_in_micros?: number;
     credits_in_cents?: number;
     cere_deposited_planck?: string;
     charges_cere_planck?: string;
     charges_usd_cents?: number;
+    charges_usd_micros?: number;
     debt_usd_cents?: number;
     closing_balance_cents?: number;
   };
-  estimate: { month_total_cents: number; runway_days: number } | null;
+  estimate: { month_total_cents: number; month_total_micros?: number; runway_days: number } | null;
   csv_url: string | null;
 }
 
@@ -119,7 +121,8 @@ export interface Prices {
  * The balance in dollars: what is left of the service's top-ups, in whole
  * cents (`usd_cents`). null when the service couldn't read it from the chain.
  */
-export const balanceUsd = (acc: Account): number | null => (acc.balance ? acc.balance.usd_cents / 100 : null);
+export const balanceUsd = (acc: Account): number | null =>
+  acc.balance ? (acc.balance.usd_micros != null ? acc.balance.usd_micros / 1e6 : acc.balance.usd_cents / 100) : null;
 
 export type TransactionType = 'topup' | 'charge';
 
@@ -134,6 +137,8 @@ export interface Transaction {
   type: TransactionType;
   at: string;
   usd_cents: number;
+  /** Exact amount in micro-dollars; absent on an older service (fall back to `usd_cents`). */
+  usd_micros?: number;
   /** Charge only: CERE taken from the direct deposit, in planck. */
   direct_planck?: string;
   /** Charge only: where the period the charge covers starts (`at` is where it ends). */
@@ -287,7 +292,7 @@ export function paymentApi(auth: BillingAuth | null, base = config.paymentUrl) {
       const acc = await account(a);
       if (!acc) return null;
       if (!acc.balance) throw new ApiError(503, 'The balance is unavailable right now.', 'unavailable');
-      return acc.balance.usd_cents / 100;
+      return balanceUsd(acc);
     },
     /**
      * The cluster's unit prices. null when the service doesn't serve them yet

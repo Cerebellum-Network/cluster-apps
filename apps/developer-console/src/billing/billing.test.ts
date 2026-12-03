@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 
-import { usd, usdBalance, money, signedMoney, monthLabel, brandName, runway } from './format';
+import { usd, usdExact, usdBalance, money, signedMoney, monthLabel, brandName, runway } from './format';
 import { paymentStatus, topupNote, transactionRow, transactionsToCsv } from './model';
 import type { Account, Payment, Transaction } from './api';
 import { ApiError, balanceUsd, isUnconfirmed, paymentApi, toCents, type BillingAuth, type CardSummary } from './api';
@@ -123,28 +123,56 @@ describe('transactions (board dv_13_bill)', () => {
     );
   });
 
-  it('a charge: money out over its period; one only on direct CERE is shown in CERE', () => {
+  it('a charge: money out, no usage period; one only on direct CERE is shown in CERE', () => {
     expect(transactionRow(charge)).toMatchObject({
       when: 'Dec 2, 11:40',
       label: 'Charge',
       amount: '−$0.42',
       credit: false,
-      details: 'Usage 11:20–11:40',
+      details: 'Charged by the network',
     });
-    expect(transactionRow({ ...charge, period_start: '2026-12-01T23:50:00Z' }).details).toBe(
-      'Usage Dec 1 23:50 – Dec 2 11:40',
-    );
     const cere = transactionRow({ ...charge, usd_cents: 0, direct_planck: '125000000000' });
     expect(cere.amount).toBe('−12.5 CERE');
-    expect(cere.details).toBe('Usage 11:20–11:40');
-    expect(transactionRow({ ...charge, direct_planck: '10000000000' }).details).toBe('Usage 11:20–11:40 · and 1 CERE');
+    expect(cere.details).toBe('Charged by the network');
+    expect(transactionRow({ ...charge, direct_planck: '10000000000' }).details).toBe(
+      'Charged by the network · and 1 CERE',
+    );
+  });
+
+  it('a sub-cent charge uses usd_micros and is never hidden by cents rounding to 0', () => {
+    const r = transactionRow({ ...charge, usd_cents: 0, usd_micros: 314, direct_planck: undefined });
+    expect(r.amount).toBe('−$0.000314');
+    expect(transactionRow({ ...topup, usd_micros: 5_000_000 }).amount).toBe('+$5.00');
+    expect(transactionRow({ ...charge, usd_micros: undefined }).amount).toBe('−$0.42');
   });
 
   it('CSV: signed dollars, a charge negative, quoted when needed', () => {
     const csv = transactionsToCsv([topup, { ...charge, direct_planck: '10000000000' }]).split('\n');
-    expect(csv[0]).toBe('Date (UTC),Type,Amount (USD),CERE deposited directly,Period start,Card,Status,Payment ID');
-    expect(csv[1]).toBe('2026-12-01T09:12:00Z,Top-up,10.00,,,4242,succeeded,p1');
-    expect(csv[2]).toBe('2026-12-02T11:40:00Z,Charge,-0.42,-1,2026-12-02T11:20:00Z,,,');
+    expect(csv[0]).toBe('Date (UTC),Type,Amount (USD),CERE deposited directly,Card,Status,Payment ID');
+    expect(csv[1]).toBe('2026-12-01T09:12:00Z,Top-up,10.00,,4242,succeeded,p1');
+    expect(csv[2]).toBe('2026-12-02T11:40:00Z,Charge,-0.42,-1,,,');
+    expect(transactionsToCsv([{ ...charge, usd_cents: 0, usd_micros: 314 }]).split('\n')[1]).toContain(
+      'Charge,-0.000314',
+    );
+  });
+});
+
+describe('usdExact', () => {
+  it('whole cents and sub-cent precision', () => {
+    expect(usdExact(5)).toBe('$5.00');
+    expect(usdExact(1234.5)).toBe('$1,234.50');
+    expect(usdExact(4.999686)).toBe('$4.999686');
+    expect(usdExact(0.000313)).toBe('$0.000313');
+    expect(usdExact(0.0015)).toBe('$0.0015');
+    expect(usdExact(0)).toBe('$0.00');
+    expect(usdExact(-0.42)).toBe('−$0.42');
+    expect(usdExact(1e-9)).toBe('< $0.000001');
+    expect(usdExact(null)).toBe('—');
+  });
+  it('balance uses usd_micros, falls back to cents', () => {
+    const acc = (balance: object) => ({ balance }) as Account;
+    expect(usdExact(balanceUsd(acc({ usd_cents: 499, usd_micros: 4_999_686 })))).toBe('$4.999686');
+    expect(usdExact(balanceUsd(acc({ usd_cents: 499 })))).toBe('$4.99');
   });
 });
 
@@ -288,11 +316,11 @@ describe('payment-service client', () => {
     await expect(paymentApi(auth(), BASE).balance(ACCT)).rejects.toMatchObject({ code: 'unavailable' });
   });
 
-  it('balance is whole cents, never the sub-cent usd_micros', async () => {
+  it('balance is exact usd_micros when present, else whole cents', async () => {
     const balance = { cere_planck: '1', usd_cents: 928, usd_micros: 9_278_811, direct_planck: '0' };
     respond([200, { account: ACCT, balance, attention: [] }]);
-    expect(await paymentApi(auth(), BASE).balance(ACCT)).toBe(9.28);
-    expect(balanceUsd({ balance } as Account)).toBe(9.28);
+    expect(await paymentApi(auth(), BASE).balance(ACCT)).toBe(9.278811);
+    expect(balanceUsd({ balance } as Account)).toBe(9.278811);
     expect(balanceUsd({} as Account)).toBeNull();
   });
 

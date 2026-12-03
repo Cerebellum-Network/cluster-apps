@@ -9,7 +9,7 @@ import { useAccount } from '~/hooks';
 import { PageHeader, Section, ComingSoon } from '~/components';
 import { text } from '~/theme/tokens';
 import { useStatements, useProfile, usePayments, usePrices, useEnsureRegistered } from '~/billing/useBilling';
-import { money, num, brandName, runway } from '~/billing/format';
+import { money, num, usdExact, brandName, runway } from '~/billing/format';
 import { balanceUsd, normalizeAccount, newIdempotencyKey, toCents } from '~/billing/api';
 import { cereOf } from '~/billing/model';
 import {
@@ -253,7 +253,7 @@ const Billing = () => {
         }}
       >
         <Section title="Balance" fill>
-          <Typography sx={{ ...text.amount, fontVariantNumeric: 'tabular-nums' }}>{money(bal)}</Typography>
+          <Typography sx={{ ...text.amount, fontVariantNumeric: 'tabular-nums' }}>{usdExact(bal)}</Typography>
           {topUp?.phase === 'adding' && (
             <Typography sx={{ ...text.secondary, marginTop: '4px' }}>{topUpAdding(topUp.cents)}</Typography>
           )}

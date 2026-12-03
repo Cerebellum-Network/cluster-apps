@@ -7,7 +7,7 @@ import { color, text } from '~/theme/tokens';
 import { useModels } from '~/inference/useInference';
 import type { Payment, Prices, Statement } from '~/billing/api';
 import type { Loadable } from '~/billing/useBilling';
-import { compact as compactNum, money, monthLabel, plainSmall, runway, shortDate, usd } from '~/billing/format';
+import { compact as compactNum, money, monthLabel, plainSmall, runway, shortDate, usdExact } from '~/billing/format';
 import { topupNote } from '~/billing/model';
 import { usedOf } from '~/billing/usedOf';
 import { hours, monthOf, monthSpan, usageText, type InferenceUsage, type UnitPrices } from '~/billing/usage';
@@ -25,12 +25,16 @@ import {
 /** Cents → "$4.80"; a missing figure is a dash. */
 const cents = (c: number | undefined | null) => (c == null ? '—' : money(c / 100));
 
+/** Exact micro-dollars when the service sends them, else whole cents. */
+const exact = (micros: number | undefined | null, c: number | undefined | null) =>
+  micros != null ? usdExact(micros / 1e6) : cents(c);
+
 /**
  * Used is an estimate at the network's unit prices, which are fractions of a
  * cent: it keeps three significant figures below a cent ("$0.00151"), so it
  * visibly moves as it is used. Charged and Top-ups stay in whole cents.
  */
-const usedMoney = (v: number) => (v > 0 && v < 0.00001 ? '< $0.00001' : usd(v));
+const usedMoney = (v: number) => usdExact(v);
 
 /** A part's money: a dash until it is read, and when it can't be. */
 const partMoney = (p: Part<{ usd: number }>) => (p.kind === 'ready' ? usedMoney(p.data.usd) : '—');
@@ -148,7 +152,7 @@ function MonthBlock(props: MonthProps) {
   const used = usedOf(inference, sandboxes);
   const t = statement?.totals;
   // No statement (loading, or none for this month): a dash, never $0.00.
-  const charged = t ? cents(t.charges_usd_cents ?? 0) : '—';
+  const charged = t ? exact(t.charges_usd_micros, t.charges_usd_cents ?? 0) : '—';
   const topups = t ? cents(t.payments_in_cents ?? 0) : '—';
   const label = monthLabel(month);
   const status = statement ? STATUS[statement.status] : live ? STATUS.open : null;
@@ -156,7 +160,7 @@ function MonthBlock(props: MonthProps) {
   const estimate = live && statement?.estimate;
   const forecast = estimate
     ? [
-        `About ${cents(estimate.month_total_cents)} by ${shortDate(new Date(monthSpan(month).end - 86_400_000))}`,
+        `About ${exact(estimate.month_total_micros, estimate.month_total_cents)} by ${shortDate(new Date(monthSpan(month).end - 86_400_000))}`,
         estimate.runway_days >= 0
           ? `balance lasts ${runway(estimate.runway_days, 1).text.replace('about ', '~')}`
           : null,
