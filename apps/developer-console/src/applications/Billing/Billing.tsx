@@ -24,7 +24,17 @@ import { PageHeader, Section, ComingSoon, Pill } from '~/components';
 import { text } from '~/theme/tokens';
 import { useBills, useBalance, useProfile, usePayments, useEnsureRegistered } from '~/billing/useBilling';
 import { burnPerDay, billSections, balanceBox, monthFunding, paymentsToCsv } from '~/billing/model';
-import { money, usd, usdBalance, signedMoney, signedUsd, monthLabel, brandName, runway, shortDate } from '~/billing/format';
+import {
+  money,
+  usd,
+  usdBalance,
+  signedMoney,
+  signedUsd,
+  monthLabel,
+  brandName,
+  runway,
+  shortDate,
+} from '~/billing/format';
 import { normalizeAccount, newIdempotencyKey, toCents, type MonthBill } from '~/billing/api';
 import { cardReturnStatus, readCardBefore, readCheckoutAmount } from '~/billing/checkout';
 import { isBillingConfigured } from '~/billing/billingConfig';
@@ -211,10 +221,7 @@ const Billing = () => {
 
   return (
     <Stack spacing="20px">
-      <PageHeader
-        title="Billing"
-        subtitle="US dollars"
-      />
+      <PageHeader title="Billing" subtitle="US dollars" />
 
       {(bills.error || balance.error || profile.error) && (
         <Typography color="error" variant="body2">
@@ -242,7 +249,13 @@ const Billing = () => {
 
       {/* Balance / Plan / Payment method: equal-height cards, one title style,
           the action pinned to the bottom so the three line up. */}
-      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: 'repeat(3, minmax(0, 1fr))' }, gap: '20px' }}>
+      <Box
+        sx={{
+          display: 'grid',
+          gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: 'repeat(3, minmax(0, 1fr))' },
+          gap: '20px',
+        }}
+      >
         <Section title="Balance" fill>
           <Typography sx={{ ...text.amount, fontVariantNumeric: 'tabular-nums' }}>
             {balance.loading && bal == null ? '…' : usdBalance(bal)}
@@ -364,7 +377,13 @@ const Billing = () => {
                             setOpenMonth(open ? null : m.month);
                           }}
                         >
-                          <KeyboardArrowRight sx={{ fontSize: 20, transition: 'transform 150ms', transform: open ? 'rotate(90deg)' : 'none' }} />
+                          <KeyboardArrowRight
+                            sx={{
+                              fontSize: 20,
+                              transition: 'transform 150ms',
+                              transform: open ? 'rotate(90deg)' : 'none',
+                            }}
+                          />
                         </IconButton>
                       </TableCell>
                       <TableCell>
@@ -374,7 +393,9 @@ const Billing = () => {
                         </Typography>
                       </TableCell>
                       <TableCell>
-                        <Pill tone={m.status === 'settled' ? 'success' : 'neutral'}>{m.status === 'settled' ? 'Settled' : 'Estimated'}</Pill>
+                        <Pill tone={m.status === 'settled' ? 'success' : 'neutral'}>
+                          {m.status === 'settled' ? 'Settled' : 'Estimated'}
+                        </Pill>
                       </TableCell>
                       <TableCell align="right">{usd(m.total_usd)}</TableCell>
                     </TableRow>
@@ -453,12 +474,21 @@ const Billing = () => {
                                 ['Usage', signedUsd(box.usage)],
                               ];
                               return (
-                                <Box marginTop="20px" padding="12px 16px" sx={{ backgroundColor: 'background.default', borderRadius: '8px' }}>
+                                <Box
+                                  marginTop="20px"
+                                  padding="12px 16px"
+                                  sx={{ backgroundColor: 'background.default', borderRadius: '8px' }}
+                                >
                                   <Typography variant="subtitle2" marginBottom="8px">
                                     Balance
                                   </Typography>
                                   {lines.map(([label, val]) => (
-                                    <Stack key={label} direction="row" justifyContent="space-between" sx={{ paddingY: '3px' }}>
+                                    <Stack
+                                      key={label}
+                                      direction="row"
+                                      justifyContent="space-between"
+                                      sx={{ paddingY: '3px' }}
+                                    >
                                       <Typography variant="body2" color="text.secondary">
                                         {label}
                                       </Typography>
@@ -486,7 +516,13 @@ const Billing = () => {
         title="Payments"
         actions={
           <>
-            <Button variant="outlined" color="secondary" size="small" onClick={downloadCsv} disabled={!payments.data?.length}>
+            <Button
+              variant="outlined"
+              color="secondary"
+              size="small"
+              onClick={downloadCsv}
+              disabled={!payments.data?.length}
+            >
               Download CSV
             </Button>
             <Button variant="outlined" color="secondary" size="small" disabled>
