@@ -17,9 +17,13 @@ One button, **Sign in with SSCP wallet** (`@cef-ai/wallet-react`, appId `cluster
    one **Continue** button signs from a fresh click.
 3. The backend checks the signature, reads the account's roles from the blockchain and returns a session. An account
    with no role gets "This wallet has no role in this cluster".
+4. With a Payment Service configured, the wallet is then asked for a delegation token (app id `cluster-console`,
+   8 h) for the Payment Service's `/v1/admin/*` routes. It never blocks signing in: without it Customers names
+   customers by account key and says why.
 
 The signature is what proves the person holds the wallet's key; it moves no money and sends no transaction. The
-session is a bearer in `sessionStorage` (this tab only, never in a URL). A manager granted by the backend's devnet-only
+session is a bearer in `sessionStorage` (this tab only, never in a URL), and so is the delegation token; signed-in
+pages never load the wallet, so the token is not re-minted and the emails go when it expires. A manager granted by the backend's devnet-only
 `EXTRA_MANAGERS` is shown as **Manager · set by backend config** under the account.
 
 ## Menu and screens
@@ -32,7 +36,7 @@ Agents) are listed on Data sources with what each needs; their old links go ther
 | --- | --- | --- |
 | Overview | what needs the manager now; one figure per area (nodes, storage, delivery, inference, sandboxes, DAC eras); sandbox use over 24 h, billed and measured; top customers | `/summary`, `/nodes`, `/chain`, `/fleet`, `/storage`, `/delivery`, `/inference`, `/live`, `/usage`, `/dac` |
 | Nodes | every node in one list with the same columns: status, availability over 7 days, uptime, version, CPU, memory, disk or GPU memory, work DAC verified in 24 h; compute identities on chain in one line | `/fleet`, `/nodes`, `/chain`, `/dac` |
-| Customers | customer buckets by billed vCPU-hours on sandboxes | `/usage` |
+| Customers | customers by billed vCPU-hours on sandboxes: each bucket's owner (read from the blockchain by the backend) with its buckets summed, named by the email it registered with in the Developer Console, else its name, else its short key; "not registered" for a key the Payment Service does not know. Under it, "Registered, no sandbox use": the Payment Service's accounts (newest first, 50 at a time) with no sandbox use in the period, new customers and those that stopped | `/usage`; the Payment Service's `GET /v1/admin/accounts?account=…` (M19), called directly with the delegation token |
 | Revenue | every DAC era by status; verified usage per era; sandbox vCPU-hours billed per era, for the request and for burst; whether sandbox usage is counted; days | `/dac`, `/usage` |
 | Storage | disk used and stored over 30 days, fill projection, a row per storage node with its disk against the machine | `/storage`, `/fleet` |
 | Delivery | served per day from cache and from storage, a row per node | `/delivery`, `/fleet` |
@@ -68,7 +72,9 @@ allows `https://localhost:5173` (certificates from `mkcert localhost`). Set `VIT
 popup instead.
 
 Runtime config (`/config.js`, mounted by the `cef-cluster-console` Helm chart): `consoleBackendUrl`, `walletOrigin`,
-`walletTransport`, `network`. Image: `cerebellumnetwork/cluster-console` (`.github/workflows/docker-build.yml` with `app: cluster-console`).
+`walletTransport`, `network`, `paymentUrl` (the Payment Service; unset in a build means no emails, never devnet's;
+`npm start` falls back to devnet; its origin must be in `csp.conf`'s `connect-src`, which already allows
+`*.ddcdragon.com`, and in the service's `PAYMENT_SERVICE_CONSOLE_ORIGINS`). Image: `cerebellumnetwork/cluster-console` (`.github/workflows/docker-build.yml` with `app: cluster-console`).
 
 ```bash
 npm run check-types -w apps/cluster-console
