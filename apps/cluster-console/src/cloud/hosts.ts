@@ -1,5 +1,5 @@
 import { ApiError } from '../api/client';
-import type { CloudConfig, CloudHost, CloudOffer, CloudProvider, HostStatus } from '~/api/cloud';
+import type { CloudConfig, CloudHost, CloudOffer, CloudProvider, HostAction, HostStatus } from '~/api/cloud';
 
 /** Pure helpers for cloud hosts: time left, cost, status words, and what the operator's errors say. */
 
@@ -105,30 +105,16 @@ export function isTransitional(h: Pick<CloudHost, 'status' | 'node_id'>): boolea
 export const anyTransitional = (hosts: readonly Pick<CloudHost, 'status' | 'node_id'>[] | null | undefined) =>
   !!hosts?.some(isTransitional);
 
-/** Whether the host can be extended or stopped now. */
-export const canExtend = (h: Pick<CloudHost, 'status'>) =>
+/** Whether the operator lists `action` for the host. A host without `actions` (an older operator) allows none. */
+export const hasAction = (h: Pick<CloudHost, 'actions'>, action: HostAction): boolean =>
+  h.actions?.includes(action) ?? false;
+
+/** A host that is up or on its way, and so has a time left. */
+const isLive = (h: Pick<CloudHost, 'status'>) =>
   h.status === 'provisioning' || h.status === 'booting' || h.status === 'running';
-export const canStop = (h: Pick<CloudHost, 'status'>) => h.status !== 'stopping' && h.status !== 'stopped';
-/** A stopped host can start again; a stopped or failed one can be removed from the list. */
-export const canStart = (h: Pick<CloudHost, 'status'>) => h.status === 'stopped';
-export const canRemove = (h: Pick<CloudHost, 'status'>) => h.status === 'stopped' || h.status === 'failed';
 
-/** The pricing tier of an offer: Verda's spot offers end in ":spot", every other offer is on-demand. */
-export const isSpot = (offerId: string) => offerId.endsWith(':spot');
-
-/** "Spot · $14.23/h": the tier and the rate, the chip under the provider's name. */
-export const tierChip = (h: Pick<CloudHost, 'offer_id' | 'price_per_hour'>) =>
-  `${isSpot(h.offer_id) ? 'Spot' : 'On-demand'} · ${money(h.price_per_hour)}/h`;
-
-/** The on-demand offer of the host's own provider to start a spot host on, or null when it is on-demand already or the provider does not offer it. */
-export function onDemandOffer(
-  providers: readonly CloudProvider[] | undefined,
-  h: Pick<CloudHost, 'provider' | 'offer_id'>,
-): CloudOffer | null {
-  if (!isSpot(h.offer_id)) return null;
-  const id = h.offer_id.slice(0, -':spot'.length);
-  return providers?.find((p) => p.id === h.provider)?.offers.find((o) => o.id === id) ?? null;
-}
+/** "$14.23/h": the host's rate, the chip under its name. */
+export const rateChip = (h: Pick<CloudHost, 'price_per_hour'>) => `${money(h.price_per_hour)}/h`;
 
 /** The chip under a host's status: time to auto-stop and cost while it runs, what it cost once stopped. */
 export function statusChip(
@@ -138,7 +124,7 @@ export function statusChip(
   if (h.status === 'stopped') {
     return { text: `Ran ${minutesWords(h.ran_minutes)} · ${money(h.total_cost)}`, warn: false, clock: false };
   }
-  if (!canExtend(h)) return null;
+  if (!isLive(h)) return null;
   const left = timeLeftMs(h.expires_at, now);
   const text = `${left === null ? '—' : minutesWords(Math.ceil(left / MINUTE))} · ${money(h.cost_so_far)}`;
   return { text, warn: left !== null && left < LOW_MINUTES * MINUTE, clock: true };
@@ -203,27 +189,30 @@ export const cloudEnabled = (c: CloudConfig | null | undefined): c is CloudConfi
 
 /** What each backend error code says and what to do, in words. */
 const CLOUD_CODES: Record<string, { title: string; hint?: string }> = {
-  host_limit: { title: 'Host limit reached', hint: 'Stop a host, or wait for one to expire, then try again.' },
+  host_limit: { title: 'Host limit reached', hint: 'Remove a host, or wait for one to expire, then try again.' },
   no_free_key: {
     title: 'No node key is free',
-    hint: 'Every key in the pool is on a live host. Stop a host first.',
+    hint: 'Every key in the pool is on a live host. Remove a host first.',
   },
-  ttl_at_max: { title: 'Already at the longest auto-stop', hint: 'This host cannot be extended further.' },
+  ttl_at_max: { title: 'Already at the longest run time', hint: 'This host cannot be extended further.' },
   offer_not_allowed: { title: 'This machine is not allowed on this cluster', hint: 'Choose another machine.' },
   provider_error: { title: 'The cloud provider returned an error' },
   no_capacity: {
     title: 'No capacity right now',
-    hint: 'The provider has no free machine of this kind. Try on-demand, or another provider.',
+    hint: 'The provider has no free machine of this kind. Try another machine or provider.',
   },
-  host_stopped: { title: 'This host is stopped', hint: 'Start it again first.' },
+  not_supported: { title: 'This cloud does not support that', hint: 'Use the actions the host lists.' },
+  host_stopped: { title: 'This host is stopped', hint: 'Start it first.' },
   host_not_stopped: { title: 'This host is not stopped', hint: 'It is already starting or running.' },
-  host_not_removable: { title: 'Only a stopped or failed host can be removed', hint: 'Stop it first.' },
+  host_not_removable: {
+    title: 'This host cannot be removed now',
+    hint: 'Wait until it finishes changing, then try again.',
+  },
   key_released: {
     title: 'Its node key now belongs to another host',
-    hint: 'This machine cannot start again. Remove it and add a new host.',
+    hint: 'This machine cannot start. Remove it and add a new host.',
   },
-  key_in_use: { title: 'Its node key is in use by another host', hint: 'Stop that host first.' },
-  offer_locked: { title: 'A stopped machine keeps its shape', hint: 'Start it as it is, or remove it and add a host.' },
+  key_in_use: { title: 'Its node key is in use by another host', hint: 'Remove that host first.' },
   state_write_failed: { title: 'The backend could not save the host’s state', hint: 'Nothing was changed. Try again.' },
 };
 
@@ -286,8 +275,8 @@ export function preloadWords(preload: CloudHost['preload']): string {
   return names.length > 0 ? names.join(', ') : 'None';
 }
 
-/** The machine to begin with: the first spot offer that has capacity, else the first that has. */
+/** The machine to begin with: the first offer that has capacity. */
 export function defaultOffer(p: Pick<CloudProvider, 'offers'> | undefined): CloudOffer | null {
   const open = (p?.offers ?? []).filter((o) => o.available !== false);
-  return open.find((o) => isSpot(o.id)) ?? open[0] ?? null;
+  return open[0] ?? null;
 }

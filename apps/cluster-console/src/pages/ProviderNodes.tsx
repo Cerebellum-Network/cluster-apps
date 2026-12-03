@@ -7,7 +7,7 @@ import type { ConsoleApi } from '~/api/client';
 import type { FleetView } from '~/api/metricsTypes';
 import type { Operator } from '~/api/operators';
 import type { NodesView } from '~/api/types';
-import { HostActions, HostDetail, HostNoticeToast, StatusCell, TierChip } from '~/cloud/HostCells';
+import { HostActions, HostDetail, HostNoticeToast, StatusCell, RateChip } from '~/cloud/HostCells';
 import { hostErrorLines, providerName } from '~/cloud/hosts';
 import { OperatorSignIn, useOperatorAccess } from '~/cloud/OperatorAccess';
 import { useCloud, type Cloud } from '~/cloud/useCloud';
@@ -112,7 +112,7 @@ function NodesTable({ operators, clouds, nodes, nodesLoading, onCount }: TablePr
         columns={[
           ...nodeColumns<ProviderRow>({
             node: (r) => r.node,
-            nodeExtra: (r) => <TierChip h={r.host} />,
+            nodeExtra: (r) => <RateChip h={r.host} />,
             // The provider is chosen in the sidebar: the column names the cloud only.
             provider: (r) => (
               <Typography sx={{ fontSize: 13 }}>
@@ -153,12 +153,7 @@ function NodesTable({ operators, clouds, nodes, nodesLoading, onCount }: TablePr
       {operators.map(
         (o) =>
           clouds[o.id] && (
-            <HostNoticeToast
-              key={o.id}
-              cloud={clouds[o.id]}
-              onChanged={clouds[o.id].refresh}
-              onAddHost={() => navigate('/provider/add')}
-            />
+            <HostNoticeToast key={o.id} cloud={clouds[o.id]} onAddHost={() => navigate('/provider/add')} />
           ),
       )}
     </Panel>

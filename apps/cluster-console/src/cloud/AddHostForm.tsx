@@ -23,7 +23,7 @@ const refKey = (m: { bucket: string; name: string; version: string }) => `${m.bu
 
 /**
  * The form that starts a host at an operator's cloud account: provider, machine
- * (the spot offer is chosen to begin with), a model to preload and the auto-stop.
+ * (the first with capacity is chosen to begin with), a model to preload and the expiry.
  * It sits inline on the Add a machine page; `onStarted` moves on to My nodes.
  */
 export function AddHostForm({
@@ -187,12 +187,12 @@ export function AddHostForm({
           <TextField
             select
             size="small"
-            label="Auto-stop after"
+            label="Expires after"
             value={ttl}
             onChange={(e) => setTtl(Number(e.target.value))}
             SelectProps={{ native: true }}
             InputLabelProps={{ shrink: true }}
-            inputProps={{ 'aria-label': 'Auto-stop after' }}
+            inputProps={{ 'aria-label': 'Expires after' }}
             sx={{ minWidth: 150 }}
           >
             {ttls.map((m) => (

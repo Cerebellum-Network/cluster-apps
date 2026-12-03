@@ -45,6 +45,9 @@ export interface CloudConfig {
 
 export type HostStatus = 'provisioning' | 'booting' | 'running' | 'stopping' | 'stopped' | 'failed';
 
+/** What the operator lets a host do now. The console shows exactly these and never infers one. */
+export type HostAction = 'extend' | 'stop' | 'start' | 'remove';
+
 export interface CloudHost {
   id: string;
   provider: string;
@@ -68,8 +71,10 @@ export interface CloudHost {
   /** Minutes the host ran and what it cost, all runs together (a host started again adds up). */
   ran_minutes: number;
   total_cost: number;
-  /** The weights volume the host mounts; it survives a stop and a remove. */
-  volume_id: string;
+  /** The actions the operator allows now. Absent from an older operator: then the console offers none. */
+  actions?: HostAction[];
+  /** The weights volume the host mounts, when it has one. */
+  volume_id?: string;
   /** The stopped host's node key was given to another host. */
   key_released: boolean;
 }
@@ -100,15 +105,10 @@ export const extendHost = (api: ConsoleApi, id: string, minutes: number) =>
 export const stopHost = (api: ConsoleApi, id: string) =>
   api.post<CloudHost>(`/cloud/hosts/${encodeURIComponent(id)}/stop`, {});
 
-/** Start a stopped host again; `offer_id` restarts it on another offer of the same provider (on-demand instead of spot). */
-export interface StartAgainBody {
-  ttl_minutes?: number;
-  offer_id?: string;
-}
+/** Start a stopped host (only where the operator lists `start`). */
+export const startHostAgain = (api: ConsoleApi, id: string) =>
+  api.post<CloudHost>(`/cloud/hosts/${encodeURIComponent(id)}/start`, {});
 
-export const startHostAgain = (api: ConsoleApi, id: string, body: StartAgainBody = {}) =>
-  api.post<CloudHost>(`/cloud/hosts/${encodeURIComponent(id)}/start`, body);
-
-/** Forget a stopped or failed host; its weights volume is kept. */
+/** Delete the host's machine and forget the host; a running host is deleted too. */
 export const removeHost = (api: ConsoleApi, id: string) =>
   api.del<{ id: string; removed: boolean }>(`/cloud/hosts/${encodeURIComponent(id)}`);
