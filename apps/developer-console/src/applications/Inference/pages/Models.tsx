@@ -84,9 +84,7 @@ const Models = () => {
 
   const sorted = useMemo(() => {
     const rank: Record<string, number> = { available: 0, busy: 1, saturated: 2, unavailable: 3 };
-    return [...cards].sort(
-      (a, b) => (rank[a.capacity.status] - rank[b.capacity.status]) || a.name.localeCompare(b.name),
-    );
+    return [...cards].sort((a, b) => rank[a.capacity.status] - rank[b.capacity.status] || a.name.localeCompare(b.name));
   }, [cards]);
 
   const notice = useMemo(
@@ -125,7 +123,8 @@ const Models = () => {
           }
         >
           <Typography sx={text.secondary}>
-            Works with the OpenAI and Anthropic SDKs, Claude Code, and editors like Cursor. Speech models take plain HTTP.
+            Works with the OpenAI and Anthropic SDKs, Claude Code, and editors like Cursor. Speech models take plain
+            HTTP.
           </Typography>
         </Section>
       </Box>
@@ -161,9 +160,7 @@ const Models = () => {
         marginBottom="20px"
         padding="0 22px"
       >
-        <Typography sx={text.secondary}>
-          Up to 8 requests at once across all models.
-        </Typography>
+        <Typography sx={text.secondary}>Up to 8 requests at once across all models.</Typography>
         <ComingSoon label="Higher limits coming soon" />
       </Stack>
 
@@ -194,44 +191,48 @@ const Models = () => {
         <Section flush>
           <TableContainer sx={{ '& td': { paddingTop: '12px', paddingBottom: '12px' } }}>
             <Table>
-            <TableHead>
-              <TableRow>
-                <TableCell sx={{ width: 24, paddingRight: 0 }} />
-                <TableCell>{`${cards.length} models`}</TableCell>
-                <TableCell>Type</TableCell>
-                <TableCell>Price</TableCell>
-                <TableCell align="right">Live status</TableCell>
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {sorted.map((card) => (
-                <TableRow key={card.id} hover>
-                  <TableCell sx={{ width: 24, paddingRight: 0 }}>
-                    <Dot tone={card.capacity.tone} />
-                  </TableCell>
-                  <TableCell>
-                    <Typography variant="subtitle2">{card.name}</Typography>
-                    {card.hosting.external && (
-                      <Typography variant="caption" sx={{ color: TONE_COLOR.warning }}>
-                        Runs at {card.hosting.label.replace(/^External · /, '')}, outside Dragon 1
-                      </Typography>
-                    )}
-                  </TableCell>
-                  <TableCell>
-                    <Pill>{taskLabel(card.task)}</Pill>
-                  </TableCell>
-                  <TableCell>
-                    <PriceCell card={card} />
-                  </TableCell>
-                  <TableCell align="right">
-                    <Typography variant="body2" sx={{ color: TONE_COLOR[card.capacity.tone], fontWeight: 600 }} title={card.capacity.detail || undefined}>
-                      {STATUS_TEXT[card.capacity.status]}
-                    </Typography>
-                  </TableCell>
+              <TableHead>
+                <TableRow>
+                  <TableCell sx={{ width: 24, paddingRight: 0 }} />
+                  <TableCell>{`${cards.length} models`}</TableCell>
+                  <TableCell>Type</TableCell>
+                  <TableCell>Price</TableCell>
+                  <TableCell align="right">Live status</TableCell>
                 </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+              </TableHead>
+              <TableBody>
+                {sorted.map((card) => (
+                  <TableRow key={card.id} hover>
+                    <TableCell sx={{ width: 24, paddingRight: 0 }}>
+                      <Dot tone={card.capacity.tone} />
+                    </TableCell>
+                    <TableCell>
+                      <Typography variant="subtitle2">{card.name}</Typography>
+                      {card.hosting.external && (
+                        <Typography variant="caption" sx={{ color: TONE_COLOR.warning }}>
+                          Runs at {card.hosting.label.replace(/^External · /, '')}, outside Dragon 1
+                        </Typography>
+                      )}
+                    </TableCell>
+                    <TableCell>
+                      <Pill>{taskLabel(card.task)}</Pill>
+                    </TableCell>
+                    <TableCell>
+                      <PriceCell card={card} />
+                    </TableCell>
+                    <TableCell align="right">
+                      <Typography
+                        variant="body2"
+                        sx={{ color: TONE_COLOR[card.capacity.tone], fontWeight: 600 }}
+                        title={card.capacity.detail || undefined}
+                      >
+                        {STATUS_TEXT[card.capacity.status]}
+                      </Typography>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
           </TableContainer>
         </Section>
       )}

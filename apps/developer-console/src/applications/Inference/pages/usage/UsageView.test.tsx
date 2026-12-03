@@ -21,7 +21,8 @@ describe('UsageView', () => {
     expect(html).toContain('37 requests were refused at your plan’s limit of 8 at once.');
     expect(html).toContain('Upgrade plan');
     expect(html).toContain('Talk to us');
-    for (const tile of ['GPU units', 'Requests', 'Refused (429)', 'Closest to limit']) expect(html).toContain(`aria-label="${tile}"`);
+    for (const tile of ['GPU units', 'Requests', 'Refused (429)', 'Closest to limit'])
+      expect(html).toContain(`aria-label="${tile}"`);
     expect(html).toContain('41'); // refused total
     expect(html).toContain('37 your limit · 4 model full');
     expect(html).toContain('↑ 38.6% vs the previous 24 hours'); // GPU 415.7 vs 300
@@ -44,14 +45,26 @@ describe('UsageView', () => {
       ...usageFixture,
       reads: {
         ...usageFixture.reads,
-        gpu: new Map(), requests: new Map(), tokensIn: new Map(), tokensCached: new Map(), tokensOut: new Map(),
-        peak: new Map(), refusedLimit: new Map(), refusedFull: new Map(),
+        gpu: new Map(),
+        requests: new Map(),
+        tokensIn: new Map(),
+        tokensCached: new Map(),
+        tokensOut: new Map(),
+        peak: new Map(),
+        refusedLimit: new Map(),
+        refusedFull: new Map(),
       },
       gpuSteps: [],
       requestSteps: [],
     };
     const html = render(empty);
-    expect(html).toBe(renderToStaticMarkup(<MemoryRouter><EmptyUsage /></MemoryRouter>));
+    expect(html).toBe(
+      renderToStaticMarkup(
+        <MemoryRouter>
+          <EmptyUsage />
+        </MemoryRouter>,
+      ),
+    );
     expect(html).toContain('No usage yet');
     expect(html).toContain('href="/inference?quickstart=1"');
     expect(html).toContain('>Get started<');
@@ -67,8 +80,18 @@ describe('UsageView', () => {
     const table = (inView: (m: string) => boolean) =>
       renderToStaticMarkup(
         <UsageModelsTable
-          rows={rows} colorOf={() => '#000'} isInView={inView} selected={[]} onPickModel={() => {}} kindOf={() => 'Chat'}
-          selectedKinds={[]} onPickKind={() => {}} gatewayKey="k" window={usageFixture.window} tokensAvailable onAuthError={() => {}}
+          rows={rows}
+          colorOf={() => '#000'}
+          isInView={inView}
+          selected={[]}
+          onPickModel={() => {}}
+          kindOf={() => 'Chat'}
+          selectedKinds={[]}
+          onPickKind={() => {}}
+          gatewayKey="k"
+          window={usageFixture.window}
+          tokensAvailable
+          onAuthError={() => {}}
         />,
       );
     const all = table(() => true);
@@ -80,4 +103,3 @@ describe('UsageView', () => {
     expect(one).toContain('>—<');
   });
 });
-

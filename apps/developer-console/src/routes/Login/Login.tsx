@@ -46,8 +46,8 @@ const Login = observer(() => {
           Welcome to {DDC_CLUSTER_NAME}
         </Typography>
         <Typography variant="h4" textAlign="center" sx={{ mt: 2, mb: 2 }}>
-          Unlock the power of the first Web3 Data Cloud for real-world applications. Sign in with your Cere wallet to get
-          started.
+          Unlock the power of the first Web3 Data Cloud for real-world applications. Sign in with your Cere wallet to
+          get started.
         </Typography>
 
         <LoadingButton fullWidth variant="contained" size="large" loading={busy} onClick={() => session.connect()}>

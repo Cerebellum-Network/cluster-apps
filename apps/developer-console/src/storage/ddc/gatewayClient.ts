@@ -166,7 +166,12 @@ function createS3Client(baseUrl: string, creds: GatewayCredentials): S3Client {
       }
       return next(args);
     },
-    { name: 'removeDdcCorsUnsupportedSdkHeaders', relation: 'before', toMiddleware: 'awsAuthMiddleware', override: true },
+    {
+      name: 'removeDdcCorsUnsupportedSdkHeaders',
+      relation: 'before',
+      toMiddleware: 'awsAuthMiddleware',
+      override: true,
+    },
   );
   // A bare-bucket path arrives as `/bucket/`; the gateway wants `/bucket`.
   client.middlewareStack.add(
@@ -194,7 +199,14 @@ export interface GatewayClient {
    * NOT known to the gateway.
    */
   createBucket(creds: GatewayCredentials, bucket: string): Promise<void>;
-  putObject(creds: GatewayCredentials, bucket: string, key: string, body: Blob | Uint8Array | string, contentType: string, acl?: Acl): Promise<void>;
+  putObject(
+    creds: GatewayCredentials,
+    bucket: string,
+    key: string,
+    body: Blob | Uint8Array | string,
+    contentType: string,
+    acl?: Acl,
+  ): Promise<void>;
   getObject(creds: GatewayCredentials, bucket: string, key: string): Promise<Blob>;
   setBucketAcl(creds: GatewayCredentials, bucket: string, acl: Acl): Promise<void>;
   getBucketAcl(creds: GatewayCredentials, bucket: string): Promise<Acl>;
@@ -236,7 +248,12 @@ export interface GatewayClient {
    * (`{"access_key_id":"<key>"}` for a specific credential, or empty for the
    * legacy row). The signature must cover these exact `body` bytes.
    */
-  deleteCredentials(input: { publicKey: string; signature: string; signatureType: string; body: string }): Promise<void>;
+  deleteCredentials(input: {
+    publicKey: string;
+    signature: string;
+    signatureType: string;
+    body: string;
+  }): Promise<void>;
 }
 
 export function createGatewayClient(gatewayUrl: string = storageConfig.ddcS3GatewayUrl): GatewayClient {
@@ -289,7 +306,9 @@ export function createGatewayClient(gatewayUrl: string = storageConfig.ddcS3Gate
     async putObject(creds, bucket, key, body, contentType, acl): Promise<void> {
       const client = createS3Client(baseUrl, creds);
       const blob: Blob =
-        body instanceof Blob ? body : new Blob([body instanceof Uint8Array ? toArrayBuffer(body) : body], { type: contentType });
+        body instanceof Blob
+          ? body
+          : new Blob([body instanceof Uint8Array ? toArrayBuffer(body) : body], { type: contentType });
 
       if (blob.size <= MULTIPART_THRESHOLD) {
         const single: PutObjectCommandInput['Body'] = blob;
@@ -312,7 +331,13 @@ export function createGatewayClient(gatewayUrl: string = storageConfig.ddcS3Gate
         for (let offset = 0; offset < blob.size; offset += MULTIPART_PART_SIZE) {
           const chunk = blob.slice(offset, Math.min(offset + MULTIPART_PART_SIZE, blob.size));
           const res = await client.send(
-            new UploadPartCommand({ Bucket: bucket, Key: key, UploadId: uploadId, PartNumber: partNumber, Body: chunk }),
+            new UploadPartCommand({
+              Bucket: bucket,
+              Key: key,
+              UploadId: uploadId,
+              PartNumber: partNumber,
+              Body: chunk,
+            }),
           );
           if (!res.ETag) throw new Error(`Gateway did not return an ETag for part ${partNumber}.`);
           parts.push({ ETag: res.ETag, PartNumber: partNumber });
@@ -350,9 +375,7 @@ export function createGatewayClient(gatewayUrl: string = storageConfig.ddcS3Gate
       // else -- including no ACL grants -- is private.
       const out = await createS3Client(baseUrl, creds).send(new GetBucketAclCommand({ Bucket: bucket }));
       const publicRead = (out.Grants ?? []).some(
-        (g) =>
-          (g.Permission === 'READ' || g.Permission === 'FULL_CONTROL') &&
-          /AllUsers/i.test(g.Grantee?.URI ?? ''),
+        (g) => (g.Permission === 'READ' || g.Permission === 'FULL_CONTROL') && /AllUsers/i.test(g.Grantee?.URI ?? ''),
       );
       return publicRead ? 'public-read' : 'private';
     },

@@ -61,7 +61,9 @@ describe('capacityOf', () => {
 describe('hosting / context / price', () => {
   it('hosting: self-hosted vs external by manifest', () => {
     expect(hostingOf(null).label).toBe('Self-hosted');
-    expect(hostingOf({ name: 'm', version: '1', sovereign: false, remote: { pool: 'zai' } }).label).toBe('External · Z.AI');
+    expect(hostingOf({ name: 'm', version: '1', sovereign: false, remote: { pool: 'zai' } }).label).toBe(
+      'External · Z.AI',
+    );
     expect(hostingOf({ name: 'm', version: '1', framework: 'remote' }).external).toBe(true);
   });
 
@@ -71,7 +73,11 @@ describe('hosting / context / price', () => {
   });
 
   it('price: in/out per unit, no scientific notation', () => {
-    const man: ModelManifest = { name: 'm', version: '1', pricing: { unit: 'token', inputCost: 0.0000025, outputCost: 0.00001 } };
+    const man: ModelManifest = {
+      name: 'm',
+      version: '1',
+      pricing: { unit: 'token', inputCost: 0.0000025, outputCost: 0.00001 },
+    };
     expect(priceOf(man)).toBe('$0.0000025 in · $0.00001 out / token');
     expect(priceOf({ name: 'm', version: '1' })).toBeNull();
   });
@@ -79,7 +85,11 @@ describe('hosting / context / price', () => {
 
 describe('pricePerMillionOf', () => {
   it('scales per-unit prices to per-million for the table', () => {
-    const man: ModelManifest = { name: 'm', version: '1', pricing: { unit: 'token', inputCost: 0.00000028, outputCost: 0.0000014 } };
+    const man: ModelManifest = {
+      name: 'm',
+      version: '1',
+      pricing: { unit: 'token', inputCost: 0.00000028, outputCost: 0.0000014 },
+    };
     expect(pricePerMillionOf(man)).toEqual({ amount: '$0.28 / $1.40', note: 'per 1M tokens in / out' });
   });
 
@@ -141,7 +151,6 @@ const card = (name: string, task: string | null, status: GatewayModel['status'])
   toModelCard(base({ name, alias: name, status }), task ? { name, version: '1', task } : null);
 
 describe('exampleModels', () => {
-
   it('prefers a serving model, and picks chat vs speech by task', () => {
     const cards = [
       card('saturated-llm', 'text-generation', 'saturated'),
@@ -163,7 +172,10 @@ describe('exampleModels', () => {
 
 describe('snippets', () => {
   const KEY = '5HueCGU8rMjxEXxiPuD5BDku4MkFqeZyd4dZ1jvhTVqvbTLvyTJ';
-  const code = (tab: SnippetTabId, input = {}) => snippetsFor(tab, input).map((b) => b.code).join('\n');
+  const code = (tab: SnippetTabId, input = {}) =>
+    snippetsFor(tab, input)
+      .map((b) => b.code)
+      .join('\n');
 
   it('has the quickstart tabs in order', () => {
     expect(SNIPPET_TABS.map((t) => t.id)).toEqual([
