@@ -144,11 +144,60 @@ describe('transactions (board dv_13_bill)', () => {
     expect(transactionRow({ ...charge, usd_micros: undefined }).amount).toBe('−$0.42');
   });
 
+  const fee: Transaction = {
+    type: 'plan_fee',
+    at: '2026-12-01T00:00:00Z',
+    usd_cents: 5000,
+    usd_micros: 50_000_000,
+    payment_id: 'f1',
+    card_last4: '4242',
+    status: 'succeeded',
+    plan: 'pro',
+  };
+  const included: Transaction = {
+    type: 'plan_credit',
+    at: '2026-12-01T00:00:05Z',
+    usd_cents: 2000,
+    usd_micros: 20_000_000,
+    payment_id: 'c1',
+    status: 'succeeded',
+  };
+
+  it('a plan fee: paid by card, never from the balance; a plan credit: money in', () => {
+    expect(transactionRow(fee, 0, (id) => (id === 'pro' ? 'Pro' : id))).toEqual({
+      key: 'f1',
+      when: 'Dec 1, 00:00',
+      label: 'Plan fee',
+      tone: 'neutral',
+      amount: '−$50.00',
+      credit: false,
+      details: 'Pro plan · paid by card •••• 4242, not from your balance',
+    });
+    expect(transactionRow({ ...fee, card_last4: undefined, plan: 'team' }).details).toBe(
+      'Team plan · paid by card, not from your balance',
+    );
+    expect(transactionRow(included)).toEqual({
+      key: 'c1',
+      when: 'Dec 1, 00:00',
+      label: 'Plan credit',
+      tone: 'success',
+      amount: '+$20.00',
+      credit: true,
+      details: 'Included use, added to your balance',
+    });
+  });
+
+  it('CSV: a plan fee is negative and names its plan, a plan credit is positive', () => {
+    const csv = transactionsToCsv([fee, included]).split('\n');
+    expect(csv[1]).toBe('2026-12-01T00:00:00Z,Plan fee,-50.00,,4242,succeeded,f1,pro');
+    expect(csv[2]).toBe('2026-12-01T00:00:05Z,Plan credit,20.00,,,succeeded,c1,');
+  });
+
   it('CSV: signed dollars, a charge negative, quoted when needed', () => {
     const csv = transactionsToCsv([topup, { ...charge, direct_planck: '10000000000' }]).split('\n');
-    expect(csv[0]).toBe('Date (UTC),Type,Amount (USD),CERE deposited directly,Card,Status,Payment ID');
-    expect(csv[1]).toBe('2026-12-01T09:12:00Z,Top-up,10.00,,4242,succeeded,p1');
-    expect(csv[2]).toBe('2026-12-02T11:40:00Z,Charge,-0.42,-1,,,');
+    expect(csv[0]).toBe('Date (UTC),Type,Amount (USD),CERE deposited directly,Card,Status,Payment ID,Plan');
+    expect(csv[1]).toBe('2026-12-01T09:12:00Z,Top-up,10.00,,4242,succeeded,p1,');
+    expect(csv[2]).toBe('2026-12-02T11:40:00Z,Charge,-0.42,-1,,,,');
     expect(transactionsToCsv([{ ...charge, usd_cents: 0, usd_micros: 314 }]).split('\n')[1]).toContain(
       'Charge,-0.000314',
     );

@@ -264,6 +264,18 @@ export function planBill(
   return out;
 }
 
+/**
+ * A plan's name by its id: the public catalogue, then the plans agreed one to
+ * one; an id in neither (a retired plan) reads capitalised.
+ */
+export function planNamer(
+  plans: Pick<Plan, 'id' | 'name'>[] | null | undefined,
+  custom: Pick<CustomPlan, 'id' | 'name'>[] | null | undefined,
+): (id: string) => string {
+  const names = new Map([...(custom ?? []), ...(plans ?? [])].map((p) => [p.id, p.name]));
+  return (id) => names.get(id) ?? id.charAt(0).toUpperCase() + id.slice(1);
+}
+
 /** How a credit reads in the balance box. */
 export function creditLabel(reason: string | null | undefined, planName: string): string {
   switch (reason) {

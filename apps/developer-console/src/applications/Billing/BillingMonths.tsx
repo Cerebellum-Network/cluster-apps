@@ -9,6 +9,7 @@ import type { Payment, Prices, Statement } from '~/billing/api';
 import type { Loadable } from '~/billing/useBilling';
 import { compact as compactNum, money, monthLabel, plainSmall, runway, shortDate, usdExact } from '~/billing/format';
 import { topupNote } from '~/billing/model';
+import { planBill } from '~/billing/plans';
 import { usedOf } from '~/billing/usedOf';
 import { hours, monthOf, monthSpan, usageText, type InferenceUsage, type UnitPrices } from '~/billing/usage';
 import {
@@ -56,10 +57,13 @@ export function BillingMonths({
   statements,
   payments,
   prices,
+  nameOf,
 }: {
   statements: Loadable<Statement[] | null>;
   payments: Payment[] | null;
   prices: Loadable<Prices | null>;
+  /** A plan's name by its id, for the month's plan fee. */
+  nameOf: (id: string) => string;
 }) {
   const current = monthOf(Date.now());
   const byMonth = useMemo(() => new Map((statements.data ?? []).map((s) => [s.month, s])), [statements.data]);
@@ -86,7 +90,7 @@ export function BillingMonths({
   const unit = useMemo(() => pricesPart(prices), [prices]);
   const sandboxFor = useSandboxMonths(past[past.length - 1] ?? current, unit);
 
-  const shared = { meter, manifests, prices: unit, payments };
+  const shared = { meter, manifests, prices: unit, payments, nameOf };
   // The service doesn't serve statements yet (404): say so once, not $0 per month.
   const noStatements = statements.settled && statements.data === null;
 
@@ -134,6 +138,7 @@ interface MonthProps {
   onToggle?: () => void;
   statement: Statement | null;
   payments: Payment[] | null;
+  nameOf: (id: string) => string;
   meter: ReturnType<typeof useMeterKey>;
   manifests: ReturnType<typeof pricingByModel>;
   prices: Part<UnitPrices>;
@@ -147,7 +152,7 @@ const STATUS: Record<Statement['status'], { label: string; tone: 'warning' | 'ne
 };
 
 function MonthBlock(props: MonthProps) {
-  const { month, live, open, onToggle, statement, payments, meter, manifests, prices, sandboxes } = props;
+  const { month, live, open, onToggle, statement, payments, nameOf, meter, manifests, prices, sandboxes } = props;
   const inference = useMonthInference(month, live, meter, manifests, prices);
   const used = usedOf(inference, sandboxes);
   const t = statement?.totals;
@@ -155,6 +160,8 @@ function MonthBlock(props: MonthProps) {
   const charged = t ? exact(t.charges_usd_micros, t.charges_usd_cents ?? 0) : '—';
   const topups = t ? cents(t.payments_in_cents ?? 0) : '—';
   const label = monthLabel(month);
+  // The plan, paid by card: not in Charged (it never comes off the balance).
+  const planFees = useMemo(() => planBill(payments, month, nameOf).fees, [payments, month, nameOf]);
   const status = statement ? STATUS[statement.status] : live ? STATUS.open : null;
 
   const estimate = live && statement?.estimate;
@@ -244,6 +251,12 @@ function MonthBlock(props: MonthProps) {
             {/* The line explains the figure, so it shows only with one (no statement: a dash, no line). */}
             <Tile label="Top-ups" value={topups} note={(t && topupLine) || undefined} />
           </Box>
+
+          {planFees.map((f, i) => (
+            <Typography key={i} sx={{ ...text.secondary, ...tabular, marginTop: '12px' }}>
+              {f.item} · paid by card · <b style={{ color: color.text }}>{money(f.amount)}</b>
+            </Typography>
+          ))}
 
           <Box marginTop="18px">
             <Row head item={live ? 'Used this month' : `Used in ${label}`} used="Usage" amount="At network prices" />

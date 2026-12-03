@@ -106,21 +106,50 @@ export interface TransactionRow {
   key: string;
   /** "Dec 2, 11:40" (UTC). */
   when: string;
-  label: 'Top-up' | 'Charge';
+  label: 'Top-up' | 'Charge' | 'Plan fee' | 'Plan credit';
   tone: 'success' | 'neutral';
   /** "+$10.00", "−$0.42", or "−12.5 CERE" for a charge only on CERE deposited directly. */
   amount: string;
-  /** Money in (a top-up): shown in the success colour. */
+  /** Money in (a top-up, a plan credit): shown in the success colour. */
   credit: boolean;
   /** "Card •••• 4242", "Usage 11:20–11:40". */
   details: string;
 }
 
-/** One transaction as the Transactions table shows it (board dv_13_bill). */
-export function transactionRow(t: Transaction, index = 0): TransactionRow {
+const planId = (id: string) => id.charAt(0).toUpperCase() + id.slice(1);
+
+/**
+ * One transaction as the Transactions table shows it (board dv_13_bill).
+ * `nameOf` names a plan fee's plan (the catalogue); its id, capitalised, without one.
+ */
+export function transactionRow(t: Transaction, index = 0, nameOf: (id: string) => string = planId): TransactionRow {
   const at = new Date(t.at);
   const when = `${shortDate(at)}, ${hm(at)}`;
   const usd = t.usd_micros != null ? t.usd_micros / 1e6 : t.usd_cents / 100;
+  if (t.type === 'plan_fee') {
+    const card = t.card_last4 ? `card •••• ${t.card_last4}` : 'card';
+    return {
+      key: t.payment_id ?? `plan_fee:${t.at}:${index}`,
+      when,
+      label: 'Plan fee',
+      tone: 'neutral',
+      amount: usdExact(-usd),
+      credit: false,
+      // The fee is paid by card for the plan: it never comes off the balance.
+      details: `${t.plan ? `${nameOf(t.plan)} plan` : 'Plan'} · paid by ${card}, not from your balance`,
+    };
+  }
+  if (t.type === 'plan_credit') {
+    return {
+      key: t.payment_id ?? `plan_credit:${t.at}:${index}`,
+      when,
+      label: 'Plan credit',
+      tone: 'success',
+      amount: `+${usdExact(usd)}`,
+      credit: true,
+      details: 'Included use, added to your balance',
+    };
+  }
   if (t.type === 'topup') {
     const status = t.status && t.status !== 'succeeded' ? ` · ${t.status}` : '';
     return {
@@ -148,21 +177,42 @@ export function transactionRow(t: Transaction, index = 0): TransactionRow {
   };
 }
 
-/** The transactions as CSV, for "Download CSV". Amounts are signed: a charge is negative. */
+const CSV_TYPE: Record<Transaction['type'], string> = {
+  topup: 'Top-up',
+  charge: 'Charge',
+  plan_fee: 'Plan fee',
+  plan_credit: 'Plan credit',
+};
+
+/** The transactions as CSV, for "Download CSV". Amounts are signed: a charge and a plan fee are negative. */
 export function transactionsToCsv(transactions: Transaction[] | null | undefined): string {
-  const header = ['Date (UTC)', 'Type', 'Amount (USD)', 'CERE deposited directly', 'Card', 'Status', 'Payment ID'];
+  const header = [
+    'Date (UTC)',
+    'Type',
+    'Amount (USD)',
+    'CERE deposited directly',
+    'Card',
+    'Status',
+    'Payment ID',
+    'Plan',
+  ];
   const esc = (v: string) => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
   const rows = (transactions ?? []).map((t) =>
     [
       t.at,
-      t.type === 'topup' ? 'Top-up' : 'Charge',
-      ((t.type === 'topup' ? 1 : -1) * (t.usd_micros != null ? t.usd_micros / 1e6 : t.usd_cents / 100))
+      CSV_TYPE[t.type] ?? t.type,
+      // Money into the balance is positive; a charge and a plan fee (paid by card) are negative.
+      (
+        (t.type === 'topup' || t.type === 'plan_credit' ? 1 : -1) *
+        (t.usd_micros != null ? t.usd_micros / 1e6 : t.usd_cents / 100)
+      )
         .toFixed(6)
         .replace(/0{1,4}$/, ''),
       t.type === 'charge' && t.direct_planck ? String(-cereOf(t.direct_planck)) : '',
       t.card_last4 ?? '',
       t.status ?? '',
       t.payment_id ?? '',
+      t.plan ?? '',
     ].map((c) => esc(String(c))),
   );
   return [header.map(esc), ...rows].map((r) => r.join(',')).join('\n');

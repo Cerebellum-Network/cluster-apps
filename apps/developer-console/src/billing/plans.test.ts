@@ -4,6 +4,7 @@ import {
   deliveryAllowance,
   nextPeriod,
   planBill,
+  planNamer,
   planLine,
   planLines,
   planState,
@@ -131,6 +132,16 @@ describe('planState', () => {
     });
     expect(planState({ plan: 'custom' }, [free, pro], null, now)?.name).toBe('custom');
     expect(planState(null, [free], null, now)).toBeNull();
+  });
+});
+
+describe('planNamer', () => {
+  it('names a plan from the catalogue, then the agreed plans, else its id capitalised', () => {
+    const nameOf = planNamer([{ id: 'pro', name: 'Pro' }], [{ id: 'acme', name: 'Acme Custom' }]);
+    expect(nameOf('pro')).toBe('Pro');
+    expect(nameOf('acme')).toBe('Acme Custom');
+    expect(nameOf('legacy')).toBe('Legacy');
+    expect(planNamer(null, null)('free')).toBe('Free');
   });
 });
 

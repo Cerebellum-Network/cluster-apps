@@ -132,17 +132,20 @@ export interface Prices {
 export const balanceUsd = (acc: Account): number | null =>
   acc.balance ? (acc.balance.usd_micros != null ? acc.balance.usd_micros / 1e6 : acc.balance.usd_cents / 100) : null;
 
+/** The `?type` filter of /transactions: a top-up filter leaves the plan rows out. */
 export type TransactionType = 'topup' | 'charge';
 
 /**
  * One line of GET /v1/accounts/{pk}/transactions, newest first. A top-up is a
  * payment that succeeded; a charge is one balance reading in which the chain
- * took something from the deposit. `usd_cents` is positive for both: `type`
- * says the direction. A charge's `usd_cents` comes off the service's top-ups at
- * the price paid, its `direct_planck` off CERE deposited directly.
+ * took something from the deposit. A plan fee is a paid plan's fee, paid by
+ * card (the balance is unchanged); a plan credit is that plan's included use,
+ * credited to the balance. `usd_cents` is positive for every type: `type` says
+ * the direction. A charge's `usd_cents` comes off the service's top-ups at the
+ * price paid, its `direct_planck` off CERE deposited directly.
  */
 export interface Transaction {
-  type: TransactionType;
+  type: TransactionType | 'plan_fee' | 'plan_credit';
   at: string;
   usd_cents: number;
   /** Exact amount in micro-dollars; absent on an older service (fall back to `usd_cents`). */
@@ -151,12 +154,14 @@ export interface Transaction {
   direct_planck?: string;
   /** Charge only: where the period the charge covers starts (`at` is where it ends). */
   period_start?: string;
-  /** Top-up only. */
+  /** Not on a charge. */
   payment_id?: string;
-  /** Top-up only, while the paying card is still the saved one. */
+  /** Not on a charge; while the paying card is still the saved one. */
   card_last4?: string;
-  /** Top-up only: the payment's status. */
+  /** Not on a charge: the payment's status. */
   status?: string;
+  /** Plan fee only: the plan it paid for. */
+  plan?: string;
 }
 
 export interface TransactionPage {

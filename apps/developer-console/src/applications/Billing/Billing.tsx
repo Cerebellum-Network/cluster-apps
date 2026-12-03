@@ -2,7 +2,7 @@ import { Box, Typography, Stack, Button, IconButton, Alert } from '@cluster-apps
 import { Dialog, DialogTitle, DialogContent } from '@mui/material';
 import { Close } from '@mui/icons-material';
 import { observer } from 'mobx-react-lite';
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 
 import { useAccount } from '~/hooks';
@@ -33,7 +33,7 @@ import {
   topUpAdding,
   topUpBanner,
 } from '~/billing/checkout';
-import { planState } from '~/billing/plans';
+import { planNamer, planState } from '~/billing/plans';
 import { isBillingConfigured } from '~/billing/billingConfig';
 import { ComputeProvider } from '~/compute/ComputeProvider';
 import { BillingPayments } from './BillingPayments';
@@ -57,6 +57,7 @@ const Billing = () => {
   const payments = usePayments();
   const prices = usePrices();
   const plans = usePlans();
+  const nameOf = useMemo(() => planNamer(plans.data, plans.custom), [plans.data, plans.custom]);
   // Register the account on first visit so a top-up doesn't fail with
   // not_registered (#190 follow-up); the account reads again once it is registered.
   const registration = useEnsureRegistered(profile);
@@ -412,11 +413,11 @@ const Billing = () => {
 
       {/* The months: Used (live, from the gateways), Charged and Top-ups (statements). */}
       <ComputeProvider>
-        <BillingMonths statements={statements} payments={payments.data} prices={prices} />
+        <BillingMonths statements={statements} payments={payments.data} prices={prices} nameOf={nameOf} />
       </ComputeProvider>
 
       {/* Transactions: top-ups and charges, from payment-service's /transactions. */}
-      <BillingTransactions reloadSignal={txReload} />
+      <BillingTransactions reloadSignal={txReload} nameOf={nameOf} />
     </Stack>
   );
 };

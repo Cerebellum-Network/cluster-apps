@@ -18,12 +18,19 @@ const FILTERS: { value: Filter; label: string; empty: string }[] = [
 ];
 
 /**
- * Transactions (mockup board dv_13_bill): top-ups and charges in one list,
+ * Transactions (mockup board dv_13_bill): top-ups, plan fees and credits, and charges in one list,
  * newest first, from payment-service's /transactions, a page (50) at a time.
  * A charge is what the chain took from the balance in one balance reading, so
  * the charges add up to the months' Charged. Times are UTC, as the months are.
  */
-export function BillingTransactions({ reloadSignal = 0 }: { reloadSignal?: number }) {
+export function BillingTransactions({
+  reloadSignal = 0,
+  nameOf,
+}: {
+  reloadSignal?: number;
+  /** A plan's name by its id, for a plan fee's row. */
+  nameOf?: (id: string) => string;
+}) {
   const [filter, setFilter] = useState<Filter>('all');
   const { page, index, hasNext, hasPrevious, next, previous } = useTransactions(filter === 'all' ? null : filter);
   // The page bumps this while it waits for a top-up to land, so the row shows up as soon as it is listed.
@@ -37,7 +44,7 @@ export function BillingTransactions({ reloadSignal = 0 }: { reloadSignal?: numbe
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
 
-  const rows = (page.data?.transactions ?? []).map(transactionRow);
+  const rows = (page.data?.transactions ?? []).map((t, i) => transactionRow(t, i, nameOf));
   const first = index * 50;
   const empty = FILTERS.find((f) => f.value === filter)!.empty;
 
