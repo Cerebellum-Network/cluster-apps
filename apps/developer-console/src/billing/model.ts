@@ -116,6 +116,20 @@ export interface TransactionRow {
   details: string;
 }
 
+const pad = (n: number) => String(n).padStart(2, '0');
+const localHm = (d: Date) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+const localDay = (d: Date) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+
+/** "Usage 19:00–20:00" (local time; dates when the days differ), or "Charged by the network" when the window is unknown. */
+export function usageText(t: Pick<Transaction, 'usage_from' | 'usage_to'>): string {
+  if (!t.usage_from || !t.usage_to) return 'Charged by the network';
+  const from = new Date(t.usage_from);
+  const to = new Date(t.usage_to);
+  if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) return 'Charged by the network';
+  if (from.toDateString() === to.toDateString()) return `Usage ${localHm(from)}–${localHm(to)}`;
+  return `Usage ${localDay(from)} ${localHm(from)} – ${localDay(to)} ${localHm(to)}`;
+}
+
 /** One transaction as the Transactions table shows it (board dv_13_bill). */
 export function transactionRow(t: Transaction, index = 0): TransactionRow {
   const at = new Date(t.at);
@@ -144,7 +158,7 @@ export function transactionRow(t: Transaction, index = 0): TransactionRow {
     tone: 'neutral',
     amount: onlyCere ? `−${num(cere, 2)} CERE` : usdExact(-usd),
     credit: false,
-    details: `Charged by the network${extra}`,
+    details: `${usageText(t)}${extra}`,
   };
 }
 
