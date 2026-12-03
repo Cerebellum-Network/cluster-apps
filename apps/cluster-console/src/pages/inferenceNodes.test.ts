@@ -5,7 +5,6 @@ import type { ModelOnNode, NodeView } from '~/api/types';
 
 import {
   instanceLine,
-  isInstance,
   meanUtilisation,
   modelControls,
   nodeRows,
@@ -14,7 +13,7 @@ import {
   stateWords,
   vramTotals,
 } from './inferenceNodes';
-import { joinModels, mergeNodes } from './serviceMath';
+import { isInstance, joinModels, mergeNodes } from './serviceMath';
 
 const dev = (device_id: string, used = 0) => ({
   device_id,
@@ -241,7 +240,8 @@ describe('a real report: the catalogue next to the loaded models', () => {
   it('tells instances from catalogue entries', () => {
     expect(isInstance(mod('x', null, 'pending'))).toBe(false);
     expect(isInstance(mod('x', [], 'pending'))).toBe(false);
-    expect(isInstance(mod('x', ['1'], 'pending'))).toBe(true);
+    // Real devnet nodes report catalogue entries as pending with a GPU id: still not an instance.
+    expect(isInstance(mod('x', ['0'], 'pending'))).toBe(false);
     expect(isInstance(mod('x', null, 'loading'))).toBe(true);
     expect(isInstance(mod('x', null, 'error'))).toBe(true);
   });

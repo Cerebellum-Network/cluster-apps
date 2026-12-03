@@ -1,11 +1,11 @@
 import type { InferenceNodeMetrics } from '~/api/metricsTypes';
 import type { LoadProgress } from '~/api/modelControl';
-import type { InferenceModel, NodeView } from '~/api/types';
+import type { NodeView } from '~/api/types';
 
 import { phaseWords } from '~/modelControl/progress';
 
 import { cardsLine, gpuIds, metricsFor, poolHosts, type PoolHost } from './gpuPool';
-import { sumKnown } from './serviceMath';
+import { isInstance, sumKnown } from './serviceMath';
 
 /**
  * The rows of the Inference nodes table: one per inference host, the resource
@@ -70,18 +70,6 @@ export function stateWords(status: string): string {
 export function nodeUp(healthy: boolean | null, metrics: Pick<InferenceNodeMetrics, 'up'> | null): boolean | null {
   return metrics?.up ?? healthy;
 }
-
-/**
- * Whether a model a node reports is an instance on that node. A resource agent
- * lists its whole catalogue as `pending` models with no GPUs next to the ones it
- * runs; those are catalogue entries, not instances. An instance is loading,
- * ready, unloading, degraded or in error, or holds GPUs.
- */
-export function isInstance(m: Pick<InferenceModel, 'status' | 'device_ids'>): boolean {
-  return INSTANCE_STATES.has(m.status) || (Array.isArray(m.device_ids) && m.device_ids.length > 0);
-}
-
-const INSTANCE_STATES = new Set(['loading', 'ready', 'unloading', 'degraded', 'error']);
 
 function instances(n: NodeView, host: PoolHost): Instance[] {
   const models = (n.inference?.models ?? []).filter(isInstance);
