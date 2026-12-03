@@ -150,3 +150,17 @@ export function walletMessage(e: unknown): string | null {
       return null;
   }
 }
+
+/** The wallet's public key as the backend knows the account: lowercase hex, no 0x. */
+export const normalizeKey = (pk: string) => pk.trim().toLowerCase().replace(/^0x/, '');
+
+/** The person closed or cancelled the wallet window: back to idle, nothing to report. */
+export function isCancelled(e: unknown): boolean {
+  const code = (e as { code?: unknown } | null)?.code;
+  return code === 'popup-closed' || code === 'user-cancelled';
+}
+
+/** The banner text for a failed attempt: null for a cancelled wallet window. */
+export function failureOf(e: unknown, describe: (e: unknown) => string): string | null {
+  return isCancelled(e) ? null : (walletMessage(e) ?? describe(e));
+}

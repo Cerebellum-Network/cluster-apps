@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { ApiError, ConsoleApi, query } from './client';
 import { toHex } from './delegation';
+import { failureOf, isCancelled, normalizeKey } from './signIn';
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -69,5 +70,21 @@ describe('bearer', () => {
     token = 'tok';
     await api.post('/x', {});
     expect(seen).toEqual([undefined, 'Bearer tok']);
+  });
+});
+
+describe('a failed sign-in', () => {
+  it('a closed or cancelled wallet window is not an error', () => {
+    for (const code of ['popup-closed', 'user-cancelled']) {
+      const e = Object.assign(new Error('x'), { code });
+      expect(isCancelled(e)).toBe(true);
+      expect(failureOf(e, String)).toBeNull();
+    }
+    expect(failureOf(new Error('boom'), () => 'boom')).toBe('boom');
+    expect(failureOf({ code: 'popup-blocked' }, String)).toMatch(/blocked the wallet window/);
+  });
+
+  it('reads a wallet key as the backend knows the account', () => {
+    expect(normalizeKey(' 0xAB12cd34 ')).toBe('ab12cd34');
   });
 });

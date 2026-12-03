@@ -1,13 +1,11 @@
 import { useCallback, useRef, useState } from 'react';
 import { useWalletConnect, type ConnectedWallet } from '@cef-ai/wallet-react';
 
-import { needsClick, signOnce, walletMessage, type OperatorTarget } from '~/api/signIn';
+import { failureOf, needsClick, normalizeKey as normalize, signOnce, type OperatorTarget } from '~/api/signIn';
 import { config } from '~/config';
 
 import { operatorSessions } from './operatorSessionsStore';
 import { describeError, useSession } from './SessionProvider';
-
-const normalize = (pk: string) => pk.trim().toLowerCase().replace(/^0x/, '');
 
 /**
  * Where a one-click sign-in is:
@@ -76,29 +74,44 @@ export function useWalletSignIn() {
         }
         pending.current = null;
         setPhase('idle');
-        setError(walletMessage(e) ?? describeError(e));
+        setError(failureOf(e, describeError));
         await closeWallet();
       }
     },
     [session, closeWallet],
   );
 
+  /** Connect (or register) the wallet, then sign. Stays busy until the wallet popup settles. */
+  const begin = useCallback(
+    (open: () => Promise<ConnectedWallet>) => {
+      setError(null);
+      setPhase('wallet');
+      open()
+        .then((cw) => sign(cw))
+        .catch((e: unknown) => {
+          setPhase('idle');
+          setError(failureOf(e, describeError));
+          void closeWallet();
+        });
+    },
+    [sign, closeWallet],
+  );
+
   /** The one button: connect if needed, then sign. */
   const start = useCallback(() => {
-    setError(null);
     if (w.wallet) {
+      setError(null);
       void sign(w.wallet);
       return;
     }
-    setPhase('wallet');
-    w.connect()
-      .then((cw) => sign(cw))
-      .catch((e: unknown) => {
-        setPhase('idle');
-        setError(walletMessage(e) ?? describeError(e));
-        void closeWallet();
-      });
-  }, [w, sign, closeWallet]);
+    begin(() => w.connect());
+  }, [w, sign, begin]);
+
+  /**
+   * "Create a new wallet": register an SSCP wallet (email code and passkey in
+   * the popup, which can take minutes), then the same challenge sign-in.
+   */
+  const create = useCallback(() => begin(() => w.createWallet()), [w, begin]);
 
   /** The wallet asked for a click of its own: sign again from this one. */
   const resume = useCallback(() => {
@@ -120,6 +133,7 @@ export function useWalletSignIn() {
     busy: phase !== 'idle' && phase !== 'needs-click',
     error: error ?? session.error,
     start,
+    create,
     resume,
     useAnother,
   };

@@ -88,6 +88,11 @@ function SignIn() {
               >
                 {s.resumed ? `Continue as ${shortKey(s.resumed)}` : 'Sign in with SSCP wallet'}
               </Button>
+              {!s.resumed && (
+                <Button variant="outlined" size="large" fullWidth onClick={s.create} disabled={s.busy || s.restoring}>
+                  Create a new wallet
+                </Button>
+              )}
               {s.resumed && !s.busy && (
                 <Button variant="text" color="secondary" size="small" onClick={s.useAnother}>
                   Use another wallet
