@@ -19,14 +19,14 @@ import {
 } from '@mui/material';
 import { Add, Close, DeleteOutline, TuneOutlined } from '@mui/icons-material';
 
-import { ApiError } from '~/api/client';
 import type { StorageView } from '~/api/metricsTypes';
+import { PaymentError } from '~/api/payment';
 import { plansApi, type AdminPlan, type CapacitySettings, type PlanSettings, type PlanTerms } from '~/api/plans';
 import type { InferenceView } from '~/api/types';
 import { color, CouldNotRead, hairline, Loading, NotYet, PageHeader, Panel, Pill, text } from '~/components/ui';
 import { bytes, num } from '~/format';
-import { useView } from '~/hooks/useView';
-import { useSession } from '~/session/SessionProvider';
+import { usePaymentApi } from '~/hooks/usePaymentApi';
+import { usePoll, useView } from '~/hooks/useView';
 
 import {
   capacityCheck,
@@ -79,8 +79,19 @@ function diskTotal(v: StorageView | null): number | null {
  * Plans (M15, canvas e0): what customers can buy, a column per plan edited in
  * place, saved together; and the plans against the cluster's capacity.
  */
+type Calls = ReturnType<typeof plansApi>;
+
 export function Plans() {
-  const v = useView<{ plans: AdminPlan[] }>('/plans', undefined, 60_000);
+  // The catalogue is the Payment Service's, read and changed with the
+  // manager's delegation token; the console backend has no part in it.
+  const pay = usePaymentApi();
+  const calls = useMemo(() => (pay.api ? plansApi(pay.api) : null), [pay.api]);
+  const v = usePoll<{ plans: AdminPlan[] }>(
+    'plans',
+    calls,
+    (signal) => (calls ? calls.list(signal) : Promise.reject(new Error(pay.state))),
+    60_000,
+  );
   const inf = useView<InferenceView>('/inference', undefined, 60_000);
   const disk = useView<StorageView>('/storage', { days: 1 }, 300_000);
   // The cluster's selling settings (console backend); a backend without them
@@ -89,8 +100,11 @@ export function Plans() {
   const [dialog, setDialog] = useState<
     { kind: 'create' } | { kind: 'unpin'; plan: AdminPlan } | { kind: 'settings'; plan: AdminPlan } | null
   >(null);
-  const plans = v.data?.plans ?? null;
-  const notServed = v.error instanceof ApiError && v.error.status === 404;
+  const plans = calls ? (v.data?.plans ?? null) : null;
+  // The token is minted at sign-in and lasts as long as the session; a 401 is
+  // one that expired or was refused, and signing in again mints another.
+  const expired = v.error instanceof PaymentError && v.error.status === 401;
+  const notServed = !calls || expired;
   const done = () => {
     setDialog(null);
     v.refresh();
@@ -111,15 +125,34 @@ export function Plans() {
           )
         }
       />
-      {notServed && (
-        <NotYet why="The console backend needs routes that pass the cluster manager's calls to the Payment Service's plan catalogue (/v1/admin/plans).">
-          the console backend doesn’t serve the plan catalogue yet.
+      {pay.state === 'off' && (
+        <NotYet why="The plan catalogue is the Payment Service's (/v1/admin/plans); set paymentUrl in this console's config.">
+          this console has no Payment Service configured.
         </NotYet>
       )}
-      {v.error && !notServed && !plans && <CouldNotRead error={v.error} what="plans" />}
-      {!plans && !v.error && <Loading />}
-      {plans && (
+      {(pay.state === 'no-token' || expired) && (
+        <NotYet why="The console changes plans with the delegation token your wallet gives the Payment Service at sign-in. Sign out and in again for a new one.">
+          the wallet’s token for the Payment Service is missing or expired. Sign in again to manage plans.
+        </NotYet>
+      )}
+      {v.error && !notServed && !plans && (
+        <CouldNotRead
+          what="plans"
+          error={
+            v.error instanceof PaymentError && v.error.status === 403
+              ? {
+                  source: 'Payment Service',
+                  detail:
+                    'It answers only the cluster’s manager on the blockchain and its operators, and this wallet is neither.',
+                }
+              : v.error
+          }
+        />
+      )}
+      {!plans && !v.error && !notServed && <Loading />}
+      {plans && calls && (
         <Board
+          calls={calls}
           plans={plans}
           models={capacityModels(
             inf.data?.models.map((m) => ({ model: m.model, ceiling: m.ceiling })) ?? null,
@@ -134,16 +167,21 @@ export function Plans() {
         />
       )}
 
-      {dialog?.kind === 'create' && <CreateDialog onClose={() => setDialog(null)} onDone={done} />}
-      {dialog?.kind === 'unpin' && <UnpinDialog plan={dialog.plan} onClose={() => setDialog(null)} onDone={done} />}
-      {dialog?.kind === 'settings' && (
-        <SettingsDialog plan={dialog.plan} onClose={() => setDialog(null)} onDone={done} />
+      {calls && dialog?.kind === 'create' && (
+        <CreateDialog calls={calls} onClose={() => setDialog(null)} onDone={done} />
+      )}
+      {calls && dialog?.kind === 'unpin' && (
+        <UnpinDialog calls={calls} plan={dialog.plan} onClose={() => setDialog(null)} onDone={done} />
+      )}
+      {calls && dialog?.kind === 'settings' && (
+        <SettingsDialog calls={calls} plan={dialog.plan} onClose={() => setDialog(null)} onDone={done} />
       )}
     </>
   );
 }
 
 function Board({
+  calls,
   plans,
   models,
   modelsError,
@@ -153,6 +191,7 @@ function Board({
   refresh,
   open,
 }: {
+  calls: Calls;
   plans: AdminPlan[];
   models: { model: string; capacity: number | null; observed: number | null }[] | null;
   modelsError: Error | null;
@@ -162,8 +201,6 @@ function Board({
   refresh: () => void;
   open: (d: { kind: 'unpin' | 'settings'; plan: AdminPlan }) => void;
 }) {
-  const { api } = useSession();
-  const calls = useMemo(() => plansApi(api), [api]);
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [onlyNew, setOnlyNew] = useState<Record<string, boolean>>({});
   const [sellUpTo, setSellUpTo] = useState(`${SELL_UP_TO}`);
@@ -888,9 +925,7 @@ function Rows({ rows }: { rows: [string, ReactNode][] }) {
 }
 
 /** A new plan: the form, then a summary. One Idempotency-Key per dialog, held across retries. */
-function CreateDialog({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
-  const { api } = useSession();
-  const calls = useMemo(() => plansApi(api), [api]);
+function CreateDialog({ calls, onClose, onDone }: { calls: Calls; onClose: () => void; onDone: () => void }) {
   const key = useMemo(newKey, []);
   const [form, setForm] = useState<TermsForm>(emptyTerms);
   const [name, setName] = useState('');
@@ -1028,9 +1063,17 @@ function CreateDialog({ onClose, onDone }: { onClose: () => void; onDone: () => 
 }
 
 /** Moves the accounts pinned to an older version onto the current one, at their next fee. */
-function UnpinDialog({ plan, onClose, onDone }: { plan: AdminPlan; onClose: () => void; onDone: () => void }) {
-  const { api } = useSession();
-  const calls = useMemo(() => plansApi(api), [api]);
+function UnpinDialog({
+  calls,
+  plan,
+  onClose,
+  onDone,
+}: {
+  calls: Calls;
+  plan: AdminPlan;
+  onClose: () => void;
+  onDone: () => void;
+}) {
   const key = useMemo(newKey, []);
   const now = useMemo(() => new Date(), []);
   const [busy, setBusy] = useState(false);
@@ -1076,9 +1119,17 @@ function UnpinDialog({ plan, onClose, onDone }: { plan: AdminPlan; onClose: () =
 }
 
 /** A plan's name and retirement; its terms, offer and cap are edited in its column. */
-function SettingsDialog({ plan, onClose, onDone }: { plan: AdminPlan; onClose: () => void; onDone: () => void }) {
-  const { api } = useSession();
-  const calls = useMemo(() => plansApi(api), [api]);
+function SettingsDialog({
+  calls,
+  plan,
+  onClose,
+  onDone,
+}: {
+  calls: Calls;
+  plan: AdminPlan;
+  onClose: () => void;
+  onDone: () => void;
+}) {
   const key = useMemo(newKey, []);
   const [name, setName] = useState(plan.name);
   const [retired, setRetired] = useState(!!plan.retired_at);
