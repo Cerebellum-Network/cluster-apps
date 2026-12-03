@@ -15,7 +15,7 @@ export interface HostNotice {
   title: string;
   /** The backend's full message. */
   detail?: string;
-  /** No capacity at the provider: the toast offers on-demand and Add host. */
+  /** No capacity at the provider: the toast offers Add a machine. */
   capacity: boolean;
 }
 

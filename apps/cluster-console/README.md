@@ -62,6 +62,23 @@ one-line reason. A source that is not read yet is one quiet "Not available yet" 
 
 The old addresses `/placements`, `/egress`, `/usage`, `/sandboxes/placements` and `/sandboxes/usage` redirect.
 
+## Provider role: managing hosts
+
+The Provider pages (My nodes, Add a machine) let a provider team run inference machines through its **operator** (ddc-node
+`GET /api/v1/cloud/…`). Why this lives in the console and not in the cloud's own UI: starting a DDC inference node needs
+DDC-specific bring-up that no cloud UI does (the node image, a key from the operator's pre-bonded pool, registration with
+the cluster, the weights cache, a preload), and **Add a machine** hides it. Team members act without the cloud
+credentials, which stay with the operator, and every action is tied to a chain identity and audited. The cluster's
+autoscaler will make the same call. Everything else about a cloud account (billing, quotas, networks, disks) stays in the
+cloud's own UI.
+
+The console is generic. It renders what the operator returns: offers, hosts, and per host `actions`, the subset of
+`extend`, `stop`, `start`, `remove` allowed now. It shows exactly those, and none from an operator that sends no
+`actions`. It never infers or emulates a capability from a provider id, offer id, status or name, and has no per-cloud
+branch or cloud name in the UI. Stop and Start exist only where the operator lists them; Remove always deletes the
+machine. Dialog copy must hold for any cloud. Models (Manager role) go through the console backend, the resource
+manager and the node's runtime, never the operator. See `AGENTS.md`.
+
 ## Run locally
 
 ```bash

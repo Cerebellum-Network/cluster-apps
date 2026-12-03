@@ -13,17 +13,15 @@ import {
   offersUnavailable,
   estimateCost,
   formatTimeLeft,
-  canRemove,
-  canStart,
+  hasAction,
   hostAddress,
   hostStatusWords,
   initialTtl,
   isTransitional,
   defaultOffer,
   minutesWords,
-  onDemandOffer,
   statusChip,
-  tierChip,
+  rateChip,
   preloadWords,
   money,
   timeLeftMs,
@@ -147,7 +145,7 @@ describe('describeCloudError by code', () => {
   it('words each code the backend sends', () => {
     expect(describeCloudError(new ApiError(409, 'host_limit', 'at most 2')).title).toBe('Host limit reached');
     expect(describeCloudError(new ApiError(409, 'no_free_key', 'pool empty')).title).toBe('No node key is free');
-    expect(describeCloudError(new ApiError(409, 'ttl_at_max', 'x')).title).toMatch(/longest auto-stop/);
+    expect(describeCloudError(new ApiError(409, 'ttl_at_max', 'x')).title).toMatch(/longest run time/);
     expect(describeCloudError(new ApiError(400, 'offer_not_allowed', 'x')).title).toMatch(/not allowed/);
     expect(describeCloudError(new ApiError(502, 'provider_error', 'zb 500')).title).toMatch(/provider returned/);
   });
@@ -230,52 +228,25 @@ describe('the status chip', () => {
 });
 
 describe('what a host can do', () => {
-  it('starts only a stopped host and removes only a stopped or failed one', () => {
+  it('is exactly what the operator lists', () => {
+    const h = host({ actions: ['extend', 'stop'] });
+    expect(hasAction(h, 'extend')).toBe(true);
+    expect(hasAction(h, 'stop')).toBe(true);
+    expect(hasAction(h, 'start')).toBe(false);
+    expect(hasAction(h, 'remove')).toBe(false);
+  });
+  it('is nothing from an older operator that lists none, whatever the status', () => {
     for (const status of ['provisioning', 'booting', 'running', 'stopping', 'stopped', 'failed'] as const) {
-      expect(canStart({ status })).toBe(status === 'stopped');
-      expect(canRemove({ status })).toBe(status === 'stopped' || status === 'failed');
+      for (const a of ['extend', 'stop', 'start', 'remove'] as const) {
+        expect(hasAction(host({ status, actions: undefined }), a)).toBe(false);
+      }
     }
   });
 });
 
-describe('the provider chip and on-demand offer', () => {
-  const providers = [
-    {
-      id: 'verda',
-      name: 'Verda',
-      offers: [
-        {
-          id: '4H200@FIN-03',
-          label: '4 × H200',
-          gpu: 'H200',
-          gpu_count: 4,
-          vram_gb: 141,
-          region: 'FIN-03',
-          price_per_hour: 28.45,
-        },
-        {
-          id: '4H200@FIN-03:spot',
-          label: '4 × H200 spot',
-          gpu: 'H200',
-          gpu_count: 4,
-          vram_gb: 141,
-          region: 'FIN-03',
-          price_per_hour: 14.23,
-        },
-      ],
-    },
-  ];
-  it('names the tier and the rate', () => {
-    expect(tierChip({ offer_id: '4H200@FIN-03:spot', price_per_hour: 14.23 })).toBe('Spot · $14.23/h');
-    expect(tierChip({ offer_id: '4H200@FIN-03', price_per_hour: 28.45 })).toBe('On-demand · $28.45/h');
-  });
-  it('finds the on-demand offer of the same provider for a spot host', () => {
-    expect(onDemandOffer(providers, { provider: 'verda', offer_id: '4H200@FIN-03:spot' })?.id).toBe('4H200@FIN-03');
-  });
-  it('has none for an on-demand host, another provider, or an offer the provider no longer lists', () => {
-    expect(onDemandOffer(providers, { provider: 'verda', offer_id: '4H200@FIN-03' })).toBeNull();
-    expect(onDemandOffer(providers, { provider: 'zettabyte', offer_id: '4H200@FIN-03:spot' })).toBeNull();
-    expect(onDemandOffer(providers, { provider: 'verda', offer_id: '8H100@FIN-03:spot' })).toBeNull();
+describe('the rate chip', () => {
+  it('is the rate only, never a tier read from the offer id', () => {
+    expect(rateChip({ price_per_hour: 14.23 })).toBe('$14.23/h');
   });
 });
 
@@ -297,10 +268,10 @@ describe('the new error codes', () => {
     const t = (status: number, code: string) => describeCloudError(new ApiError(status, code, 'm')).title;
     expect(t(409, 'host_stopped')).toMatch(/stopped/);
     expect(t(409, 'host_not_stopped')).toMatch(/not stopped/);
-    expect(t(409, 'host_not_removable')).toMatch(/stopped or failed/);
+    expect(t(409, 'host_not_removable')).toMatch(/cannot be removed/);
+    expect(t(409, 'not_supported')).toMatch(/does not support/);
     expect(t(409, 'key_released')).toMatch(/node key/);
     expect(t(409, 'key_in_use')).toMatch(/node key/);
-    expect(t(400, 'offer_locked')).toMatch(/keeps its shape/);
     expect(t(500, 'state_write_failed')).toMatch(/save/);
   });
 });
@@ -342,11 +313,10 @@ describe('defaultOffer', () => {
       price_per_hour: 1,
       available,
     }) as CloudOffer;
-  it('begins with the first spot offer that has capacity', () => {
-    expect(defaultOffer({ offers: [o('a'), o('a:spot', false), o('b:spot'), o('c:spot')] })?.id).toBe('b:spot');
+  it('begins with the first offer that has capacity, whatever its id', () => {
+    expect(defaultOffer({ offers: [o('a', false), o('b:spot'), o('c')] })?.id).toBe('b:spot');
   });
-  it('falls back to the first offer with capacity, or none', () => {
-    expect(defaultOffer({ offers: [o('a', false), o('b')] })?.id).toBe('b');
+  it('has none when no offer has capacity', () => {
     expect(defaultOffer({ offers: [o('a', false)] })).toBeNull();
     expect(defaultOffer(undefined)).toBeNull();
   });

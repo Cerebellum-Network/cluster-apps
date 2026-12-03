@@ -10,10 +10,7 @@ import { ago, shortKey } from '~/format';
 import { ConfirmDialog, Note } from '~/modelControl/ConfirmDialog';
 
 import {
-  canExtend,
-  canRemove,
   canExtendBy,
-  canStart,
   clockTime,
   estimateCost,
   EXTEND_CHOICES,
@@ -21,13 +18,13 @@ import {
   ttlLabel,
   describeCloudError,
   hostAddress,
+  hasAction,
   hostStatusWords,
   minutesWords,
   preloadWords,
   hostTone,
-  onDemandOffer,
+  rateChip,
   statusChip,
-  tierChip,
   timeLeftMs,
   LOW_MINUTES,
   MINUTE,
@@ -88,9 +85,9 @@ function Chip({
   return tip ? <Tooltip title={tip}>{chip}</Tooltip> : chip;
 }
 
-/** The host's tier and rate, as the chip under its name. */
-export function TierChip({ h }: { h: CloudHost }) {
-  return <Chip>{tierChip(h)}</Chip>;
+/** The host's rate, as the chip under its name. */
+export function RateChip({ h }: { h: CloudHost }) {
+  return <Chip>{rateChip(h)}</Chip>;
 }
 
 /** The Status cell: a dot and one word, and under it the host's chip (time and cost, what it ran, or why it did not start). */
@@ -138,12 +135,15 @@ export function StatusCell({ h, cloud, removing }: { h: CloudHost; cloud: Cloud;
 
 function IconAction({
   label,
+  tip,
   onClick,
   disabled,
   tone = 'plain',
   children,
 }: {
   label: string;
+  /** What it does, in the tooltip; the label when absent. */
+  tip?: string;
   onClick?: (el: HTMLElement) => void;
   disabled?: boolean;
   tone?: 'plain' | 'primary' | 'danger';
@@ -151,7 +151,7 @@ function IconAction({
 }) {
   const filled = tone === 'primary';
   return (
-    <Tooltip title={label}>
+    <Tooltip title={tip ?? label}>
       <span>
         <IconButton
           aria-label={label}
@@ -177,8 +177,9 @@ function IconAction({
 }
 
 /**
- * The Actions cell of a cloud host: Extend and Stop while it runs, Start again
- * once stopped, and a menu with Remove and Copy node ID.
+ * The Actions cell of a cloud host: exactly the actions the operator lists for
+ * it. Extend, Stop and Start are buttons; Remove is in the menu with Copy node
+ * ID. A host without `actions` gets none of them.
  */
 /** `onChanged` reads the operator's hosts again. */
 export function HostActions({ host, cloud, onChanged }: { host: CloudHost; cloud: Cloud; onChanged: () => void }) {
@@ -204,7 +205,7 @@ export function HostActions({ host, cloud, onChanged }: { host: CloudHost; cloud
       } else if (kind === 'start') {
         await startHostAgain(api, host.id);
         cloud.setNotice(null);
-        setDone(`Starting ${host.name} again`);
+        setDone(`Starting ${host.name}`);
       } else {
         await removeHost(api, host.id);
         cloud.markRemoving(host);
@@ -253,18 +254,36 @@ export function HostActions({ host, cloud, onChanged }: { host: CloudHost; cloud
   return (
     <Box onClick={(e) => e.stopPropagation()} sx={{ cursor: 'default' }}>
       <Stack direction="row" gap="6px" justifyContent="flex-end" alignItems="center">
-        {canExtend(host) && (
-          <>
-            <IconAction label="Extend" tone={low ? 'primary' : 'plain'} disabled={busy !== null} onClick={openExtend}>
-              <MoreTime />
-            </IconAction>
-            <IconAction label="Stop" tone="danger" disabled={busy !== null} onClick={() => setConfirm('stop')}>
-              <Stop />
-            </IconAction>
-          </>
+        {hasAction(host, 'extend') && (
+          <IconAction
+            label="Extend"
+            tip="Add time before the host expires"
+            tone={low ? 'primary' : 'plain'}
+            disabled={busy !== null}
+            onClick={openExtend}
+          >
+            <MoreTime />
+          </IconAction>
         )}
-        {canStart(host) && (
-          <IconAction label="Start again" tone="primary" disabled={busy !== null} onClick={() => run('start')}>
+        {hasAction(host, 'stop') && (
+          <IconAction
+            label="Stop"
+            tip="The machine and its disks stay; GPU billing stops"
+            tone="danger"
+            disabled={busy !== null}
+            onClick={() => setConfirm('stop')}
+          >
+            <Stop />
+          </IconAction>
+        )}
+        {hasAction(host, 'start') && (
+          <IconAction
+            label="Start"
+            tip="Start the stopped machine"
+            tone="primary"
+            disabled={busy !== null}
+            onClick={() => run('start')}
+          >
             <PlayArrow />
           </IconAction>
         )}
@@ -278,10 +297,9 @@ export function HostActions({ host, cloud, onChanged }: { host: CloudHost; cloud
         onClose={() => setAnchor(null)}
         slotProps={{ paper: { sx: { minWidth: 180 } } }}
       >
-        <Tooltip title={canRemove(host) ? '' : 'Stop the host first'} placement="left">
-          <span>
+        {hasAction(host, 'remove') && (
+          <Tooltip title="Delete the machine and stop billing" placement="left">
             <MenuItem
-              disabled={!canRemove(host)}
               onClick={() => {
                 setAnchor(null);
                 setConfirm('remove');
@@ -290,8 +308,8 @@ export function HostActions({ host, cloud, onChanged }: { host: CloudHost; cloud
             >
               Remove
             </MenuItem>
-          </span>
-        </Tooltip>
+          </Tooltip>
+        )}
         <MenuItem disabled={!host.node_id} onClick={copyNodeId} sx={{ fontSize: 13 }}>
           Copy node ID
         </MenuItem>
@@ -309,9 +327,7 @@ export function HostActions({ host, cloud, onChanged }: { host: CloudHost; cloud
         }}
         onConfirm={() => run('stop')}
       >
-        <Typography sx={{ fontSize: 14 }}>
-          The machine stops and billing for its GPUs stops. Its weights volume is kept, so starting it again is fast.
-        </Typography>
+        <Typography sx={{ fontSize: 14 }}>The machine and its disks stay; GPU billing stops.</Typography>
         <Note title="Calls to models on this host fail until it starts again." />
       </ConfirmDialog>
       <ConfirmDialog
@@ -343,14 +359,14 @@ export function HostActions({ host, cloud, onChanged }: { host: CloudHost; cloud
         {allowed.length < EXTEND_CHOICES.length && (
           <Typography sx={{ ...text.caption, marginTop: 1 }}>
             {allowed.length === 0
-              ? 'This host is at the longest auto-stop.'
+              ? 'This host is at the longest run time.'
               : `Longer choices would pass the ${ttlLabel(maxMinutes ?? 0)} limit.`}
           </Typography>
         )}
         <Typography sx={{ fontSize: 14, marginTop: 1.5 }}>
           {allowed.includes(extendBy) && (
             <>
-              Stops at{' '}
+              Runs until{' '}
               <b>{clockTime((host.expires_at ? Date.parse(host.expires_at) : cloud.now) + extendBy * MINUTE)}</b> ·{' '}
               <b>≈ +{money(estimateCost(host.price_per_hour, extendBy))}</b>
             </>
@@ -370,9 +386,8 @@ export function HostActions({ host, cloud, onChanged }: { host: CloudHost; cloud
         }}
         onConfirm={() => run('remove')}
       >
-        <Typography sx={{ fontSize: 14 }}>
-          It is deleted at the provider and removed from this list. The weights volume is kept for the next host.
-        </Typography>
+        <Typography sx={{ fontSize: 14 }}>{removeWords(host)}</Typography>
+        {isLiveHost(host) && <Note title="Its node leaves the cluster, and calls to models on it fail." />}
       </ConfirmDialog>
       {error && !confirm && (
         <Snackbar
@@ -387,41 +402,24 @@ export function HostActions({ host, cloud, onChanged }: { host: CloudHost; cloud
   );
 }
 
-/** The toast after a start that did not work. With no capacity it offers the same provider's on-demand offer, or another host. */
-export function HostNoticeToast({
-  cloud,
-  onChanged,
-  onAddHost,
-}: {
-  cloud: Cloud;
-  onChanged: () => void;
-  onAddHost: () => void;
-}) {
-  const { api } = cloud;
-  const notice = cloud.notice;
-  const host: CloudHost | undefined = notice ? cloud.hosts.find((h) => h.id === notice.hostId) : undefined;
-  const onDemand = host && notice?.capacity ? onDemandOffer(cloud.config?.providers, host) : null;
-  const [busy, setBusy] = useState(false);
+/** What Remove does to this host, in words: the machine is deleted and billing stops; a running host also says what it cost so far; a volume is mentioned only when the host has one. */
+export function removeWords(h: Pick<CloudHost, 'status' | 'cost_so_far' | 'volume_id'>): string {
+  const live = isLiveHost(h);
+  return [
+    'It deletes the machine and stops billing.',
+    live ? `It cost ${money(h.cost_so_far)} so far.` : '',
+    h.volume_id ? `The weights volume ${h.volume_id} stays for the next host.` : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
 
-  const startOnDemand = async () => {
-    if (!host || !onDemand) return;
-    setBusy(true);
-    try {
-      await startHostAgain(api, host.id, { offer_id: onDemand.id });
-      cloud.setNotice(null);
-      onChanged();
-    } catch (e) {
-      const words = describeCloudError(e);
-      cloud.setNotice({
-        hostId: host.id,
-        title: words.title,
-        detail: e instanceof ApiError ? e.message : words.detail,
-        capacity: e instanceof ApiError && e.code === 'no_capacity',
-      });
-    } finally {
-      setBusy(false);
-    }
-  };
+/** A host that is not stopped or failed: removing it takes a running machine away. */
+export const isLiveHost = (h: Pick<CloudHost, 'status'>) => h.status !== 'stopped' && h.status !== 'failed';
+
+/** The toast after a start that did not work. With no capacity it offers another host. */
+export function HostNoticeToast({ cloud, onAddHost }: { cloud: Cloud; onAddHost: () => void }) {
+  const notice = cloud.notice;
 
   return (
     <Snackbar
@@ -433,11 +431,6 @@ export function HostNoticeToast({
       action={
         notice && (
           <Stack direction="row" gap={1}>
-            {onDemand && (
-              <Button size="small" variant="contained" disabled={busy} onClick={startOnDemand}>
-                Start on-demand
-              </Button>
-            )}
             {notice.capacity && (
               <Button
                 size="small"
@@ -470,8 +463,7 @@ export function HostDetail({ h }: { h: CloudHost }) {
     <Stack spacing={1}>
       {stopped && (
         <Typography sx={text.secondary}>
-          This host is stopped and does not bill for its GPUs. Its weights volume is kept; start it again to bring the
-          same node back.
+          This host is stopped and does not bill for its GPUs. Start it to bring the same node back.
         </Typography>
       )}
       {h.status === 'failed' && h.error && (
@@ -486,13 +478,10 @@ export function HostDetail({ h }: { h: CloudHost }) {
             ? ([['Ran', `${minutesWords(h.ran_minutes)} · ${money(h.total_cost)} in total`]] as [string, string][])
             : []),
           [stopped ? 'Model that was loaded' : 'Model to preload', preloadWords(h.preload)],
-          ['Weights volume', h.volume_id || '—'],
+          ...(h.volume_id ? ([['Weights volume', h.volume_id]] as [string, string][]) : []),
           ['Node ID', h.node_id ? <Mono title={h.node_id}>{shortKey(h.node_id, 8, 6)}</Mono> : 'Not reported yet'],
-          ...(h.key_released
-            ? ([['Node key', 'Given to another host; starting again may use a different node ID']] as [
-                string,
-                string,
-              ][])
+          ...(stopped && h.key_released
+            ? ([['Node key', 'Given to another host; starting may use a different node ID']] as [string, string][])
             : []),
         ]}
       />
