@@ -7,8 +7,16 @@ import { Pill } from '~/components';
 import { newIdempotencyKey, type Account } from '~/billing/api';
 import { savePlanCheckout } from '~/billing/checkout';
 import { money } from '~/billing/format';
-import { billingConfig } from '~/billing/billingConfig';
-import { byFee, dayLabel, isPaid, planLines, restOfMonth, restOfMonthLabel, type Plan } from '~/billing/plans';
+import {
+  byFee,
+  dayLabel,
+  isPaid,
+  planLines,
+  restOfMonth,
+  restOfMonthLabel,
+  type CustomPlan,
+  type Plan,
+} from '~/billing/plans';
 import { usePaymentApi } from '~/billing/useBilling';
 import { color, text } from '~/theme/tokens';
 
@@ -18,13 +26,15 @@ import { color, text } from '~/theme/tokens';
  * paid today (board 02: the rest of this month, prorated, then the fee on the
  * 1st) and on to Stripe Checkout; the plan starts once Stripe reports it paid.
  * A free plan from a paid one starts on the 1st; the paid plan stays until then.
- * Custom is agreed with the cluster ("Talk to us").
+ * A plan agreed one to one (Custom) is "Talk to us", to the address the
+ * cluster sets on its Plans page; with none set, it isn't shown.
  */
 export function ChangePlanDialog({
   open,
   account,
   profile,
   plans,
+  custom,
   onClose,
   onChanged,
 }: {
@@ -34,6 +44,8 @@ export function ChangePlanDialog({
   profile: Account | null;
   /** The public plans; null while loading. */
   plans: Plan[] | null;
+  /** The plans agreed one to one with a "Talk to us" address. */
+  custom: CustomPlan[] | null;
   onClose: () => void;
   /** After a move that needs no payment, so the page reloads the account. */
   onChanged: (message: string) => void;
@@ -181,9 +193,12 @@ export function ChangePlanDialog({
     );
   };
 
-  const contact = billingConfig.plansContact;
-  const custom = (
+  const agreed = custom ?? [];
+  // On a plan agreed one to one that has no address: still marked as theirs.
+  const ownAgreed = current != null && !sorted.some((p) => p.id === current) && !agreed.some((c) => c.id === current);
+  const customCard = (c: CustomPlan | null) => (
     <Box
+      key={c?.id ?? 'own'}
       sx={{
         display: 'flex',
         flexDirection: 'column',
@@ -193,20 +208,21 @@ export function ChangePlanDialog({
         border: `1px dashed ${color.border}`,
       }}
     >
-      <Typography sx={text.title}>Custom</Typography>
+      <Typography sx={text.title}>{c?.name ?? 'Custom'}</Typography>
       <Typography sx={text.secondary}>price agreed with you</Typography>
       <Typography sx={{ ...text.body, flex: 1 }}>More than any plan here, with limits set for you.</Typography>
-      {current && !sorted.some((p) => p.id === current) ? (
+      {!c || c.id === current ? (
         <Button variant="outlined" color="secondary" fullWidth disabled>
           Your plan
         </Button>
-      ) : contact ? (
-        <Button variant="outlined" color="secondary" fullWidth href={`mailto:${contact}`}>
+      ) : (
+        <Button variant="outlined" color="secondary" fullWidth href={`mailto:${c.contact}`}>
           Talk to us
         </Button>
-      ) : null}
+      )}
     </Box>
   );
+  const customCards = [...agreed.map(customCard), ...(ownAgreed ? [customCard(null)] : [])];
 
   // From a paid plan only the difference is due now, and only the included
   // use the new plan adds.
@@ -266,12 +282,15 @@ export function ChangePlanDialog({
               <Box
                 sx={{
                   display: 'grid',
-                  gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: `repeat(${sorted.length + 1}, minmax(0, 1fr))` },
+                  gridTemplateColumns: {
+                    xs: 'minmax(0, 1fr)',
+                    md: `repeat(${sorted.length + customCards.length}, minmax(0, 1fr))`,
+                  },
                   gap: '16px',
                 }}
               >
                 {sorted.map(card)}
-                {custom}
+                {customCards}
               </Box>
             )}
             <Typography sx={text.secondary}>

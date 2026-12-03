@@ -339,6 +339,16 @@ describe('payment-service client', () => {
     await expect(paymentApi(auth(), BASE).prices()).rejects.toMatchObject({ status: 503 });
   });
 
+  it('plans: public and "Talk to us" plans, no token; an older service without custom has none', async () => {
+    const custom = [{ id: 'custom', name: 'Custom', contact: 'team@example.com' }];
+    const trials = { signup_cents: 100, card_cents: 2000 };
+    respond([200, { plans: [], custom, trials }]);
+    expect(await paymentApi(auth(), BASE).plans()).toEqual({ plans: [], custom, trials });
+    expect(seen[0]).toMatchObject({ url: `${BASE}/v1/plans`, auth: null });
+    respond([200, { plans: [] }]);
+    expect(await paymentApi(auth(), BASE).plans()).toMatchObject({ custom: [] });
+  });
+
   it('pages payments by the opaque cursor until it is null, and stops at the cap', async () => {
     respond(
       [200, { payments: [pay({ id: 'a' }), pay({ id: 'b' })], next_cursor: 'c/1+' }],

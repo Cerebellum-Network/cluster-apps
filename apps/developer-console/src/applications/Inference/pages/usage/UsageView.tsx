@@ -23,7 +23,6 @@ import {
   type UsageFilter,
   type UsagePreset,
 } from '~/inference/usageMath';
-import { billingConfig } from '~/billing/billingConfig';
 import UsageChart from './UsageChart';
 import UsageModelsTable from './UsageModelsTable';
 import UsageTiles from './UsageTiles';
@@ -32,9 +31,18 @@ import { chartOther, color, CONTROL_HEIGHT, text } from '~/theme/tokens';
 /**
  * "N requests were refused at your plan's limit of X at once." with what to do
  * about it (mockup board 6): change plan, or talk to us for a custom one (the
- * plans contact when set, else Discord).
+ * address the cluster sets for its plan agreed one to one, else Discord).
  */
-export function UpgradeNotice({ refused, limit }: { refused: number; limit: number | null }) {
+export function UpgradeNotice({
+  refused,
+  limit,
+  contact,
+}: {
+  refused: number;
+  limit: number | null;
+  /** Where the cluster's "Talk to us" plan sends developers (GET /v1/plans); Discord without one. */
+  contact?: string;
+}) {
   return (
     <Alert
       severity="warning"
@@ -54,7 +62,7 @@ export function UpgradeNotice({ refused, limit }: { refused: number; limit: numb
             size="small"
             variant="text"
             component="a"
-            href={billingConfig.plansContact ? `mailto:${billingConfig.plansContact}` : DISCORD_LINK}
+            href={contact ? `mailto:${contact}` : DISCORD_LINK}
             target="_blank"
             rel="noopener noreferrer"
           >
@@ -221,6 +229,7 @@ const UsageView = ({
   gatewayKey,
   onAuthError,
   kindOf = () => 'Model',
+  contact,
 }: {
   data: UsageData;
   preset: UsagePreset;
@@ -228,6 +237,8 @@ const UsageView = ({
   onAuthError: () => void;
   /** A model's kind ("Chat", "Embeddings", …) from the catalogue. */
   kindOf?: (model: string) => string;
+  /** The "Talk to us" address for the upgrade notice. */
+  contact?: string;
 }) => {
   const [filter, setFilter] = useState<UsageFilter>(NO_FILTER);
   const all = useMemo(() => {
@@ -274,7 +285,7 @@ const UsageView = ({
         : `${inScope.length} models`;
   return (
     <Stack spacing="16px">
-      {all.notice && <UpgradeNotice refused={all.notice.refused} limit={all.notice.limit} />}
+      {all.notice && <UpgradeNotice refused={all.notice.refused} limit={all.notice.limit} contact={contact} />}
       <FilterBar models={models} kinds={kinds} filter={filter} onFilter={setFilter} colorOf={all.colorOf} />
       <UsageTiles tiles={view.tiles} prevLabel={PREVIOUS_LABEL[preset]} scope={scope} />
       <Box

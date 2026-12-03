@@ -27,6 +27,17 @@ export interface Plan {
   sold_out?: boolean;
 }
 
+/**
+ * A plan agreed one to one that the cluster shows as "Talk to us" (GET
+ * /v1/plans `custom`): set on the Cluster Console's Plans page.
+ */
+export interface CustomPlan {
+  id: string;
+  name: string;
+  /** The cluster team's e-mail address. */
+  contact: string;
+}
+
 /** The credits to try the cluster gives (GET /v1/plans `trials`); 0 is none. */
 export interface Trials {
   signup_cents: number;

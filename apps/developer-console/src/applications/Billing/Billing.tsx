@@ -398,6 +398,7 @@ const Billing = () => {
           account={pubkey}
           profile={profile.data ?? null}
           plans={plans.data}
+          custom={plans.custom}
           onClose={closePlan}
           onChanged={(msg) => {
             closePlan();

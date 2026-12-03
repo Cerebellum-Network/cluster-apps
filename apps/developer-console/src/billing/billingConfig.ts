@@ -14,21 +14,20 @@
  *                      top-ups, card
  *   - termsVersion     the billing terms version payment-service records when
  *                      the console registers an account (POST …/register)
- *   - plansContact     optional: the address "Talk to us" on the Custom plan
- *                      writes to; without it the card shows no button
+ *
+ * The Custom plan's "Talk to us" address is not here: the cluster manager sets
+ * it on the Cluster Console's Plans page and GET /v1/plans carries it.
  */
 const env = import.meta.env;
 
 type BillingRuntime = {
   paymentUrl?: string;
   termsVersion?: string;
-  plansContact?: string;
 };
 
 const DEV_FALLBACK: Record<keyof BillingRuntime, string | undefined> = {
   paymentUrl: 'https://payments.compute.dev.ddcdragon.com',
   termsVersion: 'dev',
-  plansContact: undefined,
 };
 
 const trim = (v: string) => v.trim().replace(/\/+$/, '');
@@ -49,8 +48,6 @@ export const billingConfig = {
   paymentUrl: pick('paymentUrl', env.VITE_PAYMENT_URL),
   /** Recorded on registration; without it the console cannot register an account. */
   termsVersion: pick('termsVersion', env.VITE_TERMS_VERSION),
-  /** Optional: the Custom plan's "Talk to us" address. */
-  plansContact: pick('plansContact', env.VITE_PLANS_CONTACT),
 };
 
 /** Whether the endpoints and the terms version are configured (always true under `npm run dev`). */

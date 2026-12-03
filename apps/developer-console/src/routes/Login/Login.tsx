@@ -4,7 +4,6 @@ import { useState } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { styled } from '@mui/material';
 
-import { billingConfig } from '~/billing/billingConfig';
 import { money } from '~/billing/format';
 import { byFee, isPaid, planLines, type Plan, type Trials } from '~/billing/plans';
 import { usePlans } from '~/billing/useBilling';
@@ -137,7 +136,7 @@ const Login = observer(() => {
                 display: 'grid',
                 gridTemplateColumns: {
                   xs: 'minmax(0, 1fr)',
-                  sm: `repeat(${byFee(plans.data).length + 1}, minmax(0, 1fr))`,
+                  sm: `repeat(${byFee(plans.data).length + (plans.custom?.length ?? 0)}, minmax(0, 1fr))`,
                 },
                 gap: '12px',
               }}
@@ -154,27 +153,28 @@ const Login = observer(() => {
                   }}
                 />
               ))}
-              <Box
-                sx={{
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '10px',
-                  padding: '18px',
-                  borderRadius: '12px',
-                  border: `1px dashed ${color.border}`,
-                }}
-              >
-                <Typography sx={text.title}>Custom</Typography>
-                <Typography sx={text.secondary}>price agreed with you</Typography>
-                <Typography sx={{ ...text.secondary, flex: 1 }}>
-                  More than any plan here, with limits set for you.
-                </Typography>
-                {billingConfig.plansContact && (
-                  <Button variant="outlined" color="secondary" href={`mailto:${billingConfig.plansContact}`}>
+              {(plans.custom ?? []).map((c) => (
+                <Box
+                  key={c.id}
+                  sx={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '10px',
+                    padding: '18px',
+                    borderRadius: '12px',
+                    border: `1px dashed ${color.border}`,
+                  }}
+                >
+                  <Typography sx={text.title}>{c.name}</Typography>
+                  <Typography sx={text.secondary}>price agreed with you</Typography>
+                  <Typography sx={{ ...text.secondary, flex: 1 }}>
+                    More than any plan here, with limits set for you.
+                  </Typography>
+                  <Button variant="outlined" color="secondary" href={`mailto:${c.contact}`}>
                     Talk to us
                   </Button>
-                )}
-              </Box>
+                </Box>
+              ))}
             </Box>
             <Typography sx={{ ...text.secondary, textAlign: 'center' }}>
               On every plan you pay for what you use.
