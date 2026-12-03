@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { planLine, planLines, planState, restOfMonth, restOfMonthLabel, nextPeriod, type Plan } from './plans';
+import { planBill, planLine, planLines, planState, restOfMonth, restOfMonthLabel, nextPeriod, type Plan } from './plans';
 
 const free: Plan = {
   id: 'free',
@@ -101,5 +101,46 @@ describe('planState', () => {
     });
     expect(planState({ plan: 'custom' }, [free, pro], null, now)?.name).toBe('custom');
     expect(planState(null, [free], null, now)).toBeNull();
+  });
+});
+
+describe('planBill', () => {
+  const p = (kind: string, cents: number, at: string, reason: string | null = null, status = 'succeeded') => ({
+    kind,
+    status,
+    amount_cents: cents,
+    created_at: at,
+    reason,
+  });
+  const ps = [
+    p('plan_fee', 3333, '2026-11-11T09:00:00Z', 'pro'),
+    p('credit', 667, '2026-11-11T09:00:01Z', 'included'),
+    p('credit', 100, '2026-11-11T08:00:00Z', 'trial_signup'),
+    p('topup_card', 5000, '2026-11-18T00:00:00Z'),
+    p('plan_fee', 5000, '2026-12-01T00:00:05Z', 'pro'),
+    p('credit', 1000, '2026-12-01T00:00:06Z', 'included'),
+    p('plan_fee', 5000, '2026-12-02T00:00:00Z', 'pro', 'failed'),
+  ];
+  const nameOf = (id: string) => (id === 'pro' ? 'Pro' : id);
+
+  it('the first, prorated month (mockup board 10)', () => {
+    expect(planBill(ps, '2026-11', nameOf)).toEqual({
+      fees: [{ item: 'Pro plan, 11–30 Nov', sub: 'paid by card, Nov 11', amount: 33.33 }],
+      included: [{ item: 'Included with Pro', sub: 'prorated, 11–30 Nov', amount: -6.67 }],
+      feeTotal: 33.33,
+      includedTotal: -6.67,
+      plan: 'Pro',
+    });
+  });
+
+  it('a whole month (mockup board 9); a failed fee is not on the bill', () => {
+    const dec = planBill(ps, '2026-12', nameOf);
+    expect(dec.fees).toEqual([{ item: 'Pro plan, December', sub: 'paid by card, Dec 1', amount: 50 }]);
+    expect(dec.included).toEqual([{ item: 'Included with Pro', sub: 'December', amount: -10 }]);
+  });
+
+  it('nothing for a month with no plan fee, or while payments load', () => {
+    expect(planBill(ps, '2026-10', nameOf)).toEqual({ fees: [], included: [], feeTotal: 0, includedTotal: 0, plan: 'your plan' });
+    expect(planBill(null, '2026-11', nameOf).fees).toEqual([]);
   });
 });

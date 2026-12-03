@@ -80,6 +80,8 @@ export interface Payment {
   /** Set only by the top-up call while Stripe Checkout is open. */
   checkout_url: string | null;
   failure?: string | null;
+  /** A credit's reason (trial_signup, trial_card, included, …) or the plan id a plan_fee paid; null for top-ups. */
+  reason?: string | null;
   created_at: string;
 }
 

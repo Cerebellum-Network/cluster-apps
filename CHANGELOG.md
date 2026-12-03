@@ -3,6 +3,7 @@
 ### vNext
 
 - [Developer Console] Plans (D30): Change plan dialog with the plan cards (Free, Pro, Custom) and a confirm step with the first, prorated fee before Stripe Checkout; the plan card on Billing (fee, next fee, a move at the period's end, a failed fee); the plan line with "See plans" on Inference; the plan badge in the header and the plan in the account menu. Needs payment-service with plans (GET /v1/plans, PUT /v1/accounts/{account}/plan); optional runtime `billing.plansContact` for the Custom plan's "Talk to us"
+- [Developer Console] Plans on the bill, the parts that outlive the old bill view: a month's plan fee and the plan's included use from payment-service's payment `reason` (`planBill`, `creditLabel`); where Billing's months show them is still open
 
 - [Cluster Console] v0.1.0: new app for the cluster manager: SSCP wallet challenge sign-in with roles from the blockchain; Overview, Nodes, Customers, Revenue, Storage, Delivery, Inference, Sandboxes (with the outbound requests log) and Data sources from the cluster's console backend; missing sources shown as missing
 

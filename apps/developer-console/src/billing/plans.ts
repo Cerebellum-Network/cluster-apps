@@ -140,3 +140,80 @@ export function planState(
   }
   return { name, fee, detail: null, tone: 'neutral' };
 }
+
+// ── Plan lines in a month's bill (mockup boards 9 and 10) ───────────────────
+
+/** One line of the bill or the balance box. */
+export interface PlanBillLine {
+  item: string;
+  sub: string;
+  /** USD; negative for what the plan's included use takes off. */
+  amount: number;
+}
+
+/** What a month's bill and balance box say about the plan. */
+export interface PlanBill {
+  /** "Pro plan, December" / "Pro plan, 11–30 Nov", paid by card. */
+  fees: PlanBillLine[];
+  /** "Included with Pro", taken off the bill (negative). */
+  included: PlanBillLine[];
+  feeTotal: number;
+  includedTotal: number;
+  /** The month's plan, by its fee; "your plan" when the month has none. */
+  plan: string;
+}
+
+type PaymentLike = { kind: string; status: string; amount_cents: number; created_at: string; reason?: string | null };
+
+const paidIn = (p: PaymentLike, month: string) => p.status === 'succeeded' && (p.created_at ?? '').slice(0, 7) === month;
+
+/** The period a plan fee or included use paid on `at` covers: the whole month on the 1st, else the rest of it. */
+function periodLabel(at: string): string {
+  const d = new Date(at);
+  return d.getUTCDate() === 1 ? d.toLocaleString('en-US', { month: 'long', timeZone: 'UTC' }) : restOfMonthLabel(d);
+}
+
+/**
+ * The month's plan fees and included use, from the payments (a plan_fee names
+ * its plan in `reason`; included use is a credit with reason `included`).
+ * `nameOf` turns a plan id into its name (the catalogue); the included use
+ * takes the name of the month's plan fee, else "your plan".
+ */
+export function planBill(payments: PaymentLike[] | null | undefined, month: string, nameOf: (id: string) => string): PlanBill {
+  const out: PlanBill = { fees: [], included: [], feeTotal: 0, includedTotal: 0, plan: 'your plan' };
+  if (!payments) return out;
+  const mine = payments.filter((p) => paidIn(p, month)).sort((a, b) => a.created_at.localeCompare(b.created_at));
+  let plan = 'your plan';
+  for (const p of mine.filter((x) => x.kind === 'plan_fee')) {
+    const name = p.reason ? nameOf(p.reason) : 'Plan';
+    plan = name;
+    const amount = p.amount_cents / 100;
+    out.fees.push({ item: `${name} plan, ${periodLabel(p.created_at)}`, sub: `paid by card, ${dayLabel(p.created_at)}`, amount });
+    out.feeTotal += amount;
+  }
+  for (const p of mine.filter((x) => x.kind === 'credit' && x.reason === 'included')) {
+    const amount = -p.amount_cents / 100;
+    const full = new Date(p.created_at).getUTCDate() === 1;
+    out.included.push({
+      item: `Included with ${plan}`,
+      sub: full ? periodLabel(p.created_at) : `prorated, ${periodLabel(p.created_at)}`,
+      amount,
+    });
+    out.includedTotal += amount;
+  }
+  out.plan = plan;
+  return out;
+}
+
+/** How a credit reads in the balance box. */
+export function creditLabel(reason: string | null | undefined, planName: string): string {
+  switch (reason) {
+    case 'included':
+      return `Included with ${planName}`;
+    case 'trial_signup':
+    case 'trial_card':
+      return 'Credit to try';
+    default:
+      return 'Credit';
+  }
+}
