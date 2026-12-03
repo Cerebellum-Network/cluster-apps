@@ -25,6 +25,8 @@ import { useApplicationTour } from '~/components/ApplicationTour';
 import { FileManager } from './FileManager/FileManager';
 import { Bucket } from '~/stores';
 import { PageHeader, Section, ComingSoon } from '~/components';
+import { usePlans, useProfile } from '~/billing/useBilling';
+import { storageAllowance } from '~/billing/plans';
 import { storageConfig } from '~/storage/storageConfig';
 import { EMPTY_FILE_NAME, DEFAULT_FOLDER_NAME } from '~/constants.ts';
 import { color, mono, text } from '~/theme/tokens';
@@ -46,6 +48,12 @@ const StyledAlert = styled(Alert)<AlertProps>(() => ({
  */
 const ContentStorage = () => {
   const account = useAccount();
+  const profile = useProfile();
+  const plans = usePlans();
+  const quota = storageAllowance(
+    null,
+    plans.data?.find((p) => p.id === profile.data?.plan),
+  );
   const { hideTour } = useApplicationTour();
   const { showMessage } = useMessages();
 
@@ -269,14 +277,14 @@ const ContentStorage = () => {
         </StyledAlert>
       )}
 
-      {/* Buckets — from the S3 gateway. The plan quota belongs here (mockup) but
-          needs the plan/limits backend, so the slot shows "Coming soon". */}
+      {/* Buckets — from the S3 gateway, with the plan's storage quota (mockup
+          board 7). What is held against it needs a per-account storage figure
+          (D41); until then the quota alone. */}
       <Section
         title="Buckets"
         actions={
           <Stack direction="row" spacing={1.5} alignItems="center">
-            <Typography sx={text.secondary}>Plan quota</Typography>
-            <ComingSoon />
+            {quota && <Typography sx={text.secondary}>{quota}</Typography>}
             {buckets.length > 0 && (
               <LoadingButton
                 variant="contained"
@@ -322,9 +330,7 @@ const ContentStorage = () => {
       {/* GET / PUT requests — needs the bills feed, so the section holds its place
           with a Coming soon badge rather than a developer note. */}
       <Section title="GET / PUT requests" actions={<ComingSoon />}>
-        <Typography sx={text.secondary}>
-          Request counts and data served will show here once your plan is active.
-        </Typography>
+        <Typography sx={text.secondary}>Request counts and data served per day will show here soon.</Typography>
       </Section>
 
       {/* S3 access: the endpoint to point an S3 client at. Access keys are not

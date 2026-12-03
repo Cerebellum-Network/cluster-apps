@@ -18,7 +18,7 @@ import { QuickstartDialog } from './Quickstart';
 
 import { useModels } from '~/inference/useInference';
 import { useBalance, usePlans, useProfile } from '~/billing/useBilling';
-import { planLine } from '~/billing/plans';
+import { planLine, startNotice } from '~/billing/plans';
 import { usd } from '~/billing/format';
 import { PageHeader, Section, ComingSoon, Pill } from '~/components';
 import { color, text } from '~/theme/tokens';
@@ -145,9 +145,7 @@ const Models = () => {
           borderRadius="12px"
           sx={{ backgroundColor: color.primaryTint, border: `1px solid ${color.border}` }}
         >
-          <Typography variant="body2">
-            Add a card or CERE to start: you get $10 to try, then pay only for what you use.
-          </Typography>
+          <Typography variant="body2">{startNotice(plans.trials, !!profile.data?.card)}</Typography>
           <Button component={NavLink} to="/billing?add=1" sx={{ flexShrink: 0 }}>
             Add funds
           </Button>

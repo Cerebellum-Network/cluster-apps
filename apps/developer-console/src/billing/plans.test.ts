@@ -1,6 +1,18 @@
 import { describe, expect, it } from 'vitest';
 
-import { planBill, planLine, planLines, planState, restOfMonth, restOfMonthLabel, nextPeriod, type Plan } from './plans';
+import {
+  deliveryAllowance,
+  nextPeriod,
+  planBill,
+  planLine,
+  planLines,
+  planState,
+  restOfMonth,
+  restOfMonthLabel,
+  startNotice,
+  storageAllowance,
+  type Plan,
+} from './plans';
 
 const free: Plan = {
   id: 'free',
@@ -140,7 +152,59 @@ describe('planBill', () => {
   });
 
   it('nothing for a month with no plan fee, or while payments load', () => {
-    expect(planBill(ps, '2026-10', nameOf)).toEqual({ fees: [], included: [], feeTotal: 0, includedTotal: 0, plan: 'your plan' });
+    expect(planBill(ps, '2026-10', nameOf)).toEqual({
+      fees: [],
+      included: [],
+      feeTotal: 0,
+      includedTotal: 0,
+      plan: 'your plan',
+    });
     expect(planBill(null, '2026-11', nameOf).fees).toEqual([]);
+  });
+});
+
+describe('startNotice', () => {
+  it('states the card trial only when the cluster gives one and there is no card yet', () => {
+    expect(startNotice({ signup_cents: 100, card_cents: 2000 }, false)).toBe(
+      'Add a card to start: you get $20.00 to try, then pay only for what you use.',
+    );
+    expect(startNotice({ signup_cents: 100, card_cents: 2000 }, true)).toBe(
+      'Add funds to start: you pay only for what you use.',
+    );
+    expect(startNotice({ signup_cents: 0, card_cents: 0 }, false)).toBe(
+      'Add funds to start: you pay only for what you use.',
+    );
+    expect(startNotice(null, false)).toBe('Add funds to start: you pay only for what you use.');
+  });
+});
+
+describe('storage and delivery allowances (boards 7 and 8)', () => {
+  // 10 of December's 31 days so far; 13.4 GB-months held means 41.5 GB on average.
+  const bills = {
+    current_month: { month: '2026-12', days_covered: 10, days_in_month: 31 },
+    months: [{ month: '2026-12', usage: { stored_byte_months: String(13.4e9), transferred_bytes: String(95e9) } }],
+  };
+  it('reads the open month against the plan', () => {
+    expect(storageAllowance(bills, pro)).toBe('41.5 GB of 500 GB on Pro, held on average this month');
+    expect(deliveryAllowance(bills, pro)).toBe('95.0 GB of 500 GB this month on Pro');
+  });
+  it('a plan with no such limit says so; unknown is nothing', () => {
+    expect(deliveryAllowance(bills, free)).toBe('95.0 GB served this month · no monthly limit on Free');
+    expect(storageAllowance(bills, { ...free, limits: {} })).toBe(
+      '41.5 GB held on average this month · no storage limit on Free',
+    );
+    expect(storageAllowance(bills, null)).toBeNull();
+    expect(deliveryAllowance(bills, null)).toBeNull();
+  });
+  it('with no usage source, the plan’s allowance alone', () => {
+    expect(storageAllowance(null, pro)).toBe('500 GB of storage on Pro');
+    expect(deliveryAllowance(null, pro)).toBe('500 GB a month on Pro');
+    expect(storageAllowance(null, { ...free, limits: {} })).toBe('No storage limit on Free');
+    expect(deliveryAllowance(null, free)).toBe('No monthly delivery limit on Free');
+  });
+  it('a month with no usage yet is zero, not unknown', () => {
+    const empty = { current_month: { month: '2026-12', days_covered: 0, days_in_month: 31 }, months: [] };
+    expect(storageAllowance(empty, pro)).toBe('0.0 GB of 500 GB on Pro, held on average this month');
+    expect(deliveryAllowance(empty, pro)).toBe('0.0 GB of 500 GB this month on Pro');
   });
 });

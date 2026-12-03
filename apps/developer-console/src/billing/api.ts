@@ -3,7 +3,7 @@
 // token, following ddc-node's cluster/payment-service/openapi.yaml. What was
 // used live comes from the gateways (billing/usage.ts), not from here.
 import { billingConfig as config } from './billingConfig';
-import type { Plan, PlanChange } from './plans';
+import type { Plan, PlanChange, Trials } from './plans';
 
 // ── Shapes ────────────────────────────────────────────────────────────────
 // payment-service (ddc-node cluster/payment-service, openapi.yaml). Money is
@@ -414,8 +414,12 @@ export function paymentApi(auth: BillingAuth | null, base = config.paymentUrl) {
         auth,
       ),
     disableAutoTopUp: (a: string) => call<Account>(acct(a), { method: 'PATCH', ...json({ auto_topup: null }) }, auth),
-    /** The public plans, cheapest first. No token: the catalogue is public. */
-    plans: () => call<{ plans: Plan[] }>(`${base}/v1/plans`).then((r) => r.plans),
+    /** The public plans, cheapest first, and the credits to try. No token: the catalogue is public. */
+    plans: () =>
+      call<{ plans: Plan[]; trials?: Trials }>(`${base}/v1/plans`).then((r) => ({
+        plans: r.plans,
+        trials: r.trials ?? { signup_cents: 0, card_cents: 0 },
+      })),
     /**
      * Move to `plan`. A paid plan from a free one answers with a `checkout_url`
      * for its first fee (the plan starts once paid); a free plan from a paid one

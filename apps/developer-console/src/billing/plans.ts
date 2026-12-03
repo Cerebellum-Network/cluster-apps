@@ -22,6 +22,24 @@ export interface Plan {
   limits: PlanLimits;
 }
 
+/** The credits to try the cluster gives (GET /v1/plans `trials`); 0 is none. */
+export interface Trials {
+  signup_cents: number;
+  card_cents: number;
+}
+
+/**
+ * The Inference notice for an account with no balance yet (mockup board 1):
+ * the card trial when the cluster gives one and the account has no card yet,
+ * else just how billing works. Never an amount the cluster does not give.
+ */
+export function startNotice(trials: Trials | null, hasCard: boolean): string {
+  if (trials && trials.card_cents > 0 && !hasCard) {
+    return `Add a card to start: you get ${money(trials.card_cents / 100)} to try, then pay only for what you use.`;
+  }
+  return 'Add funds to start: you pay only for what you use.';
+}
+
 /** PUT /v1/accounts/{account}/plan. */
 export interface PlanChange {
   plan: string;
@@ -165,7 +183,8 @@ export interface PlanBill {
 
 type PaymentLike = { kind: string; status: string; amount_cents: number; created_at: string; reason?: string | null };
 
-const paidIn = (p: PaymentLike, month: string) => p.status === 'succeeded' && (p.created_at ?? '').slice(0, 7) === month;
+const paidIn = (p: PaymentLike, month: string) =>
+  p.status === 'succeeded' && (p.created_at ?? '').slice(0, 7) === month;
 
 /** The period a plan fee or included use paid on `at` covers: the whole month on the 1st, else the rest of it. */
 function periodLabel(at: string): string {
@@ -179,7 +198,11 @@ function periodLabel(at: string): string {
  * `nameOf` turns a plan id into its name (the catalogue); the included use
  * takes the name of the month's plan fee, else "your plan".
  */
-export function planBill(payments: PaymentLike[] | null | undefined, month: string, nameOf: (id: string) => string): PlanBill {
+export function planBill(
+  payments: PaymentLike[] | null | undefined,
+  month: string,
+  nameOf: (id: string) => string,
+): PlanBill {
   const out: PlanBill = { fees: [], included: [], feeTotal: 0, includedTotal: 0, plan: 'your plan' };
   if (!payments) return out;
   const mine = payments.filter((p) => paidIn(p, month)).sort((a, b) => a.created_at.localeCompare(b.created_at));
@@ -188,7 +211,11 @@ export function planBill(payments: PaymentLike[] | null | undefined, month: stri
     const name = p.reason ? nameOf(p.reason) : 'Plan';
     plan = name;
     const amount = p.amount_cents / 100;
-    out.fees.push({ item: `${name} plan, ${periodLabel(p.created_at)}`, sub: `paid by card, ${dayLabel(p.created_at)}`, amount });
+    out.fees.push({
+      item: `${name} plan, ${periodLabel(p.created_at)}`,
+      sub: `paid by card, ${dayLabel(p.created_at)}`,
+      amount,
+    });
     out.feeTotal += amount;
   }
   for (const p of mine.filter((x) => x.kind === 'credit' && x.reason === 'included')) {
@@ -216,4 +243,51 @@ export function creditLabel(reason: string | null | undefined, planName: string)
     default:
       return 'Credit';
   }
+}
+
+// ── Plan allowances on Storage and Delivery (mockup boards 7 and 8) ─────────
+
+type MonthUsage = {
+  current_month: { month: string; days_covered: number; days_in_month: number };
+  months: { month: string; usage: { stored_byte_months: string; transferred_bytes: string } }[];
+};
+
+const GB = 1e9;
+const gb = (bytes: number): string => (bytes / GB >= 100 ? (bytes / GB).toFixed(0) : (bytes / GB).toFixed(1));
+
+/** The open month's usage from the bills, or null while they load or for a new account. */
+function openMonth(bills: MonthUsage | null | undefined) {
+  if (!bills) return null;
+  return bills.months.find((m) => m.month === bills.current_month.month) ?? null;
+}
+
+/**
+ * Storage against the plan's quota: the bytes held on average this month so
+ * far (the bills count byte-months; the console has no live total), against
+ * the plan's storage_gb. Null while the plan or the bills are unknown.
+ */
+export function storageAllowance(bills: MonthUsage | null | undefined, plan: Plan | null | undefined): string | null {
+  if (!plan) return null;
+  const limit = plan.limits.storage_gb;
+  // No per-account storage figure yet (D41): the plan's allowance alone.
+  if (!bills) return limit == null ? `No storage limit on ${plan.name}` : `${limit} GB of storage on ${plan.name}`;
+  const m = openMonth(bills);
+  const cm = bills.current_month;
+  const byteMonths = m ? Number(m.usage.stored_byte_months) : 0;
+  const held = cm && cm.days_covered > 0 ? (byteMonths * cm.days_in_month) / cm.days_covered : 0;
+  if (limit == null) return `${gb(held)} GB held on average this month · no storage limit on ${plan.name}`;
+  return `${gb(held)} GB of ${limit} GB on ${plan.name}, held on average this month`;
+}
+
+/** Data served this month against the plan's monthly delivery allowance. Null while unknown. */
+export function deliveryAllowance(bills: MonthUsage | null | undefined, plan: Plan | null | undefined): string | null {
+  if (!plan) return null;
+  const limit = plan.limits.delivery_gb_month;
+  // No per-account delivery figure yet: the plan's allowance alone.
+  if (!bills)
+    return limit == null ? `No monthly delivery limit on ${plan.name}` : `${limit} GB a month on ${plan.name}`;
+  const m = openMonth(bills);
+  const served = m ? Number(m.usage.transferred_bytes) : 0;
+  if (limit == null) return `${gb(served)} GB served this month · no monthly limit on ${plan.name}`;
+  return `${gb(served)} GB of ${limit} GB this month on ${plan.name}`;
 }

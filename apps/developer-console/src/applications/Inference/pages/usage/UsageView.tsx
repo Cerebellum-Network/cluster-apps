@@ -4,7 +4,6 @@ import { Chip, ListSubheader } from '@mui/material';
 import { Check, Close, FilterList } from '@mui/icons-material';
 import { NavLink } from 'react-router-dom';
 
-import { ComingSoon } from '~/components';
 import { DISCORD_LINK } from '~/constants';
 import type { UsageData } from '~/inference/useUsage';
 import {
@@ -24,12 +23,17 @@ import {
   type UsageFilter,
   type UsagePreset,
 } from '~/inference/usageMath';
+import { billingConfig } from '~/billing/billingConfig';
 import UsageChart from './UsageChart';
 import UsageModelsTable from './UsageModelsTable';
 import UsageTiles from './UsageTiles';
 import { chartOther, color, CONTROL_HEIGHT, text } from '~/theme/tokens';
 
-/** "N requests were refused at your plan's limit of X at once." with what to do about it. */
+/**
+ * "N requests were refused at your plan's limit of X at once." with what to do
+ * about it (mockup board 6): change plan, or talk to us for a custom one (the
+ * plans contact when set, else Discord).
+ */
 export function UpgradeNotice({ refused, limit }: { refused: number; limit: number | null }) {
   return (
     <Alert
@@ -43,15 +47,14 @@ export function UpgradeNotice({ refused, limit }: { refused: number; limit: numb
       }}
       action={
         <Stack direction="row" alignItems="center" gap="8px" sx={{ paddingRight: '4px' }}>
-          <Button size="small" variant="outlined" color="secondary" disabled>
+          <Button size="small" variant="outlined" color="secondary" component={NavLink} to="/billing?plan=1">
             Upgrade plan
           </Button>
-          <ComingSoon />
           <Button
             size="small"
             variant="text"
             component="a"
-            href={DISCORD_LINK}
+            href={billingConfig.plansContact ? `mailto:${billingConfig.plansContact}` : DISCORD_LINK}
             target="_blank"
             rel="noopener noreferrer"
           >
