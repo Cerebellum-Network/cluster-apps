@@ -22,7 +22,7 @@ import { Add, Close, DeleteOutline, TuneOutlined } from '@mui/icons-material';
 import type { StorageView } from '~/api/metricsTypes';
 import { PaymentError } from '~/api/payment';
 import { plansApi, type AdminPlan, type CapacitySettings, type PlanSettings, type PlanTerms } from '~/api/plans';
-import type { InferenceView } from '~/api/types';
+import type { InferenceView, SourceError } from '~/api/types';
 import { color, CouldNotRead, hairline, Loading, NotYet, PageHeader, Panel, Pill, text } from '~/components/ui';
 import { bytes, num } from '~/format';
 import { usePaymentApi } from '~/hooks/usePaymentApi';
@@ -30,6 +30,7 @@ import { usePoll, useView } from '~/hooks/useView';
 
 import {
   capacityCheck,
+  capacityGaps,
   capacityModels,
   changeOf,
   counted,
@@ -166,9 +167,9 @@ export function Plans() {
             caps.data ?? null,
           )}
           overcommit={caps.data?.overcommit_percent ?? null}
-          modelsError={caps.data ? null : inf.error}
+          modelsError={caps.data ? capacityGaps(caps.data).models : inf.error}
           disk={caps.data ? caps.data.storage.disk_bytes : diskTotal(disk.data)}
-          diskError={caps.data ? null : disk.error}
+          diskError={caps.data ? capacityGaps(caps.data).disk : disk.error}
           refresh={v.refresh}
           open={setDialog}
         />
@@ -201,10 +202,10 @@ function Board({
   calls: Calls;
   plans: AdminPlan[];
   models: CapacityRow[] | null;
-  modelsError: Error | null;
+  modelsError: SourceError | Error | null;
   overcommit: number | null;
   disk: number | null;
-  diskError: Error | null;
+  diskError: SourceError | Error | null;
   refresh: () => void;
   open: (d: { kind: 'unpin' | 'settings'; plan: AdminPlan }) => void;
 }) {
@@ -695,8 +696,8 @@ function CapacityPanel({
   sell,
 }: {
   check: CapacityCheck | null;
-  modelsError: Error | null;
-  diskError: Error | null;
+  modelsError: SourceError | Error | null;
+  diskError: SourceError | Error | null;
   disk: number | null;
   rows: Map<string, CapacityRow>;
   overcommit: number | null;
@@ -714,9 +715,9 @@ function CapacityPanel({
     !r
       ? null
       : r.source === 'setting'
-        ? r.served
-          ? `set in the console backend${r.nodes !== null ? ` · nodes serve ${num(r.nodes, 0)}` : ''}`
-          : 'set in the console backend · no node serves this model'
+        ? r.served === false
+          ? 'set in the console backend · no node serves this model'
+          : `set in the console backend${r.nodes !== null ? ` · nodes serve ${num(r.nodes, 0)}` : ''}`
         : r.capacity === null
           ? 'no ready node reports a ceiling'
           : 'what its ready nodes serve now';
@@ -750,11 +751,19 @@ function CapacityPanel({
               onChange={(e) => setSellUpTo(e.target.value.replace(/[^\d]/g, ''))}
               inputProps={{ 'aria-label': 'Sell up to, percent of capacity', style: { textAlign: 'right' } }}
               InputProps={{ endAdornment: <Box sx={{ color: color.textTertiary, marginLeft: 0.5 }}>%</Box> }}
-              sx={{ width: 90, '& .MuiOutlinedInput-root': { backgroundColor: color.surface } }}
+              sx={{ width: 90, flexShrink: 0, '& .MuiOutlinedInput-root': { backgroundColor: color.surface } }}
             />
           )}
         </Stack>
         {modelsError && !check && <CouldNotRead error={modelsError} what="model capacity" />}
+        {modelsError && check && (
+          <>
+            <CouldNotRead error={modelsError} what="what the nodes serve" />
+            <Typography sx={{ ...text.caption, color: color.textSecondary }}>
+              Only the models set in the console backend are checked below.
+            </Typography>
+          </>
+        )}
         {!modelsError && !check && <Loading />}
         {check?.models.map((m) => (
           <Box key={m.name}>
