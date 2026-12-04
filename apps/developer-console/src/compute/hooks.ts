@@ -157,11 +157,11 @@ export function useEgressLog(
   );
 }
 
-/** `intervalMs`: how often to read again (a sandbox that just ended polls faster until its final record is in). */
+/** `intervalMs`: how often to read again (a sandbox that just ended polls faster until its final record is in); null: once. */
 export function useUsageRecords(
   q: Omit<UsageRecordsQuery, 'cursor' | 'limit'> = {},
   max = 2000,
-  intervalMs: number = POLL.records,
+  intervalMs: number | null = POLL.records,
 ): Polled<{ items: UsageRecord[]; truncated: boolean }> {
   const key = `records:${q.sandbox_id ?? ''}:${q.since ?? ''}`;
   return usePolled(

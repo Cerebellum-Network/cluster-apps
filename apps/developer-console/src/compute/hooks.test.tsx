@@ -22,7 +22,7 @@ beforeEach(() => {
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
-  localStorage.clear();
+  sessionStorage.clear();
 });
 afterEach(() => {
   act(() => root.unmount());
@@ -52,7 +52,7 @@ describe('useComputeToken', () => {
     await act(async () => root.render(wrap(<>{[<Probe key="a" i={0} />, <Probe key="b" i={1} />]}</>)));
     await flush();
     expect(account.createInferenceApiKey).toHaveBeenCalledTimes(1);
-    const cached = JSON.parse(localStorage.getItem(usageTokenKey('aa', '7'))!);
+    const cached = JSON.parse(sessionStorage.getItem(usageTokenKey('aa', '7'))!);
     expect(cached.token).toBe('tok-1');
     // The state says when the token stops working: what a secret stored from it says too.
     expect(seen[0].at(-1)).toEqual({ kind: 'ready', key: 'tok-1', expiresAt: cached.expiresAt });
@@ -65,6 +65,42 @@ describe('useComputeToken', () => {
     await flush();
     expect(account.createInferenceApiKey).toHaveBeenCalledTimes(1);
     expect(seen[0].at(-1)).toEqual({ kind: 'ready', key: 'tok-1', expiresAt: cached.expiresAt });
+  });
+
+  it('reuses a token cached by an earlier load of the tab, and re-mints once when the gateway refuses it', async () => {
+    const { account, wrap } = fakeAccount(async () => 'tok-new');
+    const expiresAt = Date.now() + 3 * 3600 * 1000;
+    sessionStorage.setItem(usageTokenKey('aa', '5'), JSON.stringify({ token: 'tok-old', expiresAt }));
+    let api: ReturnType<typeof useComputeToken> | null = null;
+    const Probe = () => {
+      api = useComputeToken('5', MSG);
+      return null;
+    };
+    await act(async () => root.render(wrap(<Probe />)));
+    await flush();
+    expect(account.createInferenceApiKey).not.toHaveBeenCalled();
+    expect(api!.state).toEqual({ kind: 'ready', key: 'tok-old', expiresAt });
+
+    await act(async () => api!.onAuthError());
+    await flush();
+    expect(account.createInferenceApiKey).toHaveBeenCalledTimes(1);
+    expect(api!.state).toMatchObject({ kind: 'ready', key: 'tok-new' });
+    expect(JSON.parse(sessionStorage.getItem(usageTokenKey('aa', '5'))!).token).toBe('tok-new');
+  });
+
+  it('mints when the cached token has under two minutes left', async () => {
+    const { account, wrap } = fakeAccount(async () => 'tok-new');
+    sessionStorage.setItem(
+      usageTokenKey('aa', '6'),
+      JSON.stringify({ token: 'tok-old', expiresAt: Date.now() + 90_000 }),
+    );
+    const Probe = () => {
+      useComputeToken('6', MSG);
+      return null;
+    };
+    await act(async () => root.render(wrap(<Probe />)));
+    await flush();
+    expect(account.createInferenceApiKey).toHaveBeenCalledTimes(1);
   });
 
   it('does not loop wallet prompts when a fresh token is refused', async () => {
@@ -80,7 +116,7 @@ describe('useComputeToken', () => {
     await flush();
     expect(account.createInferenceApiKey).toHaveBeenCalledTimes(1);
     expect(api!.state).toMatchObject({ kind: 'error', message: 'refused' });
-    expect(localStorage.getItem(usageTokenKey('aa', '8'))).toBeNull();
+    expect(sessionStorage.getItem(usageTokenKey('aa', '8'))).toBeNull();
     // Retry (the user's button) mints again.
     await act(async () => api!.retry());
     await flush();
