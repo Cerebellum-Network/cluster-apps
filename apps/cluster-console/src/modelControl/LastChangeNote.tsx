@@ -1,7 +1,7 @@
 import { Box, Typography } from '@cluster-apps/ui';
 import { Tooltip } from '@mui/material';
 
-import type { LastChange, LoadProgress } from '~/api/modelControl';
+import type { LastChange, ModelLoad } from '~/api/modelControl';
 import { color } from '~/components/ui';
 
 import { EngineLog } from './EngineLog';
@@ -12,13 +12,7 @@ import { lastChangeNote } from './lastChange';
  * was, why, whether the previous settings were put back, and the engine log.
  * The node's raw error is in a tooltip. Nothing when the last change applied.
  */
-export function LastChangeNote({
-  change,
-  log,
-}: {
-  change: LastChange | null | undefined;
-  log: Pick<LoadProgress, 'engine_log_tail'>;
-}) {
+export function LastChangeNote({ change, log }: { change: LastChange | null | undefined; log: ModelLoad | undefined }) {
   const note = lastChangeNote(change);
   if (!change || !note) return null;
   const headline = <span style={{ cursor: change.error_detail ? 'help' : 'default' }}>{note.headline}</span>;
@@ -40,7 +34,7 @@ export function LastChangeNote({
         )}
         {note.restored && ' · previous settings put back'}
       </Typography>
-      <EngineLog p={log} />
+      <EngineLog load={log} />
     </Box>
   );
 }

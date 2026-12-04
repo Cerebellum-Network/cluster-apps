@@ -1,7 +1,7 @@
 import { Typography } from '@cluster-apps/ui';
 import { Tooltip } from '@mui/material';
 
-import type { LoadProgress } from '~/api/modelControl';
+import type { LoadProgress, ModelLoad } from '~/api/modelControl';
 import { color } from '~/components/ui';
 
 /** The readable reason a model failed, in the danger colour, with the raw text in a tooltip; nothing when it did not fail. */
@@ -30,5 +30,5 @@ export function ModelError({ p }: { p: Pick<LoadProgress, 'error' | 'error_detai
 }
 
 /** A model that failed: its status says so, or the node gave a reason. */
-export const failed = (m: { status?: string; phase?: string; error?: string }) =>
-  m.status === 'error' || m.phase === 'error' || !!m.error;
+export const failed = (m: { status?: string; load?: ModelLoad; error?: string }) =>
+  m.status === 'error' || m.load?.phase === 'error' || !!m.error;

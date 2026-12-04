@@ -1,5 +1,5 @@
 import type { InferenceNodeMetrics } from '~/api/metricsTypes';
-import type { LoadProgress } from '~/api/modelControl';
+import type { ModelLoad } from '~/api/modelControl';
 import type { NodeView } from '~/api/types';
 import { num, percent } from '~/format';
 import { phaseWords, stepPercent } from '~/modelControl/progress';
@@ -21,8 +21,11 @@ export interface Instance {
   bucket: string;
   version: string;
   status: string;
-  /** Phase and download progress while it loads, when the node reports them. */
-  load: LoadProgress;
+  /** Where it is in its load, while it loads or after it failed, when the node reports it. */
+  load?: ModelLoad;
+  /** A failed model: what went wrong in words, and the raw text behind it. */
+  error?: string;
+  error_detail?: string;
   /** The GPU ids it holds; null when the node does not say. */
   gpuIds: string[] | null;
   /** True when the node has the same name twice (another bucket or version), so the line adds both. */
@@ -94,19 +97,9 @@ function instances(n: NodeView, host: PoolHost): Instance[] {
       bucket: m.bucket,
       version: m.version,
       status: m.status,
-      load: {
-        phase: m.phase,
-        phase_started_at: m.phase_started_at,
-        progress: m.progress,
-        engine_log_tail: m.engine_log_tail,
-        step: m.step,
-        step_done: m.step_done,
-        step_total: m.step_total,
-        last_line: m.last_line,
-        last_output_at: m.last_output_at,
-        error: m.error,
-        error_detail: m.error_detail,
-      },
+      load: m.load,
+      error: m.error,
+      error_detail: m.error_detail,
       // A host that cannot say what each GPU holds does not say it per model either.
       gpuIds: host.known || ids ? ids : null,
       ambiguous: (names.get(m.name) ?? 0) > 1,
@@ -193,7 +186,7 @@ export function nodeGroup(r: Pick<NodeRow, 'up' | 'instances'>): Group {
   if (r.up === false) return GROUP.down;
   if (r.up === null) return GROUP.booting;
   const busy =
-    r.instances.length > 0 && r.instances.every((i) => i.load.phase === 'downloading' || i.load.phase === 'loading');
+    r.instances.length > 0 && r.instances.every((i) => i.load?.phase === 'downloading' || i.load?.phase === 'loading');
   return busy ? GROUP.loading : GROUP.serving;
 }
 
@@ -218,7 +211,7 @@ export function instanceState(i: Pick<Instance, 'status' | 'load' | 'stale'>): s
 
 /** The engine's step counter as a 0 to 100 bar while the instance loads; null when it has none (or the instance is stale). */
 export function instanceBar(i: Pick<Instance, 'load' | 'stale'>): number | null {
-  return i.stale || i.load.phase !== 'loading' ? null : stepPercent(i.load);
+  return i.stale || i.load?.phase !== 'loading' ? null : stepPercent(i.load.step);
 }
 
 /** The row with its instances marked stale: its host is stopping or stopped, so the node's last report no longer holds. */
