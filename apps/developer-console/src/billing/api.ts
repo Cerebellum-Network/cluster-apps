@@ -3,6 +3,7 @@
 // token, following ddc-node's cluster/payment-service/openapi.yaml. What was
 // used live comes from the gateways (billing/usage.ts), not from here.
 import { billingConfig as config } from './billingConfig';
+import type { CustomPlan, Plan, PlanChange, Trials } from './plans';
 
 // ── Shapes ────────────────────────────────────────────────────────────────
 // payment-service (ddc-node cluster/payment-service, openapi.yaml). Money is
@@ -29,6 +30,22 @@ export interface Account {
   auto_topup: AutoTopup | null;
   spend_alert_cents: number | null;
   plan: string;
+  /** The plan fee's state: past_due while Stripe retries a failed fee. */
+  plan_status?: 'active' | 'past_due' | 'canceled';
+  /** Set with next_plan when a move at the period's end is scheduled. */
+  plan_ends_at?: string;
+  next_plan?: string;
+  /**
+   * The plan in force at the version the account is on. A retired or private
+   * (Custom) plan is not on /v1/plans, so this is where its name and terms come from.
+   */
+  plan_terms?: Plan;
+  /**
+   * The plan's fee is a card subscription: a dearer plan moves it, the
+   * difference charged to that card. False on a free plan and on one the
+   * cluster set (no card): a paid plan from there goes through Checkout.
+   */
+  plan_paid_by_card?: boolean;
   /**
    * The active on-chain deposit, read live; omitted when the chain read fails.
    * `usd_*` is what is left of the service's top-ups at the price paid;
@@ -74,6 +91,8 @@ export interface Payment {
   /** Set only by the top-up call while Stripe Checkout is open. */
   checkout_url: string | null;
   failure?: string | null;
+  /** A credit's reason (trial_signup, trial_card, included, …) or the plan id a plan_fee paid; null for top-ups. */
+  reason?: string | null;
   created_at: string;
 }
 
@@ -124,17 +143,22 @@ export interface Prices {
 export const balanceUsd = (acc: Account): number | null =>
   acc.balance ? (acc.balance.usd_micros != null ? acc.balance.usd_micros / 1e6 : acc.balance.usd_cents / 100) : null;
 
+/** The `?type` filter of /transactions: a top-up filter leaves the plan rows out. */
 export type TransactionType = 'topup' | 'charge';
 
 /**
  * One line of GET /v1/accounts/{pk}/transactions, newest first. A top-up is a
  * payment that succeeded; a charge is one balance reading in which the chain
- * took something from the deposit. `usd_cents` is positive for both: `type`
- * says the direction. A charge's `usd_cents` comes off the service's top-ups at
- * the price paid, its `direct_planck` off CERE deposited directly.
+ * took something from the deposit. A plan fee is a paid plan's fee, paid by
+ * card (the balance is unchanged); a plan credit is that plan's included use,
+ * credited to the balance; a credit is any other credit to the balance (a
+ * trial, or one the cluster gave), with why in `reason`. `usd_cents` is
+ * positive for every type: `type` says
+ * the direction. A charge's `usd_cents` comes off the service's top-ups at the
+ * price paid, its `direct_planck` off CERE deposited directly.
  */
 export interface Transaction {
-  type: TransactionType;
+  type: TransactionType | 'plan_fee' | 'plan_credit' | 'credit';
   at: string;
   usd_cents: number;
   /** Exact amount in micro-dollars; absent on an older service (fall back to `usd_cents`). */
@@ -143,12 +167,16 @@ export interface Transaction {
   direct_planck?: string;
   /** Charge only: where the period the charge covers starts (`at` is where it ends). */
   period_start?: string;
-  /** Top-up only. */
+  /** Not on a charge. */
   payment_id?: string;
-  /** Top-up only, while the paying card is still the saved one. */
+  /** Not on a charge; while the paying card is still the saved one. */
   card_last4?: string;
-  /** Top-up only: the payment's status. */
+  /** Not on a charge: the payment's status. */
   status?: string;
+  /** Plan fee only: the plan it paid for. */
+  plan?: string;
+  /** Credit only: why it was given (`trial_signup`, `trial_card`, or the cluster's reason). */
+  reason?: string;
 }
 
 export interface TransactionPage {
@@ -406,6 +434,25 @@ export function paymentApi(auth: BillingAuth | null, base = config.paymentUrl) {
         auth,
       ),
     disableAutoTopUp: (a: string) => call<Account>(acct(a), { method: 'PATCH', ...json({ auto_topup: null }) }, auth),
+    /**
+     * The public plans, cheapest first, the plans agreed one to one with a
+     * "Talk to us" address, and the credits to try. No token: the catalogue is public.
+     */
+    plans: () =>
+      call<{ plans: Plan[]; custom?: CustomPlan[]; trials?: Trials }>(`${base}/v1/plans`).then((r) => ({
+        plans: r.plans,
+        custom: r.custom ?? [],
+        trials: r.trials ?? { signup_cents: 0, card_cents: 0 },
+      })),
+    /**
+     * Move to `plan`. A paid plan from a free one answers with a `checkout_url`
+     * for its first fee (the plan starts once paid); a free plan from a paid one
+     * is scheduled for the period's end (`next_plan`, `next_at`); choosing the
+     * plan the account is on takes a scheduled move back. The key is the caller's,
+     * held across retries.
+     */
+    changePlan: (a: string, plan: string, idempotencyKey: string) =>
+      call<PlanChange>(`${acct(a)}/plan`, { method: 'PUT', ...json({ plan }, idempotencyKey) }, auth),
   };
 }
 

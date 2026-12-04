@@ -1,10 +1,18 @@
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 
 import { usd, usdExact, usdBalance, money, signedMoney, monthLabel, brandName, runway } from './format';
 import { paymentStatus, topupNote, transactionRow, transactionsToCsv } from './model';
 import type { Account, Payment, Transaction } from './api';
 import { ApiError, balanceUsd, isUnconfirmed, paymentApi, toCents, type BillingAuth, type CardSummary } from './api';
-import { cardReturnStatus, cardSignature, topUpProgress, topUpBanner, topUpAdding } from './checkout';
+import {
+  cardReturnStatus,
+  cardSignature,
+  readPlanCheckout,
+  savePlanCheckout,
+  topUpProgress,
+  topUpBanner,
+  topUpAdding,
+} from './checkout';
 import { shouldRegister } from './register';
 import { resourceState } from './resourceState';
 
@@ -144,11 +152,89 @@ describe('transactions (board dv_13_bill)', () => {
     expect(transactionRow({ ...charge, usd_micros: undefined }).amount).toBe('−$0.42');
   });
 
+  const fee: Transaction = {
+    type: 'plan_fee',
+    at: '2026-12-01T00:00:00Z',
+    usd_cents: 5000,
+    usd_micros: 50_000_000,
+    payment_id: 'f1',
+    card_last4: '4242',
+    status: 'succeeded',
+    plan: 'pro',
+  };
+  const included: Transaction = {
+    type: 'plan_credit',
+    at: '2026-12-01T00:00:05Z',
+    usd_cents: 2000,
+    usd_micros: 20_000_000,
+    payment_id: 'c1',
+    status: 'succeeded',
+  };
+
+  it('a plan fee: paid by card, never from the balance; a plan credit: money in', () => {
+    expect(transactionRow(fee, 0, (id) => (id === 'pro' ? 'Pro' : id))).toEqual({
+      key: 'f1',
+      when: 'Dec 1, 00:00',
+      label: 'Plan fee',
+      tone: 'neutral',
+      amount: '−$50.00',
+      credit: false,
+      details: 'Pro plan · paid by card •••• 4242, not from your balance',
+    });
+    expect(transactionRow({ ...fee, card_last4: undefined, plan: 'team' }).details).toBe(
+      'Team plan · paid by card, not from your balance',
+    );
+    expect(transactionRow(included)).toEqual({
+      key: 'c1',
+      when: 'Dec 1, 00:00',
+      label: 'Plan credit',
+      tone: 'success',
+      amount: '+$20.00',
+      credit: true,
+      details: 'Included use, added to your balance',
+    });
+  });
+
+  const trial: Transaction = {
+    type: 'credit',
+    at: '2026-12-01T00:00:09Z',
+    usd_cents: 500,
+    usd_micros: 5_000_000,
+    payment_id: 't1',
+    status: 'succeeded',
+    reason: 'trial_signup',
+  };
+
+  it("a credit (a trial, the cluster's): money in, never a charge", () => {
+    expect(transactionRow(trial)).toEqual({
+      key: 't1',
+      when: 'Dec 1, 00:00',
+      label: 'Credit',
+      tone: 'success',
+      amount: '+$5.00',
+      credit: true,
+      details: 'Sign-up credit, added to your balance',
+    });
+    expect(transactionRow({ ...trial, reason: 'trial_card' }).details).toBe(
+      'Credit for adding a card, added to your balance',
+    );
+    expect(transactionRow({ ...trial, reason: 'goodwill' }).details).toBe(
+      'Credit from the cluster, added to your balance',
+    );
+  });
+
+  it('CSV: a plan fee is negative and names its plan, a plan credit and a credit are positive', () => {
+    const csv = transactionsToCsv([fee, included, trial]).split('\n');
+    expect(csv[1]).toBe('2026-12-01T00:00:00Z,Plan fee,-50.00,,4242,succeeded,f1,pro');
+    expect(csv[2]).toBe('2026-12-01T00:00:05Z,Plan credit,20.00,,,succeeded,c1,');
+    expect(csv[3]).toBe('2026-12-01T00:00:09Z,Credit,5.00,,,succeeded,t1,');
+  });
+
   it('CSV: signed dollars, a charge negative, quoted when needed', () => {
     const csv = transactionsToCsv([topup, { ...charge, direct_planck: '10000000000' }]).split('\n');
-    expect(csv[0]).toBe('Date (UTC),Type,Amount (USD),CERE deposited directly,Card,Status,Payment ID');
-    expect(csv[1]).toBe('2026-12-01T09:12:00Z,Top-up,10.00,,4242,succeeded,p1');
-    expect(csv[2]).toBe('2026-12-02T11:40:00Z,Charge,-0.42,-1,,,');
+    expect(csv[0]).toBe('Date (UTC),Type,Amount (USD),CERE deposited directly,Card,Status,Payment ID,Plan');
+    expect(csv[1]).toBe('2026-12-01T09:12:00Z,Top-up,10.00,,4242,succeeded,p1,');
+    expect(csv[2]).toBe('2026-12-02T11:40:00Z,Charge,-0.42,-1,,,,');
     expect(transactionsToCsv([{ ...charge, usd_cents: 0, usd_micros: 314 }]).split('\n')[1]).toContain(
       'Charge,-0.000314',
     );
@@ -339,6 +425,16 @@ describe('payment-service client', () => {
     await expect(paymentApi(auth(), BASE).prices()).rejects.toMatchObject({ status: 503 });
   });
 
+  it('plans: public and "Talk to us" plans, no token; an older service without custom has none', async () => {
+    const custom = [{ id: 'custom', name: 'Custom', contact: 'team@example.com' }];
+    const trials = { signup_cents: 100, card_cents: 2000 };
+    respond([200, { plans: [], custom, trials }]);
+    expect(await paymentApi(auth(), BASE).plans()).toEqual({ plans: [], custom, trials });
+    expect(seen[0]).toMatchObject({ url: `${BASE}/v1/plans`, auth: null });
+    respond([200, { plans: [] }]);
+    expect(await paymentApi(auth(), BASE).plans()).toMatchObject({ custom: [] });
+  });
+
   it('pages payments by the opaque cursor until it is null, and stops at the cap', async () => {
     respond(
       [200, { payments: [pay({ id: 'a' }), pay({ id: 'b' })], next_cursor: 'c/1+' }],
@@ -516,5 +612,35 @@ describe('resourceState', () => {
   it('idle after load is settled; no account is never settled', () => {
     expect(resourceState(false, true, 'a|', 'a|')).toEqual({ settled: true, loading: false });
     expect(resourceState(false, false, 'null|', 'null|').settled).toBe(false);
+  });
+});
+
+describe('plan checkout mark', () => {
+  // A plain node environment has no sessionStorage: a small one for this test.
+  const store = new Map<string, string>();
+  const g = globalThis as { sessionStorage?: unknown };
+  const before = g.sessionStorage;
+  beforeEach(() => {
+    store.clear();
+    g.sessionStorage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+      removeItem: (k: string) => void store.delete(k),
+    };
+  });
+  afterEach(() => {
+    g.sessionStorage = before;
+  });
+
+  it('keeps the plan’s id and name, and is read once', () => {
+    savePlanCheckout({ id: 'pro', name: 'Pro' });
+    expect(readPlanCheckout()).toEqual({ id: 'pro', name: 'Pro' });
+    expect(readPlanCheckout()).toBeNull();
+  });
+  it('an old or broken mark reads as none', () => {
+    store.set('dc-billing:checkout-plan', 'Pro');
+    expect(readPlanCheckout()).toBeNull();
+    store.set('dc-billing:checkout-plan', '{"name":"Pro"}');
+    expect(readPlanCheckout()).toBeNull();
   });
 });

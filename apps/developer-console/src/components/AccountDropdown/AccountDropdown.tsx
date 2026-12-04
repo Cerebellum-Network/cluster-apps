@@ -6,7 +6,8 @@ import { Dropdown, AvatarIcon, Box, Stack, Truncate, Button, Typography } from '
 
 import { useAccountStore } from '~/hooks';
 import { useSession } from '~/wallet/session';
-import { useBalance } from '~/billing/useBilling';
+import { useBalance, usePlans, useProfile } from '~/billing/useBilling';
+import { accountPlan } from '~/billing/plans';
 import { money } from '~/billing/format';
 import { elementsRendered } from '../ApplicationTour';
 
@@ -27,6 +28,10 @@ const AccountDropdown = () => {
   const account = useAccountStore();
   const session = useSession();
   const balance = useBalance();
+  const profile = useProfile();
+  const plans = usePlans();
+  const planId = profile.data?.plan;
+  const planName = planId ? (accountPlan(profile.data, plans.data)?.name ?? planId) : null;
   const [open, setOpen] = useState(false);
 
   useEffect(() => {
@@ -88,6 +93,23 @@ const AccountDropdown = () => {
             Add CERE directly
           </Button>
         </Stack>
+
+        {/* Plan, with Change plan (mockup board 13): opens the dialog on Billing. */}
+        {planName && (
+          <Stack spacing={1} padding={1.5} border={(theme) => `1px solid ${theme.palette.divider}`} borderRadius={2}>
+            <Row label="Plan" value={planName} />
+            <Button
+              component={NavLink}
+              variant="outlined"
+              color="secondary"
+              fullWidth
+              to="/billing?plan=1"
+              onClick={handleClose}
+            >
+              Change plan
+            </Button>
+          </Stack>
+        )}
 
         {/* Links */}
         <Button component={NavLink} variant="outlined" color="secondary" fullWidth to="/billing" onClick={handleClose}>

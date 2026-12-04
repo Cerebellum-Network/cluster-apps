@@ -2,13 +2,21 @@ import { Box, Typography, Stack, Button, IconButton, Alert } from '@cluster-apps
 import { Dialog, DialogTitle, DialogContent } from '@mui/material';
 import { Close } from '@mui/icons-material';
 import { observer } from 'mobx-react-lite';
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 
 import { useAccount } from '~/hooks';
-import { PageHeader, Section, ComingSoon } from '~/components';
+import { PageHeader, Section } from '~/components';
 import { text } from '~/theme/tokens';
-import { useStatements, useProfile, usePayments, usePrices, useEnsureRegistered } from '~/billing/useBilling';
+import {
+  useStatements,
+  useProfile,
+  usePayments,
+  usePrices,
+  useEnsureRegistered,
+  usePlans,
+  notifyProfileChanged,
+} from '~/billing/useBilling';
 import { money, num, usdExact, brandName, runway } from '~/billing/format';
 import { balanceUsd, normalizeAccount, newIdempotencyKey, toCents } from '~/billing/api';
 import { cereOf } from '~/billing/model';
@@ -16,6 +24,11 @@ import {
   cardReturnStatus,
   readCardBefore,
   readCheckoutAmount,
+  readPlanCheckout,
+  PLAN_POLL_MS,
+  PLAN_GIVE_UP_MS,
+  PLAN_CONFIRM_GIVE_UP_MS,
+  type PlanMark,
   topUpProgress,
   TOPUP_POLL_MS,
   TOPUP_GIVE_UP_MS,
@@ -24,12 +37,14 @@ import {
   topUpAdding,
   topUpBanner,
 } from '~/billing/checkout';
+import { accountPlan, planNamer, planState } from '~/billing/plans';
 import { isBillingConfigured } from '~/billing/billingConfig';
 import { ComputeProvider } from '~/compute/ComputeProvider';
 import { BillingPayments } from './BillingPayments';
 import { BillingMonths } from './BillingMonths';
 import { BillingTransactions } from './BillingTransactions';
 import { ReplaceCardDialog } from './ReplaceCardDialog';
+import { ChangePlanDialog } from './ChangePlanDialog';
 
 /**
  * Billing — one page (mockup board dv_13_bill): balance, plan and payment method
@@ -45,10 +60,17 @@ const Billing = () => {
   const profile = useProfile();
   const payments = usePayments();
   const prices = usePrices();
+  const plans = usePlans();
+  const ownTerms = profile.data?.plan_terms ?? null;
+  const nameOf = useMemo(() => planNamer(plans.data, plans.custom, ownTerms), [plans.data, plans.custom, ownTerms]);
   // Register the account on first visit so a top-up doesn't fail with
   // not_registered (#190 follow-up); the account reads again once it is registered.
-  useEnsureRegistered(profile);
+  const registration = useEnsureRegistered(profile);
   const [addOpen, setAddOpen] = useState(false);
+  const [planOpen, setPlanOpen] = useState(false);
+  // `?plan=<id>` (the sign-in page's Choose): Change plan opens on that plan's confirm step.
+  const [initialPlan, setInitialPlan] = useState<string | null>(null);
+  const [planNote, setPlanNote] = useState<string | null>(null);
 
   // The account menu and the low-balance alert deep-link to `/billing?add=1` to
   // open the Add funds dialog directly (#190 review: one dialog, opened from
@@ -56,7 +78,21 @@ const Billing = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   useEffect(() => {
     if (searchParams.get('add') === '1') setAddOpen(true);
+    // The plan badge, the account menu and the Inference plan line open Change plan (?plan=1).
+    const plan = searchParams.get('plan');
+    if (plan) {
+      setPlanOpen(true);
+      setInitialPlan(plan === '1' ? null : plan);
+    }
   }, [searchParams]);
+  const closePlan = () => {
+    setPlanOpen(false);
+    setInitialPlan(null);
+    if (searchParams.has('plan')) {
+      searchParams.delete('plan');
+      setSearchParams(searchParams, { replace: true });
+    }
+  };
   const closeAdd = () => {
     setAddOpen(false);
     if (searchParams.has('add')) {
@@ -66,7 +102,9 @@ const Billing = () => {
   };
 
   const reloadPayments = () => {
-    profile.reload();
+    // Every profile on screen, not only this page's: the header's plan badge
+    // follows a plan that starts once its fee is paid.
+    notifyProfileChanged();
     payments.reload();
   };
 
@@ -134,6 +172,13 @@ const Billing = () => {
   // the Add funds dialog closed, so the page — not the dialog, which is
   // unmounted — shows the confirmation and polls the reload while the webhook
   // lands (#190 review).
+  // A plan the page waits for: back from its first fee (Checkout), or a move
+  // up whose payment the developer is confirming with their bank in another
+  // tab. It starts once Stripe reports it paid, so the account is read until
+  // it is on the plan (every 3 s, and when the tab comes back into view).
+  const [planWait, setPlanWait] = useState<(PlanMark & { via: 'checkout' | 'bank'; phase: 'waiting' | 'slow' }) | null>(
+    null,
+  );
   // Back from Replace card: the card on file before Stripe (see checkout.ts), until dismissed.
   const [cardReturn, setCardReturn] = useState<{ before: string | null } | null>(null);
   const [pollDone, setPollDone] = useState(false);
@@ -143,8 +188,10 @@ const Billing = () => {
     const result = q.get('checkout');
     if (!result) return;
     if (result === 'card') setCardReturn({ before: readCardBefore() });
-    const paid = result === 'card' ? null : readCheckoutAmount();
-    if (result === 'success') startTopUp(paid != null ? toCents(paid) : 0, null);
+    const planMark = result === 'success' ? readPlanCheckout() : null;
+    const paid = result === 'card' || planMark ? null : readCheckoutAmount();
+    if (planMark) setPlanWait({ ...planMark, via: 'checkout', phase: 'waiting' });
+    else if (result === 'success') startTopUp(paid != null ? toCents(paid) : 0, null);
     q.delete('checkout');
     const rest = q.toString();
     window.history.replaceState(null, '', window.location.pathname + (rest ? `?${rest}` : '') + window.location.hash);
@@ -161,6 +208,33 @@ const Billing = () => {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const onPlan = !!planWait && profile.data?.plan === planWait.id;
+  const waitingFor = planWait && !onPlan && planWait.phase === 'waiting' ? planWait : null;
+  useEffect(() => {
+    if (!waitingFor) return;
+    const t = setInterval(notifyProfileChanged, PLAN_POLL_MS);
+    const stop = setTimeout(
+      () => {
+        clearInterval(t);
+        setPlanWait((w) => (w && w.id === waitingFor.id ? { ...w, phase: 'slow' } : w));
+      },
+      waitingFor.via === 'bank' ? PLAN_CONFIRM_GIVE_UP_MS : PLAN_GIVE_UP_MS,
+    );
+    return () => {
+      clearInterval(t);
+      clearTimeout(stop);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [waitingFor?.id, waitingFor?.via]);
+  // Back to this tab (from Stripe's page): read the account at once.
+  const watching = !!planWait && !onPlan;
+  useEffect(() => {
+    if (!watching) return;
+    const onFocus = () => notifyProfileChanged();
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [watching]);
 
   // In a build a missing endpoint stays undefined (no silent devnet fallback).
   if (!isBillingConfigured()) {
@@ -192,6 +266,7 @@ const Billing = () => {
       : null;
 
   const card = profile.data?.card ?? null;
+  const plan = planState(profile.data ?? null, plans.data, card, new Date());
   // The new card shows only once the PSP webhook lands: "saving" until the profile has it.
   const cardStatus = cardReturn && cardReturnStatus(cardReturn.before, profile.data ? card : undefined, pollDone);
   const auto = card ? (profile.data?.auto_topup ?? null) : null;
@@ -222,6 +297,7 @@ const Billing = () => {
         </Typography>
       )}
 
+      {registration.refused && <Alert severity="warning">{registration.refused}</Alert>}
       {cardStatus === 'saving' && <Alert severity="info">Card saved, updating…</Alert>}
       {cardStatus === 'updated' && (
         <Alert severity="success" onClose={() => setCardReturn(null)}>
@@ -231,6 +307,28 @@ const Billing = () => {
       {cardStatus === 'slow' && (
         <Alert severity="warning" onClose={() => setCardReturn(null)}>
           We’re still saving your card. Refresh in a minute.
+        </Alert>
+      )}
+
+      {planWait && (
+        <Alert
+          severity={onPlan ? 'success' : planWait.phase === 'slow' ? 'warning' : 'info'}
+          onClose={() => setPlanWait(null)}
+        >
+          {onPlan
+            ? `You are on ${planWait.name}.${(accountPlan(profile.data, plans.data)?.included_cents ?? 0) > 0 ? ' Its included use reaches your balance in a minute or two.' : ''}`
+            : planWait.via === 'bank'
+              ? planWait.phase === 'slow'
+                ? `Your plan moves to ${planWait.name} once your bank confirms the payment on Stripe’s page. Until then it stays as it is; refresh this page once you have confirmed.`
+                : `Confirm the payment with your bank on Stripe’s page. Your plan moves to ${planWait.name} once it is paid.`
+              : planWait.phase === 'slow'
+                ? `${planWait.name} fee paid. Stripe hasn’t told us yet; refresh this page in a minute.`
+                : `${planWait.name} fee paid. Your plan changes in a moment.`}
+        </Alert>
+      )}
+      {planNote && (
+        <Alert severity="success" onClose={() => setPlanNote(null)}>
+          {planNote}
         </Alert>
       )}
 
@@ -270,13 +368,39 @@ const Billing = () => {
             {runwayText && <Typography sx={text.secondary}>{autoStatus}</Typography>}
           </Stack>
         </Section>
-        <Section title="Plan" actions={<ComingSoon />} fill>
-          <Typography sx={text.value}>Pay as you go</Typography>
-          <Box sx={{ marginTop: 'auto', paddingTop: '16px' }}>
-            <Button variant="outlined" color="secondary" size="small" disabled>
+        <Section title="Plan" fill>
+          <Typography sx={text.value}>{plan ? plan.name : profile.loading ? 'Loading…' : '—'}</Typography>
+          {plan?.fee && <Typography sx={{ ...text.secondary, marginTop: '4px' }}>{plan.fee}</Typography>}
+          {plan?.detail && (
+            <Typography
+              sx={{ ...text.secondary, marginTop: '4px', color: plan.tone === 'warning' ? 'warning.main' : undefined }}
+            >
+              {plan.detail}
+            </Typography>
+          )}
+          <Stack direction="row" spacing={1.5} sx={{ marginTop: 'auto', paddingTop: '16px' }}>
+            <Button
+              variant="outlined"
+              color="secondary"
+              size="small"
+              disabled={!pubkey || !profile.data}
+              onClick={() => setPlanOpen(true)}
+            >
               Change plan
             </Button>
-          </Box>
+            {/* The fee failed: replacing the card is what the developer can do. */}
+            {plan?.replaceCard && (
+              <Button
+                variant="outlined"
+                color="warning"
+                size="small"
+                disabled={!pubkey}
+                onClick={() => setCardOpen(true)}
+              >
+                Replace card
+              </Button>
+            )}
+          </Stack>
         </Section>
         <Section title="Payment method" fill>
           <Typography sx={text.value}>
@@ -334,15 +458,39 @@ const Billing = () => {
         </DialogContent>
       </Dialog>
 
+      {pubkey && (
+        <ChangePlanDialog
+          open={planOpen && !!profile.data}
+          account={pubkey}
+          profile={profile.data ?? null}
+          plans={plans.data}
+          plansError={plans.error}
+          onRetryPlans={plans.reload}
+          custom={plans.custom}
+          trials={plans.trials}
+          initialPlan={initialPlan}
+          onClose={closePlan}
+          onChanged={(msg) => {
+            closePlan();
+            setPlanNote(msg);
+            notifyProfileChanged();
+          }}
+          onConfirming={(p) => {
+            closePlan();
+            setPlanWait({ ...p, via: 'bank', phase: 'waiting' });
+          }}
+        />
+      )}
+
       {pubkey && <ReplaceCardDialog open={cardOpen} account={pubkey} card={card} onClose={() => setCardOpen(false)} />}
 
       {/* The months: Used (live, from the gateways), Charged and Top-ups (statements). */}
       <ComputeProvider>
-        <BillingMonths statements={statements} payments={payments.data} prices={prices} />
+        <BillingMonths statements={statements} payments={payments.data} prices={prices} nameOf={nameOf} />
       </ComputeProvider>
 
       {/* Transactions: top-ups and charges, from payment-service's /transactions. */}
-      <BillingTransactions reloadSignal={txReload} />
+      <BillingTransactions reloadSignal={txReload} nameOf={nameOf} />
     </Stack>
   );
 };
