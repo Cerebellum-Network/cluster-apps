@@ -28,7 +28,7 @@ export const advancedStory = (framework: string | undefined) =>
     'Engine arguments are the options the engine itself takes, such as its memory or batching limits.',
     framework
       ? `They go in inference.${framework} as JSON, merged with the settings above, and are applied when the model reloads.`
-      : 'They go in the engine’s block of the JSON, merged with the settings above, and are applied when the model reloads.',
+      : 'They go in inference.vllm as JSON (the engine is not known yet, and vllm is the only block accepted then), merged with the settings above, and are applied when the model reloads.',
     'Type a name between quotes to see suggestions with their description and default. Unknown names and wrong value types are caught before you apply.',
   ].join(' ');
 

@@ -5,7 +5,7 @@ import type { SessionInfo } from '~/api/types';
 import { config } from '~/config';
 
 import { normalizeSession } from './role';
-import { clearAllOperatorStored, clearStored, loadStored, saveStored } from './storage';
+import { clearAllOperatorStored, clearStored, loadStored, saveStoredFor } from './storage';
 
 /**
  * The console is signed in when it holds a console-backend session the backend
@@ -48,6 +48,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const drop = useCallback(() => {
     tokenRef.current = null;
     clearStored();
+    // The operator tokens were the ended session's wallet's: the next wallet must not inherit them.
+    clearAllOperatorStored();
     setInfo(null);
   }, []);
 
@@ -85,13 +87,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       api,
       adopt: (s) => {
         tokenRef.current = s.session ?? null;
-        if (s.session) saveStored({ token: s.session, account: s.account, expiresAt: s.expires_at });
+        if (s.session) saveStoredFor({ token: s.session, account: s.account, expiresAt: s.expires_at });
         setError(null);
         setInfo({ ...normalizeSession(s), session: undefined });
       },
       signOut: () => {
         drop();
-        clearAllOperatorStored();
         setError(null);
       },
     }),
