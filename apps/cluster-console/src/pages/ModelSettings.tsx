@@ -145,7 +145,7 @@ function Editor({
 
   const values = useMemo<FieldValues>(
     () => ({ ...(running ?? fieldsFromOverrides(null, defs)), ...fieldEdits }),
-    [running, fieldEdits],
+    [running, fieldEdits, defs],
   );
   const fieldErrors = validateFields(fieldEdits, defs);
   const adv = parseAdvanced(advanced, defs);
