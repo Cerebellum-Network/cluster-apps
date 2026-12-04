@@ -1,4 +1,4 @@
-import type { ConsoleApi } from './client';
+import { ApiError, type ConsoleApi } from './client';
 import { buildDelegationMessage, generateSessionKey, signProof, toHex } from './delegation';
 import type { Operator } from './operators';
 import type { SessionInfo } from './types';
@@ -126,6 +126,9 @@ export async function signOperator(
   return d.verify.get(0)!();
 }
 
+/** The backend refused the wallet because it has no role in this cluster. */
+export const isNoRole = (e: unknown): boolean => e instanceof ApiError && e.code === 'no_role';
+
 /** Wallet error codes that mean "the wallet needs one more click from the page" to sign. */
 const NEEDS_CLICK = new Set(['gesture-required', 'popup-blocked']);
 
@@ -160,7 +163,19 @@ export function isCancelled(e: unknown): boolean {
   return code === 'popup-closed' || code === 'user-cancelled';
 }
 
-/** The banner text for a failed attempt: null for a cancelled wallet window. */
-export function failureOf(e: unknown, describe: (e: unknown) => string): string | null {
-  return isCancelled(e) ? null : (walletMessage(e) ?? describe(e));
+/**
+ * What the sign-in page shows after a failed attempt with `publicKeyHex`'s
+ * wallet: the banner text (null for a cancelled wallet window) and, for a
+ * wallet with no role, the full key to send to the cluster manager.
+ */
+export function failureOf(
+  e: unknown,
+  publicKeyHex: string | null,
+  describe: (e: unknown) => string,
+): { error: string | null; deniedKey: string | null } {
+  if (isCancelled(e)) return { error: null, deniedKey: null };
+  return {
+    error: walletMessage(e) ?? describe(e),
+    deniedKey: publicKeyHex && isNoRole(e) ? normalizeKey(publicKeyHex) : null,
+  };
 }

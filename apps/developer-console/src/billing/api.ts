@@ -1,59 +1,10 @@
-// Billing data layer: reconciliation-service (bills, read without auth) and
-// payment-service (account, payments, top-ups, card), read as the connected
-// wallet with its delegation token. The recon shapes are the billing-console
-// prototype's; the payment-service shapes follow ddc-node's
-// cluster/payment-service/openapi.yaml. The console stays on the Cere
-// (DDC-billing) side only — it does NOT call the Manykind orchestrator's
-// /api/v1/usage; usage comes from recon.
+// Billing data layer: payment-service (account, balance, statements,
+// payments, top-ups, card), read as the connected wallet with its delegation
+// token, following ddc-node's cluster/payment-service/openapi.yaml. What was
+// used live comes from the gateways (billing/usage.ts), not from here.
 import { billingConfig as config } from './billingConfig';
 
 // ── Shapes ────────────────────────────────────────────────────────────────
-// reconciliation-service GET /v1/accounts/:pubkey/bills — money as decimal strings.
-export interface MonthBill {
-  month: string;
-  status: 'estimated' | 'settled';
-  eras: number;
-  lines: { compute_usd: string; storage_usd: string; transfer_usd: string; put_usd: string; get_usd: string };
-  usage: {
-    stored_byte_months: string;
-    transferred_bytes: string;
-    put_requests: string;
-    get_requests: string;
-    cpu_units: string;
-    ram_units: string;
-    gpu_units: string;
-  };
-  total_usd: string;
-}
-
-export interface Bills {
-  account: string;
-  as_of: string;
-  current_month: {
-    month: string;
-    month_to_date_usd: string;
-    forecast_usd: string | null;
-    days_covered: number;
-    days_in_month: number;
-  };
-  months: MonthBill[];
-  days: { date: string; total_usd: string }[];
-  /** The cluster's current on-chain prices in USD; null until recon has read them. */
-  rates: Rates | null;
-}
-
-export interface Rates {
-  cluster_id: string;
-  read_at: string;
-  cpu_usd_per_unit: string;
-  ram_usd_per_unit: string;
-  gpu_usd_per_unit: string;
-  storage_usd_per_mib_month: string;
-  transfer_usd_per_mib: string;
-  put_usd_per_request: string;
-  get_usd_per_request: string;
-}
-
 // payment-service (ddc-node cluster/payment-service, openapi.yaml). Money is
 // integer cents; the service never sends floats.
 export type CardSummary = {
@@ -78,9 +29,14 @@ export interface Account {
   auto_topup: AutoTopup | null;
   spend_alert_cents: number | null;
   plan: string;
-  /** The active on-chain deposit, read live; omitted when the chain read fails. */
-  balance?: { cere_planck: string; usd_cents: number; usd_micros?: number };
-  month_so_far_cents?: number;
+  /**
+   * The active on-chain deposit, read live; omitted when the chain read fails.
+   * `usd_*` is what is left of the service's top-ups at the price paid;
+   * `direct_planck` is CERE put on the deposit any other way.
+   */
+  balance?: { cere_planck: string; usd_cents: number; usd_micros?: number; direct_planck?: string };
+  /** What one top-up (auto top-up included) may take; the service refuses others with invalid_amount. */
+  topup_limits?: { min_cents: number; max_cents: number };
   attention: string[];
 }
 
@@ -122,6 +78,84 @@ export interface Payment {
 }
 
 // ── Transport ─────────────────────────────────────────────────────────────
+/**
+ * One month of the account's money, as the service built it from its balance
+ * snapshots (GET /v1/accounts/{pk}/statements, newest first). A charge is what
+ * the chain took from the balance; it moves once a charge period, with the
+ * balance. `estimate` is the open month's only.
+ */
+export interface Statement {
+  /** YYYY-MM. */
+  month: string;
+  status: 'open' | 'closing' | 'final';
+  totals: {
+    payments_in_cents?: number;
+    payments_in_micros?: number;
+    credits_in_cents?: number;
+    cere_deposited_planck?: string;
+    charges_cere_planck?: string;
+    charges_usd_cents?: number;
+    charges_usd_micros?: number;
+    debt_usd_cents?: number;
+    closing_balance_cents?: number;
+  };
+  estimate: { month_total_cents: number; month_total_micros?: number; runway_days: number } | null;
+  csv_url: string | null;
+}
+
+/**
+ * GET /v1/prices: the cluster's unit prices from the chain
+ * (DdcClusters.ClustersGovParams), in USD as exact decimal strings, per
+ * compute unit: one CPU-second, one GiB-second of RAM, one GPU unit (one
+ * H100-second) — the units DAC charges. Public; the service caches a minute.
+ */
+export interface Prices {
+  cluster_id: string;
+  read_at: string;
+  cpu_usd_per_unit: string;
+  ram_usd_per_unit: string;
+  gpu_usd_per_unit: string;
+}
+
+/**
+ * The balance in dollars: what is left of the service's top-ups, in whole
+ * cents (`usd_cents`). null when the service couldn't read it from the chain.
+ */
+export const balanceUsd = (acc: Account): number | null =>
+  acc.balance ? (acc.balance.usd_micros != null ? acc.balance.usd_micros / 1e6 : acc.balance.usd_cents / 100) : null;
+
+export type TransactionType = 'topup' | 'charge';
+
+/**
+ * One line of GET /v1/accounts/{pk}/transactions, newest first. A top-up is a
+ * payment that succeeded; a charge is one balance reading in which the chain
+ * took something from the deposit. `usd_cents` is positive for both: `type`
+ * says the direction. A charge's `usd_cents` comes off the service's top-ups at
+ * the price paid, its `direct_planck` off CERE deposited directly.
+ */
+export interface Transaction {
+  type: TransactionType;
+  at: string;
+  usd_cents: number;
+  /** Exact amount in micro-dollars; absent on an older service (fall back to `usd_cents`). */
+  usd_micros?: number;
+  /** Charge only: CERE taken from the direct deposit, in planck. */
+  direct_planck?: string;
+  /** Charge only: where the period the charge covers starts (`at` is where it ends). */
+  period_start?: string;
+  /** Top-up only. */
+  payment_id?: string;
+  /** Top-up only, while the paying card is still the saved one. */
+  card_last4?: string;
+  /** Top-up only: the payment's status. */
+  status?: string;
+}
+
+export interface TransactionPage {
+  transactions: Transaction[];
+  next_cursor: string | null;
+}
+
 export class ApiError extends Error {
   readonly status: number;
   /** payment-service's stable error code (`card_declined`, `not_registered`, …); null when absent. */
@@ -192,7 +226,8 @@ async function call<T>(url: string, init?: RequestInit, auth?: BillingAuth | nul
   let res = await send(url, init, auth ? await token(() => auth.getToken()) : null);
   // A token that expired or was revoked between mint and use: re-mint once.
   // Safe to repeat — every call that creates something carries an Idempotency-Key.
-  if (res.status === 401 && auth) res = await send(url, init, await token(() => auth.refresh()));
+  if ((res.status === 401 || res.status === 403) && auth)
+    res = await send(url, init, await token(() => auth.refresh()));
   if (!res.ok) throw await readError(res);
   return res.json() as Promise<T>;
 }
@@ -207,26 +242,17 @@ const json = (body: unknown, idempotencyKey?: string): RequestInit => ({
 
 export const newIdempotencyKey = () => crypto.randomUUID();
 
-/** Recon and payment-service key accounts as lowercase hex, no 0x. */
+/** payment-service keys accounts as lowercase hex, no 0x. */
 export const normalizeAccount = (pk: string) => pk.trim().toLowerCase().replace(/^0x/, '');
 
 /** Dollars as typed (two decimals) to the integer cents payment-service takes. */
 export const toCents = (usd: number): number => Math.round(usd * 100);
 
-// ── reconciliation-service ────────────────────────────────────────────────
-export const recon = {
-  bills: (account: string) => call<Bills>(`${config.reconUrl}/v1/accounts/${account}/bills?months=12`),
-  agents: async (account: string): Promise<string[]> => {
-    const body = await call<{ entries: { agent_id: string }[] }>(
-      `${config.reconUrl}/v1/poll-targets?developer_pubkey=${account}&limit=1000`,
-    );
-    return [...new Set(body.entries.map((e) => e.agent_id))].sort();
-  },
-};
-
 // ── payment-service ───────────────────────────────────────────────────────
 /** How many payments the console reads at most (the service pages at PAYMENTS_PAGE_SIZE). */
 export const PAYMENTS_CAP = 500;
+/** How many transactions the CSV takes at most (the service keeps 12 months). */
+export const TRANSACTIONS_CAP = 5000;
 
 /**
  * payment-service, authorized as the connected wallet. Checkout's return URLs
@@ -266,7 +292,67 @@ export function paymentApi(auth: BillingAuth | null, base = config.paymentUrl) {
       const acc = await account(a);
       if (!acc) return null;
       if (!acc.balance) throw new ApiError(503, 'The balance is unavailable right now.', 'unavailable');
-      return acc.balance.usd_micros != null ? acc.balance.usd_micros / 1e6 : acc.balance.usd_cents / 100;
+      return balanceUsd(acc);
+    },
+    /**
+     * The cluster's unit prices. null when the service doesn't serve them yet
+     * (404 on the route); a 503 (not readable from the chain yet) is an error.
+     */
+    prices: async (): Promise<Prices | null> => {
+      try {
+        return await call<Prices>(`${base}/v1/prices`);
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 404) return null;
+        throw e;
+      }
+    },
+    /**
+     * The account's months, newest first; none for an account not registered
+     * yet; null when the service doesn't serve statements yet (404 on the
+     * route), so the page can say so instead of $0.
+     */
+    statements: async (a: string): Promise<Statement[] | null> => {
+      try {
+        return (await call<{ statements: Statement[] }>(`${acct(a)}/statements`, undefined, auth)).statements;
+      } catch (e) {
+        // An account not registered yet has no months; any other 404 is the route missing.
+        if (e instanceof ApiError && e.status === 404) return e.code === 'not_registered' ? [] : null;
+        throw e;
+      }
+    },
+    /**
+     * One page of top-ups and charges, newest first (50 a page; the service
+     * covers the last 12 months). `type` filters; `cursor` is the previous
+     * page's `next_cursor`. No page for an account not registered yet; null
+     * when the service doesn't serve transactions yet (404 on the route).
+     */
+    transactions: async (a: string, type?: TransactionType, cursor?: string): Promise<TransactionPage | null> => {
+      const q = new URLSearchParams();
+      if (type) q.set('type', type);
+      if (cursor) q.set('cursor', cursor);
+      const qs = q.toString();
+      try {
+        return await call<TransactionPage>(`${acct(a)}/transactions${qs ? `?${qs}` : ''}`, undefined, auth);
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 404)
+          return e.code === 'not_registered' ? { transactions: [], next_cursor: null } : null;
+        throw e;
+      }
+    },
+    /** Every page of top-ups and charges for `type`, newest first, up to `cap` (for the CSV). */
+    allTransactions: async (a: string, type?: TransactionType, cap = TRANSACTIONS_CAP): Promise<Transaction[]> => {
+      const out: Transaction[] = [];
+      let cursor: string | undefined;
+      do {
+        const page = await call<TransactionPage>(
+          `${acct(a)}/transactions?${new URLSearchParams({ ...(type ? { type } : {}), ...(cursor ? { cursor } : {}) })}`,
+          undefined,
+          auth,
+        );
+        out.push(...page.transactions);
+        cursor = page.transactions.length > 0 ? (page.next_cursor ?? undefined) : undefined;
+      } while (cursor && out.length < cap);
+      return out.slice(0, cap);
     },
     /** Payments and credits, newest first, up to `cap`. */
     payments: async (a: string, cap = PAYMENTS_CAP): Promise<Payment[]> => {

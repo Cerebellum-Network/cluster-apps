@@ -79,3 +79,41 @@ export function cardReturnStatus(
   }
   return pollDone ? 'slow' : 'saving';
 }
+
+// ── Top-up landing ───────────────────────────────────────────────────────────
+
+/** Poll every 5s, for up to 5 minutes: the CERE deposit takes 1-3 minutes to finalize. */
+export const TOPUP_POLL_MS = 5_000;
+export const TOPUP_GIVE_UP_MS = 5 * 60_000;
+export const TOPUP_ADDED_SHOW_MS = 8_000;
+
+/**
+ * A paid top-up waiting to reach the balance. `cents` is the amount paid (0 when
+ * unknown, then any rise counts); `base` is the balance (cents) when the wait
+ * began, null until first read.
+ */
+export interface PendingTopUp {
+  cents: number;
+  base: number | null;
+  phase: 'adding' | 'added' | 'slow';
+}
+
+/** The next state given a balance reading: fixes the base on first read, `added` once it has risen by the amount. */
+export function topUpProgress(t: PendingTopUp, balanceCents: number): PendingTopUp {
+  if (t.base == null) return { ...t, base: balanceCents };
+  if (t.phase === 'adding' || t.phase === 'slow') {
+    if (balanceCents >= t.base + Math.max(t.cents, 1)) return { ...t, phase: 'added' };
+  }
+  return t;
+}
+
+const amountOf = (cents: number): string => (cents > 0 ? `$${(cents / 100).toFixed(2)}` : '');
+
+export const topUpAdding = (cents: number): string => (cents > 0 ? `Adding ${amountOf(cents)}…` : 'Adding funds…');
+
+export function topUpBanner(t: PendingTopUp): string {
+  const a = amountOf(t.cents);
+  if (t.phase === 'added') return a ? `${a} added.` : 'Funds added.';
+  if (t.phase === 'slow') return `Still adding ${a || 'your funds'} — refresh in a few minutes.`;
+  return a ? `${a} paid — adding to your balance…` : 'Payment received — adding to your balance…';
+}
