@@ -89,13 +89,31 @@ export const plansApi = (api: PaymentApi) => ({
   unpin: (id: string, key: string) => api.post<{ accounts: number; at: string }>(`${plan(id)}/unpin`, {}, once(key)),
 });
 
+/** One model's capacity, requests at once (console backend, GET /capacity). */
+export interface CapacityModel {
+  /** The bare name, as the nodes serve it and a plan's cap names it. */
+  model: string;
+  /** The served instances, "bucket/name/version". */
+  ids: string[];
+  /** What the plans are checked against; null when not known. */
+  capacity: number | null;
+  /** "nodes": the ready nodes' ceilings now; "setting": the console backend's override. */
+  source: 'nodes' | 'setting';
+  /** The ready nodes' ceilings now; null when no ready node reports one. */
+  nodes: number | null;
+  /** False for a setting no node serves. */
+  served: boolean;
+}
+
 /**
  * The cluster's selling settings (console backend, GET /capacity): each
- * model's capacity as the manager sells it, and how far past it the plans
- * may sell. Config of the console backend, not read from the nodes.
+ * model's capacity (what its nodes serve, unless the manager overrides it),
+ * how far past capacity the plans may sell (models and disk), and the disk.
  */
 export interface CapacitySettings {
   overcommit_percent: number;
-  models: { model: string; capacity: number }[];
-  source: string;
+  models: CapacityModel[];
+  storage: { disk_bytes: number | null };
+  missing: { source: string; detail: string }[];
+  read_at: string;
 }

@@ -119,9 +119,9 @@ describe('draft and change', () => {
 
 describe('capacity', () => {
   const models = [
-    { model: 'glm-5.3', capacity: 64 },
-    { model: 'qwen3-32b-awq', capacity: 32 },
-    { model: 'remote', capacity: null },
+    { model: 'glm-5.3', ids: [], capacity: 64 },
+    { model: 'qwen3-32b-awq', ids: [], capacity: 32 },
+    { model: 'remote', ids: [], capacity: null },
   ];
 
   it('limit on a model: its own, a pattern, then "*"; never above the whole account\'s', () => {
@@ -161,7 +161,7 @@ describe('capacity', () => {
     const tight = capacityCheck([{ ...pro, accounts: 4 }], models, null, 150);
     // Both full at 4 accounts (glm: 16 left, 20 each; qwen: 0 left): the first one found says it.
     expect(tight.fits.pro).toEqual({ n: 0, by: 'glm-5.3' });
-    const qwenFirst = capacityCheck([pro], [{ model: 'qwen3-32b-awq', capacity: 20 }, models[0]], null, 150);
+    const qwenFirst = capacityCheck([pro], [{ model: 'qwen3-32b-awq', ids: [], capacity: 20 }, models[0]], null, 150);
     // qwen: 30 − 24 = 6 left, 12 each → 0 more; glm → 2 more.
     expect(qwenFirst.fits.pro).toEqual({ n: 0, by: 'qwen3-32b-awq' });
     expect(tight.models.find((m) => m.name === 'qwen3-32b-awq')?.over).toBe(false);
@@ -171,30 +171,70 @@ describe('capacity', () => {
 
 describe('capacityModels', () => {
   const nodes = [
-    { model: 'glm-5.3', ceiling: 48 },
-    { model: 'gemma4_31b', ceiling: null },
+    { model: 'glm-5.3', bucket: '1338', version: 'v1', ceiling: 32 },
+    { model: 'glm-5.3', bucket: '1338', version: 'v2', ceiling: 16 },
+    { model: 'gemma4_31b', bucket: '1338', version: 'v1', ceiling: null },
   ];
-  it("takes the cluster's settings, keeping what the nodes report beside them", () => {
+  it("takes the console backend's models as they are", () => {
+    const glm = {
+      model: 'glm-5.3',
+      ids: ['1338/glm-5.3/v1'],
+      capacity: 64,
+      source: 'setting' as const,
+      nodes: 48,
+      served: true,
+    };
     expect(
       capacityModels(nodes, {
         overcommit_percent: 150,
-        source: 'backend_config',
-        models: [
-          { model: 'glm-5.3', capacity: 64 },
-          { model: 'qwen3-8b', capacity: 16 },
-        ],
+        models: [glm],
+        storage: { disk_bytes: 1e12 },
+        missing: [],
+        read_at: '2026-12-04T10:00:00Z',
       }),
-    ).toEqual([
-      { model: 'gemma4_31b', capacity: null, observed: null },
-      { model: 'glm-5.3', capacity: 64, observed: 48 },
-      { model: 'qwen3-8b', capacity: 16, observed: null },
-    ]);
+    ).toEqual([glm]);
   });
-  it("without settings, the nodes' ceilings stand in", () => {
+  it("without /capacity, the nodes' ceilings by name, as the backend groups them", () => {
     expect(capacityModels(nodes, null)).toEqual([
-      { model: 'glm-5.3', capacity: 48, observed: 48 },
-      { model: 'gemma4_31b', capacity: null, observed: null },
+      { model: 'gemma4_31b', ids: ['1338/gemma4_31b/v1'], capacity: null, source: 'nodes', nodes: null, served: true },
+      {
+        model: 'glm-5.3',
+        ids: ['1338/glm-5.3/v1', '1338/glm-5.3/v2'],
+        capacity: 48,
+        source: 'nodes',
+        nodes: 48,
+        served: true,
+      },
     ]);
     expect(capacityModels(null, null)).toBeNull();
+  });
+});
+
+describe('a cap resolved as the gateway does', () => {
+  const caps = (models: Record<string, number>) => ({
+    inference: { models: Object.fromEntries(Object.entries(models).map(([k, n]) => [k, { maxInFlight: n }])) },
+  });
+  it('exact id, then exact name, then the longest pattern, "*" last', () => {
+    const l = caps({ '*': 1, 'glm*': 2, 'glm-5*': 3, 'glm-5.3': 4, '1338/glm-5.3/v1': 5 });
+    expect(limitFor(l, 'glm-5.3', ['1338/glm-5.3/v1'])).toBe(5);
+    expect(limitFor(l, 'glm-5.3', ['1338/glm-5.3/v2'])).toBe(4);
+    expect(limitFor(caps({ '*': 1, 'glm*': 2, 'glm-5*': 3 }), 'glm-5.3', [])).toBe(3);
+    expect(limitFor(caps({ '*': 1, 'glm*': 2 }), 'qwen3', [])).toBe(1);
+  });
+  it('a pattern over ids covers a bucket; "?" is one character', () => {
+    expect(limitFor(caps({ '*': 1, '1338/*': 6 }), 'glm-5.3', ['1338/glm-5.3/v1'])).toBe(6);
+    expect(limitFor(caps({ '*': 1, '1338/*': 6 }), 'glm-5.3', ['7/glm-5.3/v1'])).toBe(1);
+    expect(limitFor(caps({ '*': 1, 'glm-5.?': 7 }), 'glm-5.3', [])).toBe(7);
+    expect(limitFor(caps({ '*': 1, 'glm-5.?': 7 }), 'glm-5.31', [])).toBe(1);
+  });
+  it('a model served as several ids: the highest of their caps', () => {
+    const l = caps({ '*': 1, '1338/glm-5.3/v1': 9 });
+    expect(limitFor(l, 'glm-5.3', ['1338/glm-5.3/v1', '1338/glm-5.3/v2'])).toBe(9);
+  });
+  it('the check passes the ids along', () => {
+    const p = { ...pro, limits: caps({ '*': 1, '1338/glm-5.3/v1': 10 }), accounts: 3 };
+    const c = capacityCheck([p], [{ model: 'glm-5.3', ids: ['1338/glm-5.3/v1'], capacity: 60 }], null, 150);
+    expect(c.models[0].sold).toBe(30);
+    expect(c.fits.pro).toEqual({ n: 6, by: 'glm-5.3' });
   });
 });
