@@ -234,7 +234,7 @@ export function SettingsForm({
               <Typography sx={{ ...text.secondary, marginBottom: '6px' }}>
                 JSON, merged with the settings above. Engine arguments go in{' '}
                 <Box component="span" sx={{ fontFamily: mono }}>
-                  inference.{framework ?? '<engine>'}
+                  inference.{framework ?? 'vllm'}
                 </Box>
                 .{showRunning && runningAdvanced !== undefined && ' Running now: '}
                 {showRunning && runningAdvanced !== undefined && (

@@ -115,7 +115,7 @@ function Editor({
   const [error, setError] = useState<{ title: string; detail?: string } | null>(null);
 
   const fieldErrors = validateFields(values, defs);
-  const adv = parseAdvanced(advanced, defs);
+  const adv = parseAdvanced(advanced, defs, framework);
   const next = adv.ok ? buildOverrides(values, adv.value, defs) : null;
   const plan = next
     ? planReload({

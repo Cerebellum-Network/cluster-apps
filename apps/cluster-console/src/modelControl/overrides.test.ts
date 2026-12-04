@@ -109,9 +109,22 @@ describe('parseAdvanced', () => {
     expect(parseAdvanced('  ')).toEqual({ ok: true, value: {} });
   });
 
-  it('accepts any engine block inside a stage', () => {
+  it('accepts the vllm block when the framework is not known', () => {
     expect(parseAdvanced('{"inference":{"vllm":{"enable_chunked_prefill":true}}}').ok).toBe(true);
-    expect(parseAdvanced('{"inference":{"sglang":{"enable_mixed_chunk":true}}}').ok).toBe(true);
+  });
+
+  it('refuses another engine when the framework is not known', () => {
+    const r = parseAdvanced('{"inference":{"sglang":{"enable_mixed_chunk":true}}}');
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error).toMatch(/"inference.sglang" is not accepted.*"inference.vllm"/);
+  });
+
+  it('accepts only the model\u2019s own framework when it is known', () => {
+    const sg = '{"inference":{"sglang":{"enable_mixed_chunk":true}}}';
+    expect(parseAdvanced(sg, FIELDS, 'sglang').ok).toBe(true);
+    const r = parseAdvanced('{"inference":{"vllm":{"max_num_seqs":8}}}', FIELDS, 'sglang');
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error).toMatch(/runs sglang/);
   });
 
   it.each([
@@ -119,9 +132,9 @@ describe('parseAdvanced', () => {
     ['[1]', /JSON object/],
     ['{"vllm":{}}', /inside a stage/],
     ['{"bogus":1}', /Unknown key "bogus"/],
-    ['{"inference":{"nope":1}}', /"inference.nope" must be an engine block/],
+    ['{"inference":{"nope":1}}', /"inference.nope" is not accepted/],
+    ['{"inference":{"vllm":1}}', /must be an object of vllm arguments/],
     ['{"inference":{"vllm":{"model":"/x"}}}', /not overridable/],
-    ['{"inference":{"sglang":{"model":"/x"}}}', /not overridable/],
     ['{"maxConcurrency":"8"}', /must be a number/],
   ])('refuses %s', (text, why) => {
     const r = parseAdvanced(text);
