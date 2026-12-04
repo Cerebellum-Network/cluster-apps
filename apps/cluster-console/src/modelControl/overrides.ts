@@ -8,7 +8,7 @@
  */
 import type { Overrides } from '~/api/modelControl';
 
-export type FieldKind = 'int' | 'float' | 'bool' | 'enum';
+export type FieldKind = 'int' | 'float' | 'bool' | 'enum' | 'string';
 
 export interface FieldDef {
   id: string;
@@ -18,8 +18,8 @@ export interface FieldDef {
   hint?: string;
   path: string[];
   kind: FieldKind;
-  /** `vllm` fields show only for a vLLM model; `generic` ones for every runtime. */
-  scope: 'generic' | 'vllm';
+  /** The text a field shows when empty: what the engine runs with, if its schema says. */
+  placeholder?: string;
   min?: number;
   max?: number;
   options?: string[];
@@ -34,7 +34,6 @@ export const FIELDS: FieldDef[] = [
     hint: 'Requests served together: the ceiling the console and gateway use',
     path: ['maxConcurrency'],
     kind: 'int',
-    scope: 'generic',
     min: 1,
     unit: 'requests',
   },
@@ -45,7 +44,6 @@ export const FIELDS: FieldDef[] = [
     hint: 'Runtime instances inside this model instance',
     path: ['inference', 'instances'],
     kind: 'int',
-    scope: 'generic',
     min: 1,
   },
   {
@@ -54,59 +52,75 @@ export const FIELDS: FieldDef[] = [
     key: 'inference.maxBatchSize',
     path: ['inference', 'maxBatchSize'],
     kind: 'int',
-    scope: 'generic',
     min: 1,
   },
+];
+
+/** The engine settings the console knows by role; the node's schema names the argument that fills each. */
+const ROLE_FIELDS: Array<Pick<FieldDef, 'label' | 'hint' | 'kind' | 'min' | 'max' | 'unit'> & { role: string }> = [
+  { role: 'context', label: 'Max context length', kind: 'int', min: 1, unit: 'tokens' },
   {
-    id: 'max_model_len',
-    label: 'Max context length',
-    key: 'max_model_len',
-    path: ['inference', 'vllm', 'max_model_len'],
-    kind: 'int',
-    scope: 'vllm',
-    min: 1,
-    unit: 'tokens',
-  },
-  {
-    id: 'gpu_memory_utilization',
+    role: 'memory',
     label: 'GPU memory share',
-    key: 'gpu_memory_utilization',
     hint: 'Fraction of each GPU the engine may use, above 0 up to 1',
-    path: ['inference', 'vllm', 'gpu_memory_utilization'],
     kind: 'float',
-    scope: 'vllm',
     min: 0,
     max: 1,
   },
   {
-    id: 'max_num_seqs',
+    role: 'concurrency',
     label: 'Sequences at once',
-    key: 'max_num_seqs',
     hint: 'The engine’s own limit on requests in flight',
-    path: ['inference', 'vllm', 'max_num_seqs'],
     kind: 'int',
-    scope: 'vllm',
     min: 1,
   },
-  {
-    id: 'kv_cache_dtype',
-    label: 'KV-cache type',
-    key: 'kv_cache_dtype',
-    path: ['inference', 'vllm', 'kv_cache_dtype'],
-    kind: 'enum',
-    scope: 'vllm',
-    options: ['auto', 'fp8', 'fp8_e4m3', 'fp8_e5m2'],
-  },
-  {
-    id: 'enforce_eager',
-    label: 'Enforce eager',
-    key: 'enforce_eager',
-    hint: 'Skips CUDA graphs: less memory, slower',
-    path: ['inference', 'vllm', 'enforce_eager'],
-    kind: 'bool',
-    scope: 'vllm',
-  },
+  { role: 'kv_cache_dtype', label: 'KV-cache type', kind: 'enum' },
+  { role: 'eager', label: 'CUDA graphs off', hint: 'Less memory, slower', kind: 'bool' },
 ];
+
+/** The part of an engine schema the settings rows read. */
+export interface EngineRoleSchema {
+  roles?: Partial<Record<string, string>>;
+  args?: Array<{ name: string; default?: unknown; help?: string; choices?: unknown[] | null }>;
+}
+
+const sameArg = (a: string, b: string) => a.replace(/-/g, '_').toLowerCase() === b.replace(/-/g, '_').toLowerCase();
+
+/**
+ * The engine rows for a model: one per role the schema names, writing
+ * `inference.<framework>.<argument>`. No framework or no roles (an old node,
+ * a schema not loaded yet): none. Choices, default and help come from the
+ * schema argument of that name.
+ */
+export function engineFields(
+  framework: string | null | undefined,
+  schema: EngineRoleSchema | null | undefined,
+): FieldDef[] {
+  const roles = schema?.roles;
+  if (!framework || !roles) return [];
+  const out: FieldDef[] = [];
+  for (const r of ROLE_FIELDS) {
+    const arg = roles[r.role];
+    if (!arg) continue;
+    const spec = schema?.args?.find((a) => sameArg(a.name, arg));
+    const choices = (spec?.choices ?? []).map(String);
+    const def = spec?.default;
+    out.push({
+      id: r.role,
+      label: r.label,
+      key: arg,
+      hint: spec?.help ?? r.hint,
+      path: ['inference', framework, arg],
+      kind: r.kind === 'enum' && choices.length === 0 ? 'string' : r.kind,
+      min: r.min,
+      max: r.max,
+      unit: r.unit,
+      options: r.kind === 'enum' && choices.length > 0 ? choices : undefined,
+      placeholder: def === undefined || def === null ? undefined : String(def),
+    });
+  }
+  return out;
+}
 
 export type FieldValues = Record<string, string>;
 
@@ -162,16 +176,16 @@ export function fieldText(def: FieldDef, overrides: Overrides | null): string {
   return String(v);
 }
 
-export function fieldsFromOverrides(overrides: Overrides | null): FieldValues {
+export function fieldsFromOverrides(overrides: Overrides | null, defs: FieldDef[] = FIELDS): FieldValues {
   const out: FieldValues = {};
-  for (const f of FIELDS) out[f.id] = fieldText(f, overrides);
+  for (const f of defs) out[f.id] = fieldText(f, overrides);
   return out;
 }
 
 /** What the fields do not cover: the Advanced JSON starts as this. */
-export function extraFromOverrides(overrides: Overrides | null): Overrides {
+export function extraFromOverrides(overrides: Overrides | null, defs: FieldDef[] = FIELDS): Overrides {
   let out: Overrides = overrides ? structuredCloneJson(overrides) : {};
-  for (const f of FIELDS) out = deletePath(out, f.path);
+  for (const f of defs) out = deletePath(out, f.path);
   out = deletePath(out, ENV_PATH);
   return out;
 }
@@ -201,6 +215,8 @@ export function validateField(def: FieldDef, value: string): string {
       return v === 'true' || v === 'false' ? '' : 'On or off';
     case 'enum':
       return def.options?.includes(v) ? '' : `One of ${def.options?.join(', ')}`;
+    case 'string':
+      return '';
   }
 }
 
@@ -222,6 +238,7 @@ function typed(def: FieldDef, value: string): unknown {
     case 'bool':
       return v === 'true';
     case 'enum':
+    case 'string':
       return v;
   }
 }
@@ -234,7 +251,8 @@ export function envOf(overrides: Overrides | null | undefined): Record<string, s
 
 const TOP_KEYS = ['maxConcurrency', 'engine', 'inference', 'preprocess', 'postprocess'];
 const STAGES = ['inference', 'preprocess', 'postprocess'];
-const STAGE_KEYS = ['instances', 'maxBatchSize', 'vllm', 'env'];
+/** Stage keys that are settings; any other key of a stage is an engine's block of arguments. */
+const STAGE_KEYS = ['instances', 'maxBatchSize', 'env'];
 
 /** Where the per-model engine environment lives: `{NAME: value}`, edited in its own editor. */
 export const ENV_PATH = ['inference', 'env'];
@@ -243,13 +261,11 @@ export type Advanced = { ok: true; value: Overrides } | { ok: false; error: stri
 
 /**
  * The Advanced JSON as an object, or why not. It mirrors what the backend
- * refuses (unknown keys, `vllm` outside a stage block, `vllm.model`), and also
+ * refuses (unknown keys, an engine block outside a stage, `model` in an engine block), and also
  * refuses a key a field above owns, so there is one place to set each value.
  */
-export function parseAdvanced(
-  textValue: string,
-  ownedPaths: string[][] = [...FIELDS.map((f) => f.path), ENV_PATH],
-): Advanced {
+export function parseAdvanced(textValue: string, defs: FieldDef[] = FIELDS): Advanced {
+  const ownedPaths = [...defs.map((f) => f.path), ENV_PATH];
   const t = textValue.trim();
   if (t === '') return { ok: true, value: {} };
   let v: unknown;
@@ -258,10 +274,10 @@ export function parseAdvanced(
   } catch (e) {
     return { ok: false, error: `Not valid JSON: ${e instanceof Error ? e.message : String(e)}` };
   }
-  if (!isObject(v)) return { ok: false, error: 'Must be a JSON object, like {"inference": {"vllm": {}}}' };
+  if (!isObject(v)) return { ok: false, error: 'Must be a JSON object, like {"inference": {"instances": 2}}' };
   for (const k of Object.keys(v)) {
     if (!TOP_KEYS.includes(k)) {
-      const hint = k === 'vllm' ? ' Put it inside "inference": {"inference": {"vllm": {…}}}.' : '';
+      const hint = isObject(v[k]) ? ` Engine arguments go inside a stage: {"inference": {"<engine>": {…}}}.` : '';
       return { ok: false, error: `Unknown key "${k}". Accepted: ${TOP_KEYS.join(', ')}.${hint}` };
     }
   }
@@ -269,15 +285,17 @@ export function parseAdvanced(
     const block = v[stage];
     if (block === undefined) continue;
     if (!isObject(block)) return { ok: false, error: `"${stage}" must be an object` };
-    for (const k of Object.keys(block)) {
-      if (!STAGE_KEYS.includes(k)) {
-        return { ok: false, error: `Unknown key "${stage}.${k}". Accepted: ${STAGE_KEYS.join(', ')}.` };
+    for (const [k, engine] of Object.entries(block)) {
+      if (STAGE_KEYS.includes(k)) continue;
+      if (!isObject(engine)) {
+        return {
+          ok: false,
+          error: `"${stage}.${k}" must be an engine block (an object) or one of ${STAGE_KEYS.join(', ')}.`,
+        };
       }
-    }
-    const vllm = block.vllm;
-    if (vllm !== undefined && !isObject(vllm)) return { ok: false, error: `"${stage}.vllm" must be an object` };
-    if (isObject(vllm) && 'model' in vllm) {
-      return { ok: false, error: `"${stage}.vllm.model" is refused: the weights path is not overridable.` };
+      if ('model' in engine) {
+        return { ok: false, error: `"${stage}.${k}.model" is refused: the weights path is not overridable.` };
+      }
     }
   }
   if (v.maxConcurrency !== undefined && typeof v.maxConcurrency !== 'number') {
@@ -285,7 +303,7 @@ export function parseAdvanced(
   }
   for (const p of ownedPaths) {
     if (getPath(v, p) !== undefined) {
-      const f = FIELDS.find((x) => x.path.join('.') === p.join('.'));
+      const f = defs.find((x) => x.path.join('.') === p.join('.'));
       const owner = f ? `the “${f.label}” field above` : 'the Engine environment editor';
       return { ok: false, error: `"${p.join('.')}" is set by ${owner}. Remove it here.` };
     }
@@ -310,19 +328,6 @@ export function buildOverrides(
   return deepMerge(out, extra);
 }
 
-/** Whether the overrides of a model say it runs on vLLM: some stage has a `vllm` block. */
-export function hasVllmBlock(overrides: Overrides | null | undefined): boolean {
-  return STAGES.some((s) => getPath(overrides, [s, 'vllm']) !== undefined);
-}
-
-/**
- * Whether to treat the model as vLLM. Known from its overrides (a `vllm` block)
- * or from a reported `max_model_len`; false means unknown, not "not vLLM".
- */
-export function isVllm(overrides: Overrides | null | undefined, maxModelLen?: number | null): boolean {
-  return hasVllmBlock(overrides) || (maxModelLen !== null && maxModelLen !== undefined && maxModelLen > 0);
-}
-
 export interface Change {
   /** Dotted path in the overrides, or `gpus`. */
   path: string;
@@ -343,8 +348,8 @@ export function flatten(obj: unknown, prefix = ''): Record<string, unknown> {
   return out;
 }
 
-export function labelOf(path: string): string {
-  const f = FIELDS.find((x) => x.path.join('.') === path);
+export function labelOf(path: string, defs: FieldDef[] = FIELDS): string {
+  const f = defs.find((x) => x.path.join('.') === path);
   const env = ENV_PATH.join('.') + '.';
   return f ? f.label : path.startsWith(env) ? `Environment ${path.slice(env.length)}` : path;
 }
@@ -355,6 +360,7 @@ export function diffOverrides(
   next: Overrides,
   /** What runs for a path with no override set, by dotted path (the reported `max_model_len`). */
   effective: Readonly<Record<string, unknown>> = {},
+  defs: FieldDef[] = FIELDS,
 ): Change[] {
   const a = flatten(current ?? {});
   const b = flatten(next);
@@ -362,16 +368,16 @@ export function diffOverrides(
   const out: Change[] = [];
   for (const path of paths) {
     if (JSON.stringify(a[path]) === JSON.stringify(b[path])) continue;
-    out.push({ path, label: labelOf(path), from: a[path] ?? effective[path], to: b[path] });
+    out.push({ path, label: labelOf(path, defs), from: a[path] ?? effective[path], to: b[path] });
   }
   return out;
 }
 
 /** The values the node reports as running where no override is set, by dotted override path. */
-export function runningValues(s: { max_model_len: number | null }): Record<string, unknown> {
-  return s.max_model_len
-    ? { [FIELDS.find((f) => f.id === 'max_model_len')?.path.join('.') as string]: s.max_model_len }
-    : {};
+export function runningValues(s: { max_model_len: number | null }, defs: FieldDef[] = FIELDS): Record<string, unknown> {
+  const context = defs.find((f) => f.id === 'context');
+  // The node reports the context window as `max_model_len` for every engine.
+  return s.max_model_len && context ? { [context.path.join('.')]: s.max_model_len } : {};
 }
 
 /** `0–3`, `0, 2, 5–6`: numbers in runs. */
@@ -430,9 +436,10 @@ export function planReload(input: {
   overrides: Overrides;
   /** What runs where no override is set, by dotted path; see `diffOverrides`. */
   effective?: Readonly<Record<string, unknown>>;
+  defs?: FieldDef[];
 }): Plan {
   const gpuChanged = !sameDevices(input.currentDevices, input.devices);
-  const changes = diffOverrides(input.currentOverrides, input.overrides, input.effective);
+  const changes = diffOverrides(input.currentOverrides, input.overrides, input.effective, input.defs);
   const overridesChanged = changes.length > 0;
   const body: Plan['body'] = {};
   if (gpuChanged) body.device_ids = toDeviceNumbers(input.devices);

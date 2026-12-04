@@ -45,6 +45,13 @@ describe('engineSchemaFrom', () => {
     expect(s.env[0].name).toBe('X_Y');
     expect(s.allowed_prefixes).toEqual(['X_']);
   });
+  it('reads roles when the node gives them, and leaves them out otherwise', () => {
+    expect(engineSchemaFrom({ args: [], roles: { context: 'context_length' } }).roles).toEqual({
+      context: 'context_length',
+    });
+    expect('roles' in engineSchemaFrom({ args: [] })).toBe(false);
+    expect('roles' in engineSchemaFrom({ args: [], roles: { context: 3 } })).toBe(false);
+  });
   it('reads a bare list as arguments and nothing as empty', () => {
     expect(engineSchemaFrom([{ name: 'a', type: 'int' }]).args).toHaveLength(1);
     expect(engineSchemaFrom(null)).toEqual({ args: [], env: [], allowed_prefixes: [] });

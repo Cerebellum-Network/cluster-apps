@@ -113,6 +113,8 @@ export interface EngineSchema {
   env: EngineEnvVar[];
   /** Env names must start with one of these; empty: the node did not say. */
   allowed_prefixes: string[];
+  /** Which of the engine's own arguments plays each role (context, memory, concurrency, kv_cache_dtype, eager); absent: an older node. */
+  roles?: Record<string, string>;
 }
 
 export type LoadStepName = 'weights' | 'compile' | 'cuda_graphs' | 'kv_cache' | 'starting';
@@ -212,11 +214,20 @@ export const getTask = (api: ConsoleApi, taskId: string, signal?: AbortSignal) =
 const named = <T extends { name: string }>(list: unknown): T[] =>
   Array.isArray(list) ? list.filter((a): a is T => typeof a?.name === 'string' && a.name !== '') : [];
 
+const isStringMap = (v: unknown): v is Record<string, string> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v) && Object.values(v).every((x) => typeof x === 'string');
+
 /** The schema from the backend's body; an older body that is just the list of arguments reads as arguments only. */
 export function engineSchemaFrom(body: unknown): EngineSchema {
   const b = Array.isArray(body) ? { args: body } : ((body ?? {}) as Partial<Record<keyof EngineSchema, unknown>>);
   const prefixes = Array.isArray(b.allowed_prefixes) ? b.allowed_prefixes.filter((p) => typeof p === 'string') : [];
-  return { args: named<EngineArg>(b.args), env: named<EngineEnvVar>(b.env), allowed_prefixes: prefixes as string[] };
+  const roles = isStringMap(b.roles) ? b.roles : undefined;
+  return {
+    args: named<EngineArg>(b.args),
+    env: named<EngineEnvVar>(b.env),
+    allowed_prefixes: prefixes as string[],
+    ...(roles ? { roles } : {}),
+  };
 }
 
 export const getEngineSchema = async (api: ConsoleApi, nodeId: string, framework: string, signal?: AbortSignal) =>

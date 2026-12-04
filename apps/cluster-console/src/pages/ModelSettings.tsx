@@ -22,11 +22,12 @@ import { InstanceActions } from '~/modelControl/InstanceActions';
 import { inferenceNodeUrl } from '~/modelControl/location';
 import {
   buildOverrides,
+  engineFields,
   envOf,
   extraFromOverrides,
+  FIELDS,
   fieldsFromOverrides,
   formatDevices,
-  isVllm,
   runningValues,
   parseAdvanced,
   planReload,
@@ -121,15 +122,18 @@ function Editor({
   editorRef: React.RefObject<HTMLDivElement>;
 }) {
   const { api } = useSession();
-  const running = useMemo(() => (s.overrides_reported ? fieldsFromOverrides(s.overrides) : null), [s]);
-  const runningExtra = useMemo(() => JSON.stringify(extraFromOverrides(s.overrides)), [s]);
+  const framework = s.engine?.framework;
+  const engine = useMemo(() => engineFields(framework, schema), [framework, schema]);
+  const defs = useMemo(() => [...FIELDS, ...engine], [engine]);
+  const running = useMemo(() => (s.overrides_reported ? fieldsFromOverrides(s.overrides, defs) : null), [s, defs]);
+  const runningExtra = useMemo(() => JSON.stringify(extraFromOverrides(s.overrides, defs)), [s, defs]);
   const initialDevices = useMemo(() => s.device_ids ?? [], [s]);
 
   const [devices, setDevices] = useState<string[]>(initialDevices);
   // Only the fields the user edited; every other field reads empty and keeps what runs.
   const [fieldEdits, setFieldEdits] = useState<FieldValues>({});
   const [advanced, setAdvanced] = useState(() => {
-    const e = extraFromOverrides(s.overrides);
+    const e = extraFromOverrides(s.overrides, defs);
     return Object.keys(e).length > 0 ? JSON.stringify(e, null, 2) : '';
   });
   const runningEnv = useMemo(() => (s.overrides_reported ? envOf(s.overrides) : {}), [s]);
@@ -139,17 +143,15 @@ function Editor({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ title: string; detail?: string } | null>(null);
 
-  const vllm = isVllm(s.overrides, s.max_model_len);
   const values = useMemo<FieldValues>(
-    () => ({ ...(running ?? fieldsFromOverrides(null)), ...fieldEdits }),
+    () => ({ ...(running ?? fieldsFromOverrides(null, defs)), ...fieldEdits }),
     [running, fieldEdits],
   );
-  const fieldErrors = validateFields(fieldEdits);
-  const adv = parseAdvanced(advanced);
+  const fieldErrors = validateFields(fieldEdits, defs);
+  const adv = parseAdvanced(advanced, defs);
   const envErrors = validateEnvRows(envRows, schema.allowed_prefixes, reservedNames(schema.env));
   const envOk = Object.keys(envErrors).length === 0;
-  const next = adv.ok && envOk ? buildOverrides(values, adv.value, undefined, envFromRows(envRows)) : null;
-  const framework = s.engine?.framework;
+  const next = adv.ok && envOk ? buildOverrides(values, adv.value, defs, envFromRows(envRows)) : null;
   const argIssues = next ? validateArgs(next, framework, schema) : [];
   const plan = next
     ? planReload({
@@ -157,7 +159,8 @@ function Editor({
         currentOverrides: s.overrides_reported ? s.overrides : null,
         devices,
         overrides: next,
-        effective: runningValues(s),
+        effective: runningValues(s, defs),
+        defs,
       })
     : null;
   const edits = plan ? plan.changes.length + (plan.gpuChange ? 1 : 0) : 0;
@@ -169,7 +172,7 @@ function Editor({
     setDevices(initialDevices);
     setFieldEdits({});
     setEnvRows(envRowsFrom(runningEnv));
-    const e = extraFromOverrides(s.overrides);
+    const e = extraFromOverrides(s.overrides, defs);
     setAdvanced(Object.keys(e).length > 0 ? JSON.stringify(e, null, 2) : '');
     setError(null);
   };
@@ -190,7 +193,7 @@ function Editor({
 
   const resolved = (def: FieldDef): Resolved | undefined =>
     resolvedValue(s.engine_config_resolved, s.engine_config, def.key) ??
-    (def.id === 'max_model_len' && s.max_model_len ? { text: `${s.max_model_len}`, from: 'model' } : undefined);
+    (def.id === 'context' && s.max_model_len ? { text: `${s.max_model_len}`, from: 'model' } : undefined);
   const applyBlock = loading ? 'Apply after the current load finishes' : null;
 
   return (
@@ -230,7 +233,7 @@ function Editor({
             schema,
             errors: envErrors,
           }}
-          vllm={vllm}
+          engine={engine}
           errors={fieldErrors}
           advanced={advanced}
           onAdvanced={setAdvanced}
@@ -451,7 +454,7 @@ export function ModelSettings() {
       : !s.can_reload && !loading
         ? `Cannot reload now: ${s.blocked_reason ?? 'blocked'}.`
         : null;
-  const { schema } = useEngineSchema(nodeId, s?.engine?.framework);
+  const { schema, ready: schemaReady } = useEngineSchema(nodeId, s?.engine?.framework);
 
   return (
     <Box>
@@ -540,7 +543,7 @@ export function ModelSettings() {
           {sv.error && <ErrorNote error={describeError(sv.error, false)} />}
           <EngineArgsPanel report={s} overrides={s.overrides} schema={schema} />
           <Editor
-            key={editorKey}
+            key={`${editorKey}:${schemaReady}`}
             nodeId={nodeId}
             nodeName={nodeName}
             s={s}

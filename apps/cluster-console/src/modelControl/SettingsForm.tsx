@@ -79,7 +79,7 @@ function FieldInput({
   return (
     <TextField
       {...common}
-      placeholder={placeholder}
+      placeholder={keeps ? placeholder : (def.placeholder ?? placeholder)}
       inputMode={def.kind === 'int' ? 'numeric' : 'decimal'}
       onChange={(e) => onChange(e.target.value)}
     />
@@ -181,14 +181,14 @@ function Row({
 
 /**
  * The settings fields and the Advanced JSON. Capacity-type fields show for
- * every runtime; the engine fields (vLLM arguments) show only when the model is
- * known to be vLLM, else they sit under Advanced with a note.
+ * every runtime; the engine rows come from the engine schema's roles and show
+ * only when the model's framework and those roles are known.
  */
 export function SettingsForm({
   values,
   onValues,
   running,
-  vllm,
+  engine,
   errors,
   advanced,
   onAdvanced,
@@ -207,7 +207,8 @@ export function SettingsForm({
   onValues: (v: FieldValues) => void;
   /** The field texts of what runs now; null when the node does not report them. */
   running: FieldValues | null;
-  vllm: boolean;
+  /** The engine rows (`engineFields`); none when the engine or its roles are unknown. */
+  engine: FieldDef[];
   errors: Record<string, string>;
   advanced: string;
   onAdvanced: (t: string) => void;
@@ -220,13 +221,13 @@ export function SettingsForm({
   resolvedText?: (def: FieldDef) => Resolved | undefined;
   /** What the node's engine accepts; empty when it cannot say, and the editors take free text. */
   schema?: EngineSchema;
-  /** The engine's name, for where its arguments go in the JSON. */
+  /** The engine's name: the section header and where its arguments go in the JSON. */
   framework?: string;
   argIssues?: ArgIssue[];
   /** The Engine environment editor's props; absent: no such editor (the load dialog). */
   env?: ComponentProps<typeof EnvEditor>;
 }) {
-  const [open, setOpen] = useState(!!advanced.trim() || !vllm);
+  const [open, setOpen] = useState(!!advanced.trim() || engine.length === 0);
   const rowFor = (def: FieldDef) => {
     const r = running ? running[def.id] : undefined;
     return (
@@ -245,8 +246,6 @@ export function SettingsForm({
       />
     );
   };
-  const generic = FIELDS.filter((f) => f.scope === 'generic');
-  const engine = FIELDS.filter((f) => f.scope === 'vllm');
   const head = (a: string) => (
     <Box
       sx={{
@@ -269,10 +268,10 @@ export function SettingsForm({
   return (
     <Box>
       {head('Capacity')}
-      {generic.map(rowFor)}
-      {vllm && (
+      {FIELDS.map(rowFor)}
+      {engine.length > 0 && (
         <>
-          {head('Engine setting (vLLM)')}
+          {head(`Engine setting (${framework})`)}
           {engine.map(rowFor)}
         </>
       )}
@@ -286,19 +285,10 @@ export function SettingsForm({
           startIcon={open ? <KeyboardArrowDown /> : <KeyboardArrowRight />}
           sx={{ margin: '6px 12px', textTransform: 'none', fontWeight: 600 }}
         >
-          Advanced{vllm ? ': any engine argument' : ''}
+          Advanced{engine.length > 0 ? ': any engine argument' : ''}
         </Button>
         {open && (
           <Box sx={{ padding: '0 0 16px' }}>
-            {!vllm && (
-              <Box sx={{ padding: '0 22px 8px' }}>
-                <Typography sx={{ ...text.secondary }}>
-                  The console can’t tell this model’s engine. These are vLLM arguments: a runtime that is not vLLM
-                  ignores them.
-                </Typography>
-              </Box>
-            )}
-            {!vllm && engine.map(rowFor)}
             <AdvancedEditor
               advanced={advanced}
               onAdvanced={onAdvanced}
