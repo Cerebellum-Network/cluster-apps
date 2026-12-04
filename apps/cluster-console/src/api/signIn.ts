@@ -1,4 +1,4 @@
-import type { ConsoleApi } from './client';
+import { ApiError, type ConsoleApi } from './client';
 import type { SessionInfo } from './types';
 
 /** The part of the wallet's signer sign-in needs (`CefSigner` from @cef-ai/wallet). */
@@ -44,6 +44,9 @@ export async function signIn(
   return api.verify({ challenge_id: challenge.challenge_id, account, signature: toHex(signature), scheme });
 }
 
+/** The backend refused the wallet because it has no role in this cluster. */
+export const isNoRole = (e: unknown): boolean => e instanceof ApiError && e.code === 'no_role';
+
 /** Wallet error codes that mean "the wallet needs one more click from the page" to sign. */
 const NEEDS_CLICK = new Set(['gesture-required', 'popup-blocked']);
 
@@ -67,4 +70,30 @@ export function walletMessage(e: unknown): string | null {
     default:
       return null;
   }
+}
+
+/** The wallet's public key as the backend knows the account: lowercase hex, no 0x. */
+export const normalizeKey = (pk: string) => pk.trim().toLowerCase().replace(/^0x/, '');
+
+/** The person closed or cancelled the wallet window: back to idle, nothing to report. */
+export function isCancelled(e: unknown): boolean {
+  const code = (e as { code?: unknown } | null)?.code;
+  return code === 'popup-closed' || code === 'user-cancelled';
+}
+
+/**
+ * What the sign-in page shows after a failed attempt with `publicKeyHex`'s
+ * wallet: the banner text (null for a cancelled wallet window) and, for a
+ * wallet with no role, the full key to send to the cluster manager.
+ */
+export function failureOf(
+  e: unknown,
+  publicKeyHex: string | null,
+  describe: (e: unknown) => string,
+): { error: string | null; deniedKey: string | null } {
+  if (isCancelled(e)) return { error: null, deniedKey: null };
+  return {
+    error: walletMessage(e) ?? describe(e),
+    deniedKey: publicKeyHex && isNoRole(e) ? normalizeKey(publicKeyHex) : null,
+  };
 }
