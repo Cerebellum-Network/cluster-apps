@@ -17,9 +17,9 @@ import { inferenceNodeUrl } from '~/modelControl/location';
 import {
   buildOverrides,
   extraFromOverrides,
+  FIELDS,
   fieldsFromOverrides,
   formatDevices,
-  isVllm,
   runningValues,
   parseAdvanced,
   planReload,
@@ -75,6 +75,8 @@ function Crumbs({ nodeId, nodeName, model }: { nodeId: string; nodeName: string;
 }
 
 /** The editable form of one instance. Remounted (by `key`) when what runs changes. */
+const NO_ENGINE_FIELDS: FieldDef[] = [];
+
 function Editor({
   nodeId,
   nodeName,
@@ -82,6 +84,8 @@ function Editor({
   locked,
   onApplied,
   editorRef,
+  engine = NO_ENGINE_FIELDS,
+  framework,
 }: {
   nodeId: string;
   nodeName: string;
@@ -90,33 +94,37 @@ function Editor({
   locked: string | null;
   onApplied: (t: ModelTask) => void;
   editorRef: React.RefObject<HTMLDivElement>;
+  /** The engine rows for this model's framework (`engineFields`); none until its schema is known. */
+  engine?: FieldDef[];
+  framework?: string;
 }) {
   const { api } = useSession();
-  const running = useMemo(() => (s.overrides_reported ? fieldsFromOverrides(s.overrides) : null), [s]);
-  const runningExtra = useMemo(() => JSON.stringify(extraFromOverrides(s.overrides)), [s]);
+  const defs = useMemo(() => [...FIELDS, ...engine], [engine]);
+  const running = useMemo(() => (s.overrides_reported ? fieldsFromOverrides(s.overrides, defs) : null), [s, defs]);
+  const runningExtra = useMemo(() => JSON.stringify(extraFromOverrides(s.overrides, defs)), [s, defs]);
   const initialDevices = useMemo(() => s.device_ids ?? [], [s]);
 
   const [devices, setDevices] = useState<string[]>(initialDevices);
-  const [values, setValues] = useState<FieldValues>(() => running ?? fieldsFromOverrides(null));
+  const [values, setValues] = useState<FieldValues>(() => running ?? fieldsFromOverrides(null, defs));
   const [advanced, setAdvanced] = useState(() => {
-    const e = extraFromOverrides(s.overrides);
+    const e = extraFromOverrides(s.overrides, defs);
     return Object.keys(e).length > 0 ? JSON.stringify(e, null, 2) : '';
   });
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ title: string; detail?: string } | null>(null);
 
-  const vllm = isVllm(s.overrides, s.max_model_len);
-  const fieldErrors = validateFields(values);
-  const adv = parseAdvanced(advanced);
-  const next = adv.ok ? buildOverrides(values, adv.value) : null;
+  const fieldErrors = validateFields(values, defs);
+  const adv = parseAdvanced(advanced, defs);
+  const next = adv.ok ? buildOverrides(values, adv.value, defs) : null;
   const plan = next
     ? planReload({
         currentDevices: s.device_ids,
         currentOverrides: s.overrides_reported ? s.overrides : null,
         devices,
         overrides: next,
-        effective: runningValues(s),
+        effective: runningValues(s, defs),
+        defs,
       })
     : null;
   const edits = plan ? plan.changes.length + (plan.gpuChange ? 1 : 0) : 0;
@@ -125,8 +133,8 @@ function Editor({
 
   const discard = () => {
     setDevices(initialDevices);
-    setValues(running ?? fieldsFromOverrides(null));
-    const e = extraFromOverrides(s.overrides);
+    setValues(running ?? fieldsFromOverrides(null, defs));
+    const e = extraFromOverrides(s.overrides, defs);
     setAdvanced(Object.keys(e).length > 0 ? JSON.stringify(e, null, 2) : '');
     setError(null);
   };
@@ -146,7 +154,7 @@ function Editor({
   };
 
   const runningText = (def: FieldDef) =>
-    def.id === 'max_model_len' && running?.max_model_len === '' && s.max_model_len ? `${s.max_model_len}` : undefined;
+    def.id === 'context' && running?.context === '' && s.max_model_len ? `${s.max_model_len}` : undefined;
 
   return (
     <div ref={editorRef}>
@@ -172,7 +180,8 @@ function Editor({
           onValues={setValues}
           running={running}
           runningText={runningText}
-          vllm={vllm}
+          engine={engine}
+          framework={framework}
           errors={fieldErrors}
           advanced={advanced}
           onAdvanced={setAdvanced}

@@ -57,7 +57,7 @@ function FieldInput({
   return (
     <TextField
       {...common}
-      placeholder="Default"
+      placeholder={def.placeholder ?? 'Default'}
       inputMode={def.kind === 'int' ? 'numeric' : 'decimal'}
       onChange={(e) => onChange(e.target.value)}
     />
@@ -140,7 +140,8 @@ export function SettingsForm({
   values,
   onValues,
   running,
-  vllm,
+  engine,
+  framework,
   errors,
   advanced,
   onAdvanced,
@@ -154,7 +155,10 @@ export function SettingsForm({
   onValues: (v: FieldValues) => void;
   /** The field texts of what runs now; null when the node does not report them. */
   running: FieldValues | null;
-  vllm: boolean;
+  /** The engine rows (`engineFields`); none when the engine or its roles are unknown. */
+  engine: FieldDef[];
+  /** The engine's name, for the section header and where its arguments go in the JSON. */
+  framework?: string;
   errors: Record<string, string>;
   advanced: string;
   onAdvanced: (t: string) => void;
@@ -163,10 +167,10 @@ export function SettingsForm({
   runningAdvanced?: string;
   disabled?: boolean;
   showRunning?: boolean;
-  /** Overrides the running text of a field (the reported max_model_len when none is set). */
+  /** Overrides the running text of a field (the reported context length when none is set). */
   runningText?: (def: FieldDef) => string | undefined;
 }) {
-  const [open, setOpen] = useState(!!advanced.trim() || !vllm);
+  const [open, setOpen] = useState(!!advanced.trim() || engine.length === 0);
   const rowFor = (def: FieldDef) => {
     const r = running ? (runningText?.(def) ?? running[def.id]) : undefined;
     return (
@@ -184,8 +188,6 @@ export function SettingsForm({
       />
     );
   };
-  const generic = FIELDS.filter((f) => f.scope === 'generic');
-  const engine = FIELDS.filter((f) => f.scope === 'vllm');
   const head = (a: string) => (
     <Box
       sx={{
@@ -208,10 +210,10 @@ export function SettingsForm({
   return (
     <Box>
       {head('Capacity')}
-      {generic.map(rowFor)}
-      {vllm && (
+      {FIELDS.map(rowFor)}
+      {engine.length > 0 && (
         <>
-          {head('Engine setting (vLLM)')}
+          {head(`Engine setting (${framework})`)}
           {engine.map(rowFor)}
         </>
       )}
@@ -224,24 +226,15 @@ export function SettingsForm({
           startIcon={open ? <KeyboardArrowDown /> : <KeyboardArrowRight />}
           sx={{ margin: '6px 12px', textTransform: 'none', fontWeight: 600 }}
         >
-          Advanced{vllm ? ': any engine argument' : ''}
+          Advanced{engine.length > 0 ? ': any engine argument' : ''}
         </Button>
         {open && (
           <Box sx={{ padding: '0 0 16px' }}>
-            {!vllm && (
-              <Box sx={{ padding: '0 22px 8px' }}>
-                <Typography sx={{ ...text.secondary }}>
-                  The console can’t tell this model’s engine. These are vLLM arguments: a runtime that is not vLLM
-                  ignores them.
-                </Typography>
-              </Box>
-            )}
-            {!vllm && engine.map(rowFor)}
             <Box sx={{ padding: '10px 22px 0' }}>
               <Typography sx={{ ...text.secondary, marginBottom: '6px' }}>
                 JSON, merged with the settings above. Engine arguments go in{' '}
                 <Box component="span" sx={{ fontFamily: mono }}>
-                  inference.vllm
+                  inference.{framework ?? '<engine>'}
                 </Box>
                 .{showRunning && runningAdvanced !== undefined && ' Running now: '}
                 {showRunning && runningAdvanced !== undefined && (
@@ -259,7 +252,7 @@ export function SettingsForm({
                 onChange={(e) => onAdvanced(e.target.value)}
                 error={!!advancedError}
                 helperText={advancedError || ' '}
-                placeholder={'{\n  "inference": { "vllm": { "enable_chunked_prefill": true } }\n}'}
+                placeholder={'{\n  "inference": { "instances": 2 }\n}'}
                 inputProps={{
                   'aria-label': 'Advanced settings as JSON',
                   spellCheck: false,

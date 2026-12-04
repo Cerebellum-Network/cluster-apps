@@ -2,13 +2,13 @@ import { describe, expect, it } from 'vitest';
 
 import {
   buildOverrides,
+  FIELDS,
   deletePath,
   diffOverrides,
   extraFromOverrides,
   fieldsFromOverrides,
   formatDevices,
-  hasVllmBlock,
-  isVllm,
+  engineFields,
   parseAdvanced,
   planReload,
   runningValues,
@@ -17,6 +17,19 @@ import {
   validateFields,
 } from './overrides';
 
+const schemaOf = (roles: Record<string, string> | undefined, args: object[] = []) => ({ roles, args }) as never;
+const VLLM = engineFields(
+  'vllm',
+  schemaOf({
+    context: 'max_model_len',
+    memory: 'gpu_memory_utilization',
+    concurrency: 'max_num_seqs',
+    kv_cache_dtype: 'kv_cache_dtype',
+    eager: 'enforce_eager',
+  }),
+);
+const DEFS = [...FIELDS, ...VLLM];
+
 const running = {
   maxConcurrency: 32,
   inference: { instances: 1, vllm: { max_model_len: 131072, enable_chunked_prefill: true } },
@@ -24,30 +37,32 @@ const running = {
 
 describe('fields and advanced', () => {
   it('splits overrides into field texts and the remainder', () => {
-    expect(fieldsFromOverrides(running)).toMatchObject({
+    expect(fieldsFromOverrides(running, DEFS)).toMatchObject({
       maxConcurrency: '32',
       instances: '1',
-      max_model_len: '131072',
+      context: '131072',
     });
-    expect(extraFromOverrides(running)).toEqual({ inference: { vllm: { enable_chunked_prefill: true } } });
+    expect(extraFromOverrides(running, DEFS)).toEqual({ inference: { vllm: { enable_chunked_prefill: true } } });
     expect(extraFromOverrides(null)).toEqual({});
   });
 
   it('round-trips: fields plus remainder rebuild the overrides', () => {
-    expect(buildOverrides(fieldsFromOverrides(running), extraFromOverrides(running))).toEqual(running);
+    expect(buildOverrides(fieldsFromOverrides(running, DEFS), extraFromOverrides(running, DEFS), DEFS)).toEqual(
+      running,
+    );
   });
 
   it('omits empty fields and types the rest', () => {
     const v = {
-      ...fieldsFromOverrides(null),
-      max_num_seqs: '64',
-      enforce_eager: 'false',
-      gpu_memory_utilization: '0.9',
+      ...fieldsFromOverrides(null, DEFS),
+      concurrency: '64',
+      eager: 'false',
+      memory: '0.9',
     };
-    expect(buildOverrides(v, {})).toEqual({
+    expect(buildOverrides(v, {}, DEFS)).toEqual({
       inference: { vllm: { max_num_seqs: 64, enforce_eager: false, gpu_memory_utilization: 0.9 } },
     });
-    expect(buildOverrides(fieldsFromOverrides(null), {})).toEqual({});
+    expect(buildOverrides(fieldsFromOverrides(null, DEFS), {}, DEFS)).toEqual({});
   });
 
   it('deletePath prunes the blocks it empties', () => {
@@ -57,33 +72,35 @@ describe('fields and advanced', () => {
 
 describe('validation', () => {
   it('accepts empty and valid values', () => {
-    expect(validateFields({ ...fieldsFromOverrides(null), max_num_seqs: '64', gpu_memory_utilization: '0.9' })).toEqual(
-      {},
-    );
+    expect(validateFields({ ...fieldsFromOverrides(null, DEFS), concurrency: '64', memory: '0.9' }, DEFS)).toEqual({});
   });
 
   it('names what is wrong per field', () => {
-    const e = validateFields({
-      ...fieldsFromOverrides(null),
-      max_num_seqs: '0',
-      max_model_len: '12k',
-      gpu_memory_utilization: '1.5',
-      kv_cache_dtype: 'fp4',
-      enforce_eager: 'maybe',
-    });
-    expect(Object.keys(e).sort()).toEqual([
-      'enforce_eager',
-      'gpu_memory_utilization',
-      'kv_cache_dtype',
-      'max_model_len',
-      'max_num_seqs',
-    ]);
+    const defs = [
+      ...FIELDS,
+      ...engineFields(
+        'vllm',
+        schemaOf({ context: 'a', memory: 'b', concurrency: 'c', kv_cache_dtype: 'd', eager: 'e' }, [
+          { name: 'd', choices: ['auto', 'fp8'] },
+        ]),
+      ),
+    ];
+    const e = validateFields(
+      {
+        ...fieldsFromOverrides(null, defs),
+        concurrency: '0',
+        context: '12k',
+        memory: '1.5',
+        kv_cache_dtype: 'fp4',
+        eager: 'maybe',
+      },
+      defs,
+    );
+    expect(Object.keys(e).sort()).toEqual(['concurrency', 'context', 'eager', 'kv_cache_dtype', 'memory']);
   });
 
   it('refuses a GPU memory share of 0', () => {
-    expect(validateFields({ ...fieldsFromOverrides(null), gpu_memory_utilization: '0' })).toHaveProperty(
-      'gpu_memory_utilization',
-    );
+    expect(validateFields({ ...fieldsFromOverrides(null, DEFS), memory: '0' }, DEFS)).toHaveProperty('memory');
   });
 });
 
@@ -92,18 +109,19 @@ describe('parseAdvanced', () => {
     expect(parseAdvanced('  ')).toEqual({ ok: true, value: {} });
   });
 
-  it('accepts engine arguments inside a stage block', () => {
-    const r = parseAdvanced('{"inference":{"vllm":{"enable_chunked_prefill":true}}}');
-    expect(r.ok).toBe(true);
+  it('accepts any engine block inside a stage', () => {
+    expect(parseAdvanced('{"inference":{"vllm":{"enable_chunked_prefill":true}}}').ok).toBe(true);
+    expect(parseAdvanced('{"inference":{"sglang":{"enable_mixed_chunk":true}}}').ok).toBe(true);
   });
 
   it.each([
     ['{', /Not valid JSON/],
     ['[1]', /JSON object/],
-    ['{"vllm":{}}', /inside "inference"/],
+    ['{"vllm":{}}', /inside a stage/],
     ['{"bogus":1}', /Unknown key "bogus"/],
-    ['{"inference":{"nope":1}}', /Unknown key "inference.nope"/],
+    ['{"inference":{"nope":1}}', /"inference.nope" must be an engine block/],
     ['{"inference":{"vllm":{"model":"/x"}}}', /not overridable/],
+    ['{"inference":{"sglang":{"model":"/x"}}}', /not overridable/],
     ['{"maxConcurrency":"8"}', /must be a number/],
   ])('refuses %s', (text, why) => {
     const r = parseAdvanced(text);
@@ -112,22 +130,69 @@ describe('parseAdvanced', () => {
   });
 
   it('refuses a key a field owns', () => {
-    const r = parseAdvanced('{"inference":{"vllm":{"max_num_seqs":8}}}');
+    const r = parseAdvanced('{"inference":{"vllm":{"max_num_seqs":8}}}', DEFS);
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.error).toMatch(/Sequences at once/);
   });
 });
 
-describe('engine detection', () => {
-  it('finds a vllm block in any stage', () => {
-    expect(hasVllmBlock({ preprocess: { vllm: {} } })).toBe(true);
-    expect(hasVllmBlock({ maxConcurrency: 4 })).toBe(false);
-    expect(hasVllmBlock(null)).toBe(false);
+describe('engine rows from the schema roles', () => {
+  const SGLANG = schemaOf(
+    {
+      context: 'context_length',
+      memory: 'mem_fraction_static',
+      concurrency: 'max_running_requests',
+      kv_cache_dtype: 'kv_cache_dtype',
+      eager: 'disable_cuda_graph',
+    },
+    [
+      { name: 'kv_cache_dtype', choices: ['auto', 'fp8_e5m2'], default: 'auto', help: 'Data type for KV cache' },
+      { name: 'mem_fraction_static', default: 0.88 },
+    ],
+  );
+
+  it('writes the engine\u2019s own argument under inference.<framework>', () => {
+    const rows = engineFields('sglang', SGLANG);
+    expect(rows.map((r) => r.path.join('.'))).toEqual([
+      'inference.sglang.context_length',
+      'inference.sglang.mem_fraction_static',
+      'inference.sglang.max_running_requests',
+      'inference.sglang.kv_cache_dtype',
+      'inference.sglang.disable_cuda_graph',
+    ]);
+    expect(rows.map((r) => r.key)).toEqual([
+      'context_length',
+      'mem_fraction_static',
+      'max_running_requests',
+      'kv_cache_dtype',
+      'disable_cuda_graph',
+    ]);
+    const defs = [...FIELDS, ...rows];
+    const built = buildOverrides({ ...fieldsFromOverrides(null, defs), context: '8192', eager: 'true' }, {}, defs);
+    expect(built).toEqual({ inference: { sglang: { context_length: 8192, disable_cuda_graph: true } } });
   });
-  it('treats a reported max_model_len as vLLM, nothing as unknown', () => {
-    expect(isVllm({}, 8192)).toBe(true);
-    expect(isVllm({}, null)).toBe(false);
-    expect(isVllm({ inference: { vllm: {} } }, null)).toBe(true);
+
+  it('takes choices, default and help from the schema argument', () => {
+    const kv = engineFields('sglang', SGLANG).find((r) => r.id === 'kv_cache_dtype');
+    expect(kv).toMatchObject({
+      kind: 'enum',
+      options: ['auto', 'fp8_e5m2'],
+      placeholder: 'auto',
+      hint: 'Data type for KV cache',
+    });
+    expect(engineFields('sglang', SGLANG).find((r) => r.id === 'memory')?.placeholder).toBe('0.88');
+  });
+
+  it('skips a role the schema does not name', () => {
+    const rows = engineFields('sglang', schemaOf({ context: 'context_length' }));
+    expect(rows.map((r) => r.id)).toEqual(['context']);
+  });
+
+  it('shows no engine rows without a framework or roles', () => {
+    expect(engineFields(undefined, SGLANG)).toEqual([]);
+    expect(engineFields('sglang', schemaOf(undefined))).toEqual([]);
+    expect(engineFields('sglang', undefined)).toEqual([]);
+    expect(engineFields('sglang', schemaOf({}))).toEqual([]);
   });
 });
 
@@ -137,7 +202,7 @@ describe('diff and plan', () => {
       maxConcurrency: 64,
       inference: { instances: 1, vllm: { max_model_len: 131072, kv_cache_dtype: 'fp8' } },
     };
-    expect(diffOverrides(running, next)).toEqual([
+    expect(diffOverrides(running, next, {}, DEFS)).toEqual([
       {
         path: 'inference.vllm.enable_chunked_prefill',
         label: 'inference.vllm.enable_chunked_prefill',
@@ -210,17 +275,25 @@ describe('devices', () => {
 describe('the running value as a diff "from"', () => {
   const next = { inference: { vllm: { max_model_len: 8192 } } };
   it('is the reported max_model_len when no override is set', () => {
-    const effective = runningValues({ max_model_len: 4096 });
-    const [c] = diffOverrides({}, next, effective);
+    const effective = runningValues({ max_model_len: 4096 }, DEFS);
+    const [c] = diffOverrides({}, next, effective, DEFS);
     expect(`${showValue(c.from)} → ${showValue(c.to)}`).toBe('4096 → 8192');
     expect(
-      planReload({ currentDevices: ['0'], currentOverrides: {}, devices: ['0'], overrides: next, effective }).changes[0]
-        .from,
+      planReload({
+        currentDevices: ['0'],
+        currentOverrides: {},
+        devices: ['0'],
+        overrides: next,
+        effective,
+        defs: DEFS,
+      }).changes[0].from,
     ).toBe(4096);
   });
   it('is the override when one is set, and default when nothing is known', () => {
-    const effective = runningValues({ max_model_len: 4096 });
-    expect(diffOverrides({ inference: { vllm: { max_model_len: 2048 } } }, next, effective)[0].from).toBe(2048);
-    expect(showValue(diffOverrides({}, next, runningValues({ max_model_len: null }))[0].from)).toBe('default');
+    const effective = runningValues({ max_model_len: 4096 }, DEFS);
+    expect(diffOverrides({ inference: { vllm: { max_model_len: 2048 } } }, next, effective, DEFS)[0].from).toBe(2048);
+    expect(showValue(diffOverrides({}, next, runningValues({ max_model_len: null }, DEFS), DEFS)[0].from)).toBe(
+      'default',
+    );
   });
 });
