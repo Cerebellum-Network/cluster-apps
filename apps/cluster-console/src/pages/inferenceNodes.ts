@@ -1,0 +1,174 @@
+import type { InferenceNodeMetrics } from '~/api/metricsTypes';
+import type { NodeView } from '~/api/types';
+
+import { cardsLine, gpuIds, metricsFor, poolHosts, type PoolHost } from './gpuPool';
+import { isInstance, sumKnown } from './serviceMath';
+
+/**
+ * The rows of the Inference nodes table: one per inference host, the resource
+ * manager's report (cards, models, which GPUs each model holds) joined to the
+ * fleet metrics (GPU use now), either side alone if the other is missing.
+ */
+
+/** One model on one node: its state and the GPUs it holds. */
+export interface Instance {
+  key: string;
+  name: string;
+  bucket: string;
+  version: string;
+  status: string;
+  /** The GPU ids it holds; null when the node does not say. */
+  gpuIds: string[] | null;
+  /** True when the node has the same name twice (another bucket or version), so the line adds both. */
+  ambiguous: boolean;
+}
+
+/** One GPU of a node. */
+export interface GpuRow {
+  /** The runtime's device id, the number people pick when mapping GPUs: 0-based. */
+  id: string;
+  card: string | null;
+  uuid: string | null;
+  utilization: number | null;
+  usedBytes: number | null;
+  totalBytes: number | null;
+  /** The instances holding it; [] is free; null when the node does not say. */
+  holders: Instance[] | null;
+}
+
+export interface NodeRow {
+  key: string;
+  name: string;
+  /** What goes under the name: the node id when the name is a host name. */
+  sub: string | null;
+  provider: string | null;
+  /** "1 × H100 80GB", or "" for a host with no GPU. */
+  cards: string;
+  /** A host with an inference runtime and no GPU: it passes requests on to a remote API. */
+  remote: boolean;
+  /** Up or down; null when neither the metrics nor the resource manager say. */
+  up: boolean | null;
+  version: string | null;
+  lastSeen: string | null;
+  instances: Instance[];
+  gpus: GpuRow[];
+}
+
+/** Model states in words: "ready" -> "Ready", "not_ready" -> "Not ready". */
+export function stateWords(status: string): string {
+  return status ? status[0].toUpperCase() + status.slice(1).replace(/_/g, ' ') : 'No status';
+}
+
+/** Up from the fleet metrics; the resource manager's health (its report age) when the metrics have no reading. */
+export function nodeUp(healthy: boolean | null, metrics: Pick<InferenceNodeMetrics, 'up'> | null): boolean | null {
+  return metrics?.up ?? healthy;
+}
+
+function instances(n: NodeView, host: PoolHost): Instance[] {
+  const models = (n.inference?.models ?? []).filter(isInstance);
+  const names = new Map<string, number>();
+  for (const m of models) names.set(m.name, (names.get(m.name) ?? 0) + 1);
+  return models.map((m) => {
+    const ids = Array.isArray(m.device_ids) && m.device_ids.length > 0 ? [...m.device_ids] : null;
+    return {
+      key: `${m.bucket}/${m.name}/${m.version}`,
+      name: m.name,
+      bucket: m.bucket,
+      version: m.version,
+      status: m.status,
+      // A host that cannot say what each GPU holds does not say it per model either.
+      gpuIds: host.known || ids ? ids : null,
+      ambiguous: (names.get(m.name) ?? 0) > 1,
+    };
+  });
+}
+
+/** One row per inference host, then hosts only the metrics know; by name. */
+export function nodeRows(nodes: readonly NodeView[], metrics: readonly InferenceNodeMetrics[]): NodeRow[] {
+  const hosts = poolHosts(nodes);
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const used = new Set<InferenceNodeMetrics>();
+  const rows = hosts.map((h): NodeRow => {
+    const n = byId.get(h.node) as NodeView;
+    const m = metricsFor(h, metrics);
+    if (m) used.add(m);
+    const inst = instances(n, h);
+    return {
+      key: h.node,
+      name: h.host,
+      sub: h.host !== h.node ? h.node : null,
+      provider: h.provider,
+      cards: cardsLine(h),
+      remote: h.gpus.length === 0,
+      up: nodeUp(h.healthy, m),
+      version: m?.version ?? null,
+      lastSeen: m?.last_seen ?? n.last_seen,
+      instances: inst,
+      gpus: h.gpus.map((g, i): GpuRow => {
+        const gm = m?.gpus[i];
+        const dev = n.inference?.devices[i];
+        return {
+          id: g.id,
+          card: g.card,
+          uuid: gm?.id ?? null,
+          utilization: gm?.utilization ?? null,
+          usedBytes: gm?.memory_used_bytes ?? dev?.vram_used_bytes ?? null,
+          totalBytes: gm?.memory_total_bytes ?? (g.vramTotalBytes || null),
+          holders: g.models === null ? null : inst.filter((x) => x.gpuIds?.includes(g.id) && holdsMemory(x.status)),
+        };
+      }),
+    };
+  });
+  for (const m of metrics) {
+    if (used.has(m)) continue;
+    rows.push({
+      key: m.node,
+      name: m.node,
+      sub: null,
+      provider: null,
+      cards: '',
+      remote: false,
+      up: m.up,
+      version: m.version,
+      lastSeen: m.last_seen,
+      instances: [],
+      gpus: m.gpus.map((g, i) => ({
+        id: `${i}`,
+        card: null,
+        uuid: g.id,
+        utilization: g.utilization,
+        usedBytes: g.memory_used_bytes,
+        totalBytes: g.memory_total_bytes,
+        holders: null,
+      })),
+    });
+  }
+  return rows.sort((a, b) => a.name.localeCompare(b.name) || a.key.localeCompare(b.key));
+}
+
+const HOLDING = new Set(['loading', 'ready', 'unloading']);
+const holdsMemory = (status: string) => HOLDING.has(status);
+
+/** A model instance as name, state and GPUs: "GPUs not reported" when the node does not say, none for a remote host or a model not placed yet. */
+export function instanceLine(i: Instance, gpuHost: boolean): { name: string; state: string; gpus: string | null } {
+  const name = i.ambiguous ? `${i.name} ${i.version}` : i.name;
+  if (!gpuHost) return { name, state: stateWords(i.status), gpus: null };
+  const gpus = i.gpuIds ? `GPU ${gpuIds(i.gpuIds)}` : holdsMemory(i.status) ? 'GPUs not reported' : null;
+  return { name, state: stateWords(i.status), gpus };
+}
+
+/** "GPU 0" for the id the runtime gives the GPU. */
+export const gpuName = (id: string) => `GPU ${id}`;
+
+/** Memory over the GPUs that report both used and total, so the two compare; null when none does. */
+export function vramTotals(gpus: readonly GpuRow[]): { used: number; total: number } | null {
+  const both = gpus.filter((g) => g.usedBytes !== null && g.totalBytes !== null);
+  if (both.length === 0) return null;
+  return { used: sumKnown(both.map((g) => g.usedBytes)) ?? 0, total: sumKnown(both.map((g) => g.totalBytes)) ?? 0 };
+}
+
+/** Mean utilisation of the GPUs that report one (a share, 0 to 1); null when none does. */
+export function meanUtilisation(gpus: readonly GpuRow[]): number | null {
+  const known = gpus.map((g) => g.utilization).filter((u): u is number => u !== null);
+  return known.length === 0 ? null : known.reduce((a, b) => a + b, 0) / known.length;
+}

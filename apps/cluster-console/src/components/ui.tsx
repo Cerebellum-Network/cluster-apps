@@ -142,6 +142,12 @@ export function Status({ tone, children }: { tone: Tone; children: ReactNode }) 
   );
 }
 
+/** A node's state from its metrics: Up, Down, or no reading. */
+export function UpStatus({ up }: { up: boolean | null }) {
+  if (up === null) return <Status tone="neutral">No reading</Status>;
+  return up ? <Status tone="success">Up</Status> : <Status tone="danger">Down</Status>;
+}
+
 /** The page's title, one line on what it answers, and when it was read. */
 export function PageHeader({
   title,
@@ -420,6 +426,8 @@ export interface Column<T> {
   render: (row: T) => ReactNode;
   align?: 'left' | 'right';
   width?: number | string;
+  /** Keeps the column in view while the table scrolls sideways. */
+  sticky?: boolean;
 }
 
 /**
@@ -461,7 +469,12 @@ export function RowsTable<T>({
           <TableRow sx={{ backgroundColor: color.inset }}>
             {expands && <TableCell width={28} />}
             {columns.map((c, i) => (
-              <TableCell key={i} align={c.align} width={c.width}>
+              <TableCell
+                key={i}
+                align={c.align}
+                width={c.width}
+                sx={c.sticky ? { position: 'sticky', left: 0, zIndex: 1, backgroundColor: color.inset } : undefined}
+              >
                 {c.label}
               </TableCell>
             ))}
@@ -510,7 +523,14 @@ export function RowsTable<T>({
                     </TableCell>
                   )}
                   {columns.map((c, ci) => (
-                    <TableCell key={ci} align={c.align} sx={{ verticalAlign: 'middle' }}>
+                    <TableCell
+                      key={ci}
+                      align={c.align}
+                      sx={{
+                        verticalAlign: 'middle',
+                        ...(c.sticky ? { position: 'sticky', left: 0, zIndex: 1, backgroundColor: color.surface } : {}),
+                      }}
+                    >
                       {c.render(r)}
                     </TableCell>
                   ))}

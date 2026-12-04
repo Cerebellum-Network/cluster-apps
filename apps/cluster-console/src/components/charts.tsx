@@ -457,6 +457,7 @@ export function QuotaBar({
   quotaMissing,
   totalMissing,
   totalLabel = 'on the machine',
+  noQuota = false,
 }: {
   /** How the total is named after its figure: "on the machine", "of GPU memory". */
   totalLabel?: string;
@@ -467,6 +468,8 @@ export function QuotaBar({
   /** Why there is no quota, when there is none. */
   quotaMissing?: string;
   totalMissing?: string;
+  /** The thing measured has no quota (GPU memory): say nothing about one. */
+  noQuota?: boolean;
 }) {
   const span = total ?? quota ?? used ?? 0;
   const pct = (v: number | null) => (v !== null && span > 0 ? `${Math.min(100, (100 * v) / span)}%` : '0%');
@@ -519,7 +522,7 @@ export function QuotaBar({
             of {format(quota)} quota{ofQuota ? ` (${ofQuota})` : ''}
           </>
         ) : (
-          <span title={quotaMissing}> · quota not available</span>
+          !noQuota && <span title={quotaMissing}> · quota not available</span>
         )}
         {total !== null ? (
           <>
