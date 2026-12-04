@@ -124,44 +124,95 @@ export const SELL_UP_TO = 150;
 /** Copies of each byte on the storage nodes: a quota of 1 GB takes 3 GB of disk. */
 export const DISK_COPIES = 3;
 
+/** A cap's pattern as the gateway reads it: "*" any run of characters (slashes too), "?" any one. */
 const globRe = (pattern: string) =>
-  new RegExp(`^${pattern.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`);
+  new RegExp(
+    `^${pattern
+      .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+      .replace(/\*/g, '.*')
+      .replace(/\?/g, '.')}$`,
+  );
+const isGlob = (pattern: string) => /[*?]/.test(pattern);
 
-/** A plan's cap on one model: its own entry, then a matching pattern, then "*". */
-function modelCap(l: PlanLimits, model: string): number | undefined {
+/**
+ * A plan's cap on one served instance, resolved as the gateway does
+ * (inference-gateway limits/profiles.go): its exact id, its exact name, then
+ * the patterns longest first ("*" last), each tried on the id and the name.
+ */
+function capFor(ms: Record<string, { maxInFlight: number }>, name: string, id: string | null): number | undefined {
+  if (id !== null && ms[id]) return ms[id].maxInFlight;
+  if (ms[name]) return ms[name].maxInFlight;
+  const globs = Object.keys(ms)
+    .filter(isGlob)
+    .sort((a, b) => b.length - a.length || (a < b ? -1 : a > b ? 1 : 0));
+  for (const g of globs) {
+    const re = globRe(g);
+    if ((id !== null && re.test(id)) || re.test(name)) return ms[g].maxInFlight;
+  }
+  return undefined;
+}
+
+/**
+ * A plan's cap on a model: resolved for each instance it is served as (the
+ * highest of them), or by its name when no node serves it.
+ */
+function modelCap(l: PlanLimits, model: string, ids: string[]): number | undefined {
   const ms = l.inference?.models;
   if (!ms) return undefined;
-  if (ms[model]) return ms[model].maxInFlight;
-  for (const [pattern, v] of Object.entries(ms)) {
-    if (pattern !== '*' && pattern.includes('*') && globRe(pattern).test(model)) return v.maxInFlight;
-  }
-  return ms['*']?.maxInFlight;
+  const caps = (ids.length ? ids : [null])
+    .map((id) => capFor(ms, model, id))
+    .filter((n): n is number => n !== undefined);
+  return caps.length ? Math.max(...caps) : undefined;
 }
 
 /**
  * The most requests at once one account on the plan can put on a model: its
  * whole-account limit, or its cap on that model if lower.
  */
-export function limitFor(l: PlanLimits, model: string): number | undefined {
-  const caps = [l.inference_max_in_flight, modelCap(l, model)].filter((n): n is number => n !== undefined);
+export function limitFor(l: PlanLimits, model: string, ids: string[] = []): number | undefined {
+  const caps = [l.inference_max_in_flight, modelCap(l, model, ids)].filter((n): n is number => n !== undefined);
   return caps.length ? Math.min(...caps) : undefined;
 }
 
+/** A model the plans are checked against. */
+export interface CapacityRow {
+  model: string;
+  ids: string[];
+  capacity: number | null;
+  source: 'nodes' | 'setting';
+  /** What the ready nodes report now. */
+  nodes: number | null;
+  served: boolean;
+}
+
 /**
- * The models to check and each one's capacity. With the cluster's settings
- * (console backend), a model's capacity is its setting, and a model with
- * none is not checked; what the nodes report is kept beside it. Without them
- * (a backend before the settings), the nodes' ceilings stand in.
+ * The models to check and each one's capacity. The console backend's
+ * /capacity gives them: what each model's nodes serve, unless the manager
+ * overrides it. A backend before it (404) leaves the nodes' ceilings from
+ * /inference, grouped by model name as the backend does.
  */
 export function capacityModels(
-  nodes: { model: string; ceiling: number | null }[] | null,
+  nodes: { model: string; bucket: string; version: string; ceiling: number | null }[] | null,
   settings: CapacitySettings | null,
-): { model: string; capacity: number | null; observed: number | null }[] | null {
-  if (!settings) return nodes?.map((m) => ({ model: m.model, capacity: m.ceiling, observed: m.ceiling })) ?? null;
-  const observed = new Map((nodes ?? []).map((m) => [m.model, m.ceiling]));
-  const set = new Map(settings.models.map((m) => [m.model, m.capacity]));
-  const names = [...new Set([...set.keys(), ...observed.keys()])].sort();
-  return names.map((model) => ({ model, capacity: set.get(model) ?? null, observed: observed.get(model) ?? null }));
+): CapacityRow[] | null {
+  if (settings) return settings.models.map((m) => ({ ...m, ids: m.ids ?? [] }));
+  if (!nodes) return null;
+  const by = new Map<string, CapacityRow>();
+  for (const n of nodes) {
+    const row = by.get(n.model) ?? {
+      model: n.model,
+      ids: [],
+      capacity: null,
+      source: 'nodes',
+      nodes: null,
+      served: true,
+    };
+    row.ids.push(`${n.bucket}/${n.model}/${n.version}`);
+    if (n.ceiling) row.nodes = (row.nodes ?? 0) + n.ceiling;
+    row.capacity = row.nodes;
+    by.set(n.model, row);
+  }
+  return [...by.values()].sort((a, b) => (a.model < b.model ? -1 : a.model > b.model ? 1 : 0));
 }
 
 /** Free is best effort: a public plan with no fee is not counted against capacity. */
@@ -196,7 +247,7 @@ export interface CapacityCheck {
  */
 export function capacityCheck(
   plans: AdminPlan[],
-  models: { model: string; capacity: number | null }[],
+  models: Pick<CapacityRow, 'model' | 'capacity' | 'ids'>[],
   diskTotalBytes: number | null,
   sellUpTo: number,
 ): CapacityCheck {
@@ -210,7 +261,7 @@ export function capacityCheck(
     models: models.map((m) =>
       load(
         m.model,
-        paying.reduce((n, p) => n + holders(p) * (limitFor(p.limits, m.model) ?? 0), 0),
+        paying.reduce((n, p) => n + holders(p) * (limitFor(p.limits, m.model, m.ids) ?? 0), 0),
         m.capacity || null,
       ),
     ),
@@ -235,7 +286,7 @@ export function capacityCheck(
       const n = Math.max(0, Math.floor(left / each));
       if (!best || n < best.n) best = { n, by };
     };
-    for (const m of out.models) consider(m.name, room(m), limitFor(p.limits, m.name));
+    out.models.forEach((m, i) => consider(m.name, room(m), limitFor(p.limits, m.name, models[i].ids)));
     if (out.storage) consider('storage', room(out.storage), p.limits.storage_gb);
     out.fits[p.id] = best;
   }

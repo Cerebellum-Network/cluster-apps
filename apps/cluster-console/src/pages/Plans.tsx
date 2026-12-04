@@ -38,6 +38,7 @@ import {
   draftOf,
   SELL_UP_TO,
   type CapacityCheck,
+  type CapacityRow,
   type Draft,
   type Field,
   type Load,
@@ -94,8 +95,9 @@ export function Plans() {
   );
   const inf = useView<InferenceView>('/inference', undefined, 60_000);
   const disk = useView<StorageView>('/storage', { days: 1 }, 300_000);
-  // The cluster's selling settings (console backend); a backend without them
-  // answers 404, and the nodes' ceilings stand in.
+  // The cluster's selling settings (console backend): each model's capacity
+  // (what its nodes serve, unless overridden), the overcommit and the disk. A
+  // backend without them answers 404, and /inference and /storage stand in.
   const caps = useView<CapacitySettings>('/capacity', undefined, 300_000);
   const [dialog, setDialog] = useState<
     { kind: 'create' } | { kind: 'unpin'; plan: AdminPlan } | { kind: 'settings'; plan: AdminPlan } | null
@@ -155,13 +157,18 @@ export function Plans() {
           calls={calls}
           plans={plans}
           models={capacityModels(
-            inf.data?.models.map((m) => ({ model: m.model, ceiling: m.ceiling })) ?? null,
+            inf.data?.models.map((m) => ({
+              model: m.model,
+              bucket: m.bucket,
+              version: m.version,
+              ceiling: m.ceiling,
+            })) ?? null,
             caps.data ?? null,
           )}
           overcommit={caps.data?.overcommit_percent ?? null}
-          modelsError={inf.error}
-          disk={diskTotal(disk.data)}
-          diskError={disk.error}
+          modelsError={caps.data ? null : inf.error}
+          disk={caps.data ? caps.data.storage.disk_bytes : diskTotal(disk.data)}
+          diskError={caps.data ? null : disk.error}
           refresh={v.refresh}
           open={setDialog}
         />
@@ -193,7 +200,7 @@ function Board({
 }: {
   calls: Calls;
   plans: AdminPlan[];
-  models: { model: string; capacity: number | null; observed: number | null }[] | null;
+  models: CapacityRow[] | null;
   modelsError: Error | null;
   overcommit: number | null;
   disk: number | null;
@@ -386,7 +393,7 @@ function Board({
           modelsError={modelsError}
           diskError={diskError}
           disk={disk}
-          observed={new Map((models ?? []).map((m) => [m.model, m.observed]))}
+          rows={new Map((models ?? []).map((m) => [m.model, m]))}
           overcommit={overcommit}
           sellUpTo={sellUpTo}
           setSellUpTo={setSellUpTo}
@@ -681,7 +688,7 @@ function CapacityPanel({
   modelsError,
   diskError,
   disk,
-  observed,
+  rows,
   overcommit,
   sellUpTo,
   setSellUpTo,
@@ -691,7 +698,7 @@ function CapacityPanel({
   modelsError: Error | null;
   diskError: Error | null;
   disk: number | null;
-  observed: Map<string, number | null>;
+  rows: Map<string, CapacityRow>;
   overcommit: number | null;
   sellUpTo: string;
   setSellUpTo: (v: string) => void;
@@ -699,10 +706,20 @@ function CapacityPanel({
 }) {
   const figure = (l: Load, unit?: (n: number) => string) =>
     l.capacity === null
-      ? overcommit !== null
-        ? `no capacity set${observed.get(l.name) ? ` · nodes report ${num(observed.get(l.name), 0)}` : ''}`
-        : 'capacity not known'
+      ? 'capacity not known'
       : `${unit ? unit(l.sold) : num(l.sold, 0)} of ${unit ? unit(l.capacity) : num(l.capacity, 0)} · ${Math.round(l.share!)}%`;
+  // Where a model's capacity comes from: what its nodes serve, or the
+  // manager's setting in the console backend (with the nodes' figure beside).
+  const origin = (r: CapacityRow | undefined) =>
+    !r
+      ? null
+      : r.source === 'setting'
+        ? r.served
+          ? `set in the console backend${r.nodes !== null ? ` · nodes serve ${num(r.nodes, 0)}` : ''}`
+          : 'set in the console backend · no node serves this model'
+        : r.capacity === null
+          ? 'no ready node reports a ceiling'
+          : 'what its ready nodes serve now';
   const gb = (n: number) => bytes(n * 1e9);
   return (
     <Panel
@@ -749,6 +766,16 @@ function CapacityPanel({
                 {figure(m)}
               </Typography>
             </Stack>
+            {origin(rows.get(m.name)) && (
+              <Typography
+                sx={{
+                  ...text.caption,
+                  color: rows.get(m.name)?.served === false ? color.warning : color.textTertiary,
+                }}
+              >
+                {origin(rows.get(m.name))}
+              </Typography>
+            )}
             {m.capacity !== null && <Bar load={m} sell={sell} />}
           </Box>
         ))}
