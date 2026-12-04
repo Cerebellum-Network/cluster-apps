@@ -1,8 +1,19 @@
 import { describe, expect, it } from 'vitest';
 
-import type { AdminPlan } from '~/api/plans';
+import type { AdminPlan, CapacitySettings } from '~/api/plans';
 
-import { capacityCheck, capacityGaps, capacityModels, changeOf, counted, dirty, draftOf, limitFor } from './plansEdit';
+import {
+  capacityCheck,
+  capacityGaps,
+  capacityModels,
+  changeOf,
+  counted,
+  dirty,
+  draftOf,
+  limitFor,
+  storageFigure,
+  storageHow,
+} from './plansEdit';
 
 const base: Omit<AdminPlan, 'id' | 'name'> = {
   fee_cents: 0,
@@ -139,9 +150,9 @@ describe('capacity', () => {
     expect(counted(custom)).toBe(true);
   });
 
-  it('sums accounts × limit per model and quota against the usable disk', () => {
-    // 680 TB of disk ÷ 3 copies = 226.7 TB usable.
-    const c = capacityCheck([free, pro, custom], models, 680e12, 150);
+  it('sums accounts × limit per model and quota against the storage capacity (user bytes)', () => {
+    // 226.7 TB of storage, as /capacity serves it.
+    const c = capacityCheck([free, pro, custom], models, 680e12 / 3, 150);
     expect(c.models.map((m) => [m.name, m.sold, m.capacity])).toEqual([
       ['glm-5.3', 40, 64],
       ['qwen3-32b-awq', 24, 32],
@@ -188,7 +199,7 @@ describe('capacityModels', () => {
       capacityModels(nodes, {
         overcommit_percent: 150,
         models: [glm],
-        storage: { disk_bytes: 1e12 },
+        storage: { capacity_bytes: 1e12 / 3, source: 'nodes', disk_bytes: 1e12, redundancy: null },
         missing: [],
         read_at: '2026-12-04T10:00:00Z',
       }),
@@ -211,10 +222,16 @@ describe('capacityModels', () => {
 });
 
 describe('what /capacity could not read', () => {
-  const settings = (missing: { source: string; detail: string }[], disk: number | null) => ({
+  const ec = { ec_required: 16, ec_total: 48, replication_total: 20 };
+  const settings = (
+    missing: { source: string; detail: string }[],
+    disk: number | null,
+    redundancy: typeof ec | null = ec,
+    capacity: number | null = disk === null ? null : disk / 3,
+  ) => ({
     overcommit_percent: 150,
     models: [{ model: 'gemma4_31b', ids: [], capacity: 32, source: 'setting' as const, nodes: null, served: false }],
-    storage: { disk_bytes: disk },
+    storage: { capacity_bytes: capacity, source: 'nodes' as const, disk_bytes: disk, redundancy },
     missing,
     read_at: '2026-12-04T00:00:00Z',
   });
@@ -232,6 +249,42 @@ describe('what /capacity could not read', () => {
     expect(capacityGaps(settings([], null)).disk?.source).toBe('console backend');
     expect(capacityGaps(settings([], null)).models).toBeNull();
     expect(capacityModels(null, settings([], null))?.[0].served).toBe(false);
+  });
+  it('a disk but no capacity: the chain not read, or no erasure coding on it', () => {
+    const chain = { source: 'blockchain DdcClusters.Clusters', detail: 'connection refused' };
+    expect(capacityGaps(settings([chain], 6e12, null, null)).disk).toEqual(chain);
+    expect(capacityGaps(settings([], 6e12, { ...ec, ec_required: 0, ec_total: 0 }, null)).disk?.detail).toMatch(
+      /STORAGE_CAPACITY_BYTES/,
+    );
+    expect(capacityGaps(settings([chain], null, null, 5e12)).disk).toBeNull();
+  });
+});
+
+describe('the storage capacity the quotas are checked against', () => {
+  const ec = { ec_required: 16, ec_total: 48, replication_total: 20 };
+  const caps = (storage: CapacitySettings['storage']): CapacitySettings => ({
+    overcommit_percent: 150,
+    models: [],
+    storage,
+    missing: [],
+    read_at: '2026-12-04T00:00:00Z',
+  });
+  it("is /capacity's, in user bytes, with how it was found", () => {
+    const est = storageFigure(caps({ capacity_bytes: 2e12, source: 'nodes', disk_bytes: 6e12, redundancy: ec }), null);
+    expect(est).toEqual({ bytes: 2e12, source: 'nodes', disk: 6e12, redundancy: ec });
+    expect(storageHow(est)).toMatch(/of disk × 16\/48 \(erasure coding on chain\)/);
+    const set = storageFigure(
+      caps({ capacity_bytes: 1e12, source: 'setting', disk_bytes: 6e12, redundancy: ec }),
+      null,
+    );
+    expect(set.bytes).toBe(1e12);
+    expect(storageHow(set)).toMatch(/STORAGE_CAPACITY_BYTES/);
+  });
+  it('without /capacity: the disk ÷ 3 copies, said so', () => {
+    const f = storageFigure(null, 6e12);
+    expect(f).toEqual({ bytes: 2e12, source: 'copies', disk: 6e12, redundancy: null });
+    expect(storageHow(f)).toMatch(/÷ 3 copies/);
+    expect(storageFigure(null, null).bytes).toBeNull();
   });
 });
 

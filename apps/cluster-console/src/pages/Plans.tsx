@@ -35,15 +35,17 @@ import {
   changeOf,
   counted,
   dirty,
-  DISK_COPIES,
   draftOf,
   SELL_UP_TO,
+  storageFigure,
+  storageHow,
   type CapacityCheck,
   type CapacityRow,
   type Draft,
   type Field,
   type Load,
   type PlanChange,
+  type StorageFigure,
 } from './plansEdit';
 import {
   emptyTerms,
@@ -168,7 +170,7 @@ export function Plans() {
           )}
           overcommit={caps.data?.overcommit_percent ?? null}
           modelsError={caps.data ? capacityGaps(caps.data).models : inf.error}
-          disk={caps.data ? caps.data.storage.disk_bytes : diskTotal(disk.data)}
+          storage={storageFigure(caps.data ?? null, caps.data ? null : diskTotal(disk.data))}
           diskError={caps.data ? capacityGaps(caps.data).disk : disk.error}
           refresh={v.refresh}
           open={setDialog}
@@ -194,7 +196,7 @@ function Board({
   models,
   modelsError,
   overcommit,
-  disk,
+  storage,
   diskError,
   refresh,
   open,
@@ -204,7 +206,7 @@ function Board({
   models: CapacityRow[] | null;
   modelsError: SourceError | Error | null;
   overcommit: number | null;
-  disk: number | null;
+  storage: StorageFigure;
   diskError: SourceError | Error | null;
   refresh: () => void;
   open: (d: { kind: 'unpin' | 'settings'; plan: AdminPlan }) => void;
@@ -240,7 +242,7 @@ function Board({
     const c = byId[p.id];
     return c?.terms ? { ...p, ...c.terms } : p;
   });
-  const check = models ? capacityCheck(edited, models, disk, sell) : null;
+  const check = models ? capacityCheck(edited, models, storage.bytes, sell) : null;
   const over = check ? [...check.models, ...(check.storage ? [check.storage] : [])].filter((l) => l.over) : [];
 
   const save = async () => {
@@ -393,7 +395,7 @@ function Board({
           check={check}
           modelsError={modelsError}
           diskError={diskError}
-          disk={disk}
+          storage={storage}
           rows={new Map((models ?? []).map((m) => [m.model, m]))}
           overcommit={overcommit}
           sellUpTo={sellUpTo}
@@ -688,7 +690,7 @@ function CapacityPanel({
   check,
   modelsError,
   diskError,
-  disk,
+  storage,
   rows,
   overcommit,
   sellUpTo,
@@ -698,7 +700,7 @@ function CapacityPanel({
   check: CapacityCheck | null;
   modelsError: SourceError | Error | null;
   diskError: SourceError | Error | null;
-  disk: number | null;
+  storage: StorageFigure;
   rows: Map<string, CapacityRow>;
   overcommit: number | null;
   sellUpTo: string;
@@ -809,14 +811,14 @@ function CapacityPanel({
                 </Stack>
                 <Bar load={check.storage} sell={sell} />
                 <Typography sx={{ ...text.caption, color: color.textTertiary, marginTop: 1 }}>
-                  {gb(check.storage.capacity ?? 0)} usable = {bytes(disk)} of disk ÷ {DISK_COPIES} copies. Delivery has
-                  no capacity figure yet.
+                  {gb(check.storage.capacity ?? 0)} of storage {storageHow(storage)}. Quotas and capacity count the
+                  bytes users upload. Delivery has no capacity figure yet.
                 </Typography>
               </>
             ) : diskError ? (
-              <CouldNotRead error={diskError} what="the storage disk" />
+              <CouldNotRead error={diskError} what="the storage capacity" />
             ) : (
-              <Typography sx={text.secondary}>Reading the storage disk…</Typography>
+              <Typography sx={text.secondary}>Reading the storage capacity…</Typography>
             )}
           </Box>
         )}

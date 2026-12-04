@@ -1,5 +1,6 @@
-import type { AdminPlan, CapacitySettings, PlanLimits, PlanSettings, PlanTerms } from '~/api/plans';
+import type { AdminPlan, CapacitySettings, PlanLimits, PlanSettings, PlanTerms, StorageRedundancy } from '~/api/plans';
 import type { SourceError } from '~/api/types';
+import { bytes } from '~/format';
 
 import { formFromTerms, givesLess, holders, termsDiff, termsFromForm } from './plansModel';
 
@@ -122,8 +123,45 @@ export const dirty = (c: PlanChange) => !!c.terms || !!c.settings;
 
 /** What the plans sell is checked against this share of capacity by default (nothing is reserved). */
 export const SELL_UP_TO = 150;
-/** Copies of each byte on the storage nodes: a quota of 1 GB takes 3 GB of disk. */
+/**
+ * Without /capacity (a console backend before it): each byte is taken to use 3
+ * of disk, as erasure coding 16 of 48 does on devnet.
+ */
 export const DISK_COPIES = 3;
+
+/** The storage capacity the quotas are checked against, and how it was found. */
+export interface StorageFigure {
+  /** User bytes; null when not known. */
+  bytes: number | null;
+  /** "setting" and "nodes" as /capacity says; "copies": the disk ÷ DISK_COPIES without /capacity. */
+  source: 'setting' | 'nodes' | 'copies';
+  disk: number | null;
+  redundancy: StorageRedundancy | null;
+}
+
+/** /capacity's storage, or without it the disk ÷ DISK_COPIES. */
+export function storageFigure(caps: CapacitySettings | null, disk: number | null): StorageFigure {
+  if (caps) {
+    const s = caps.storage;
+    return { bytes: s.capacity_bytes, source: s.source, disk: s.disk_bytes, redundancy: s.redundancy };
+  }
+  return { bytes: disk === null ? null : disk / DISK_COPIES, source: 'copies', disk, redundancy: null };
+}
+
+/** Where a known storage capacity comes from, for the caption under the check. */
+export function storageHow(f: StorageFigure): string {
+  const r = f.redundancy;
+  switch (f.source) {
+    case 'setting':
+      return 'set in the console backend (STORAGE_CAPACITY_BYTES)';
+    case 'nodes':
+      return r
+        ? `= ${bytes(f.disk)} of disk × ${r.ec_required}/${r.ec_total} (erasure coding on chain); the disk's other uses are not taken off`
+        : `from ${bytes(f.disk)} of disk`;
+    case 'copies':
+      return `≈ ${bytes(f.disk)} of disk ÷ ${DISK_COPIES} copies (this console backend serves no storage capacity)`;
+  }
+}
 
 /** A cap's pattern as the gateway reads it: "*" any run of characters (slashes too), "?" any one. */
 const globRe = (pattern: string) =>
@@ -233,14 +271,28 @@ export function capacityModels(
  */
 export function capacityGaps(s: CapacitySettings): { models: SourceError | null; disk: SourceError | null } {
   const models = s.missing.find((m) => m.source.startsWith('resource-manager')) ?? null;
-  const disk =
-    s.storage.disk_bytes !== null
-      ? null
-      : (s.missing.find((m) => m.source.includes('storage_total')) ??
+  const st = s.storage;
+  let disk: SourceError | null = null;
+  if (st.capacity_bytes === null) {
+    if (st.disk_bytes === null) {
+      disk = s.missing.find((m) => m.source.includes('storage_total')) ??
         s.missing.find((m) => m.source.includes('storage')) ?? {
           source: 'console backend',
           detail: 'It served no figure for the storage disk.',
-        });
+        };
+    } else if (st.redundancy === null) {
+      disk = s.missing.find((m) => m.source.startsWith('blockchain')) ?? {
+        source: 'console backend',
+        detail: "It served no erasure coding for the cluster, so the disk's capacity in user bytes is not known.",
+      };
+    } else {
+      disk = {
+        source: 'blockchain',
+        detail:
+          'The cluster sets no erasure coding, so the storage capacity cannot be estimated from the disk: set STORAGE_CAPACITY_BYTES in the console backend.',
+      };
+    }
+  }
   return { models, disk };
 }
 
@@ -260,7 +312,7 @@ export interface Load {
 
 export interface CapacityCheck {
   models: Load[];
-  /** Storage quotas against the usable disk (disk ÷ copies), in GB. */
+  /** Storage quotas against the storage capacity (user bytes), in GB. */
   storage: Load | null;
   /** Counted plans that set no inference limit, so cannot be counted. */
   unlimited: string[];
@@ -271,13 +323,13 @@ export interface CapacityCheck {
 /**
  * "If every paying customer ran all they may on one model at once": for each
  * model, the counted plans' accounts × their limit on it, against the model's
- * capacity; and their storage quotas against the usable disk. A check for the
+ * capacity; and their storage quotas against the storage capacity. A check for the
  * manager, not a rule.
  */
 export function capacityCheck(
   plans: AdminPlan[],
   models: Pick<CapacityRow, 'model' | 'capacity' | 'ids'>[],
-  diskTotalBytes: number | null,
+  storageBytes: number | null,
   sellUpTo: number,
 ): CapacityCheck {
   const paying = plans.filter(counted);
@@ -295,12 +347,12 @@ export function capacityCheck(
       ),
     ),
     storage:
-      diskTotalBytes === null
+      storageBytes === null
         ? null
         : load(
             'Storage quotas',
             paying.reduce((n, p) => n + holders(p) * (p.limits.storage_gb ?? 0), 0),
-            diskTotalBytes / 1e9 / DISK_COPIES,
+            storageBytes / 1e9,
           ),
     unlimited: paying
       .filter((p) => p.limits.inference_max_in_flight === undefined && !p.limits.inference?.models)
