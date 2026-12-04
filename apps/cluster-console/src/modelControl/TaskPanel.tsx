@@ -176,7 +176,7 @@ export function TaskPanel({
   const since = elapsed(task.started_at, now);
   const load = pickProgress(task, progress);
   const steps = loadSteps(load, now);
-  const tail = logTail(task);
+  const tail = logTail(task.load);
 
   if (phase === 'working') {
     return (
@@ -195,7 +195,7 @@ export function TaskPanel({
             <Typography sx={{ fontSize: 12.5, color: color.textSecondary, marginTop: 1 }}>
               Started {since} ago.
             </Typography>
-            <EngineLog p={load} />
+            <EngineLog load={load} />
           </>
         ) : (
           <>

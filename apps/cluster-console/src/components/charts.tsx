@@ -5,6 +5,8 @@ import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Too
 
 import type { DACEra } from '~/api/types';
 
+import { eraLengthMs } from '~/pages/dac';
+
 import { color, Disclosure, text } from './ui';
 
 /**
@@ -362,11 +364,7 @@ export function EraStrip({
   compact?: boolean;
 }) {
   const { days, slots, counts } = useMemo(() => {
-    const lens = eras
-      .map((e) => Date.parse(e.end) - Date.parse(e.start))
-      .filter((n) => n > 0)
-      .sort((a, b) => a - b);
-    const eraMs = lens.length ? lens[Math.floor(lens.length / 2)] : HOUR;
+    const eraMs = eraLengthMs(eras, HOUR);
     const perDay = Math.max(1, Math.round(86_400_000 / eraMs));
     const byDay = new Map<string, (DACEra | null)[]>();
     const c = new Map<string, number>();

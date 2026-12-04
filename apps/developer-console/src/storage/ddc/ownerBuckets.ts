@@ -86,9 +86,7 @@ export async function listOwnerBuckets(
   for (let page = 0; page < maxPages; page++) {
     // owner is REQUIRED by the contract: unfiltered this route would mean every
     // bucket on the network, so the index answers 400 without it.
-    const url =
-      `${base}/v1/buckets?owner=${encodeURIComponent(ownerPubkeyHex)}` +
-      (after ? `&after=${after}` : '');
+    const url = `${base}/v1/buckets?owner=${encodeURIComponent(ownerPubkeyHex)}` + (after ? `&after=${after}` : '');
     const res = await doFetch(url, { method: 'GET', signal: timeoutSignal(READ_FETCH_TIMEOUT_MS) });
     if (!res.ok) {
       throw new Error(`GET ${url} failed: ${res.status}`);

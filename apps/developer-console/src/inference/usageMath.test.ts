@@ -30,18 +30,38 @@ const instant = (label: string, values: Record<string, number>): Series[] =>
   Object.entries(values).map(([k, v]) => ({ labels: { [label]: k }, points: [[0, v]] }));
 
 const emptyReads = (): InstantReads => ({
-  gpu: new Map(), requests: new Map(), tokensIn: new Map(), tokensCached: new Map(), tokensOut: new Map(),
-  peak: new Map(), limits: new Map(), refusedLimit: new Map(), refusedFull: new Map(),
+  gpu: new Map(),
+  requests: new Map(),
+  tokensIn: new Map(),
+  tokensCached: new Map(),
+  tokensOut: new Map(),
+  peak: new Map(),
+  limits: new Map(),
+  refusedLimit: new Map(),
+  refusedFull: new Map(),
   prev: { gpu: new Map(), requests: new Map(), refused: new Map(), peak: new Map() },
 });
 
 const row = (o: Partial<UsageRow> & { model: string }): UsageRow => ({
-  gpu: 0, requests: 0, tokensIn: 0, tokensCached: 0, tokensOut: 0, peak: 0, limit: null, refusedLimit: 0, refusedFull: 0,
+  gpu: 0,
+  requests: 0,
+  tokensIn: 0,
+  tokensCached: 0,
+  tokensOut: 0,
+  peak: 0,
+  limit: null,
+  refusedLimit: 0,
+  refusedFull: 0,
   prevPeak: 0,
   ...o,
 });
 
-const noPrev = (): InstantReads['prev'] => ({ gpu: new Map(), requests: new Map(), refused: new Map(), peak: new Map() });
+const noPrev = (): InstantReads['prev'] => ({
+  gpu: new Map(),
+  requests: new Map(),
+  refused: new Map(),
+  peak: new Map(),
+});
 
 describe('window and steps', () => {
   it('keeps every preset within MAX_BARS and picks hourly bars for 7d', () => {
@@ -78,7 +98,13 @@ describe('window and steps', () => {
 describe('byLabel', () => {
   it('reads the last point per model, reduces ids to the bare name, drops zeros', () => {
     const series: Series[] = [
-      { labels: { model: '1338/glm-5.3/v1' }, points: [[0, 1], [1, 4]] },
+      {
+        labels: { model: '1338/glm-5.3/v1' },
+        points: [
+          [0, 1],
+          [1, 4],
+        ],
+      },
       { labels: { model: 'qwen' }, points: [[1, 0]] },
       { labels: {}, points: [[1, 9]] },
     ];
@@ -102,7 +128,11 @@ describe('usageRows', () => {
     const r = emptyReads();
     r.refusedFull = M({ a: 2 });
     r.peak = M({ b: 1 });
-    expect(usageRows(r).map((x) => x.model).sort()).toEqual(['a', 'b']);
+    expect(
+      usageRows(r)
+        .map((x) => x.model)
+        .sort(),
+    ).toEqual(['a', 'b']);
   });
 
   it('fills a missing limit from /limits and sorts by GPU units', () => {
@@ -121,7 +151,12 @@ describe('tiles and deltas', () => {
       row({ model: 'a', gpu: 6, requests: 30 }),
       row({ model: 'b', gpu: 6, requests: 10, refusedLimit: 3, refusedFull: 2 }),
     ];
-    const t = usageTiles(rows, { gpu: M({ a: 4, b: 6 }), requests: M({ a: 30, b: 10 }), refused: M({ a: 1 }), peak: M({ a: 2 }) });
+    const t = usageTiles(rows, {
+      gpu: M({ a: 4, b: 6 }),
+      requests: M({ a: 30, b: 10 }),
+      refused: M({ a: 1 }),
+      peak: M({ a: 2 }),
+    });
     expect(t.gpu.total).toBe(12);
     expect(t.gpu.change).toEqual({ kind: 'up', ratio: 0.2 });
     expect(t.requests.change).toEqual({ kind: 'flat' });
@@ -145,7 +180,12 @@ describe('tiles and deltas', () => {
   });
 
   it('narrows the previous period by the same filter as this one', () => {
-    const prev = { gpu: M({ a: 10, b: 4 }), requests: M({ a: 100, b: 40 }), refused: M({ a: 4, b: 1 }), peak: noPrev().peak };
+    const prev = {
+      gpu: M({ a: 10, b: 4 }),
+      requests: M({ a: 100, b: 40 }),
+      refused: M({ a: 4, b: 1 }),
+      peak: noPrev().peak,
+    };
     const rows = [row({ model: 'b', gpu: 2, requests: 20 })];
     const t = usageTiles(rows, prev, (m) => m === 'b');
     expect(t.requests.change).toEqual({ kind: 'down', ratio: 0.5 });
@@ -162,11 +202,14 @@ describe('tiles and deltas', () => {
   });
 
   it('picks the model closest to its limit by ratio, not by raw peak', () => {
-    const t = usageTiles([
-      row({ model: 'busy', requests: 1, peak: 10, limit: 20 }),
-      row({ model: 'tight', requests: 1, peak: 8, limit: 8, prevPeak: 5 }),
-      row({ model: 'full', requests: 1, peak: 4, limit: 4, prevPeak: 3 }),
-    ], noPrev());
+    const t = usageTiles(
+      [
+        row({ model: 'busy', requests: 1, peak: 10, limit: 20 }),
+        row({ model: 'tight', requests: 1, peak: 8, limit: 8, prevPeak: 5 }),
+        row({ model: 'full', requests: 1, peak: 4, limit: 4, prevPeak: 3 }),
+      ],
+      noPrev(),
+    );
     expect(t.closest).toMatchObject({ model: 'full', peak: 4, limit: 4, othersAtLimit: 1, prevPeak: 3 });
   });
 
@@ -215,7 +258,15 @@ describe('stepsByModel', () => {
   const w = { fromMs: 0, toMs: 3 * H, barMs: H };
 
   it('puts each bar on the axis (fromMs, toMs] and zero-fills idle bars', () => {
-    const series: Series[] = [{ labels: { model: 'a' }, points: [[H, 2], [3 * H, 5]] }];
+    const series: Series[] = [
+      {
+        labels: { model: 'a' },
+        points: [
+          [H, 2],
+          [3 * H, 5],
+        ],
+      },
+    ];
     const s = stepsByModel(series, w);
     expect(s.startsMs).toEqual([H, 2 * H, 3 * H]);
     expect(s.byModel.get('a')).toEqual([2, 0, 5]);
@@ -228,7 +279,15 @@ describe('stepsByModel', () => {
   });
 
   it('drops the sample at fromMs, which belongs to the previous period', () => {
-    const series: Series[] = [{ labels: { model: 'a' }, points: [[0, 9], [H, 1]] }];
+    const series: Series[] = [
+      {
+        labels: { model: 'a' },
+        points: [
+          [0, 9],
+          [H, 1],
+        ],
+      },
+    ];
     expect(stepsByModel(series, w).byModel.get('a')).toEqual([1, 0, 0]);
   });
 });
@@ -239,9 +298,15 @@ describe('stackSeries', () => {
   it('takes legend totals from the instant read', () => {
     const s = stackSeries(new Map(), new Map(), colorOf, 0);
     expect(s).toEqual([]);
-    const byModel = new Map([['a', [1, 1]], ['b', [0, 3]]]);
+    const byModel = new Map([
+      ['a', [1, 1]],
+      ['b', [0, 3]],
+    ]);
     const out = stackSeries(byModel, M({ a: 2.5, b: 3 }), colorOf, 2);
-    expect(out.map((x) => [x.key, x.total])).toEqual([['b', 3], ['a', 2.5]]);
+    expect(out.map((x) => [x.key, x.total])).toEqual([
+      ['b', 3],
+      ['a', 2.5],
+    ]);
   });
 
   it('folds models past TOP_SERIES into Other', () => {

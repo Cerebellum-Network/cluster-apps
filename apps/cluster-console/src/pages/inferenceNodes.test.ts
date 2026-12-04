@@ -145,12 +145,14 @@ describe('instanceLine', () => {
     const dl = {
       ...glm,
       status: 'loading',
-      load: { phase: 'downloading' as const, progress: { bytes_done: 4, bytes_total: 10, percent: 42.3 } },
+      load: { phase: 'downloading' as const, started_at: '2026-12-01T10:00:00Z', download: { done: 4, total: 10 } },
     };
-    expect(instanceLine(dl, true).state).toBe('Downloading weights 42%');
-    expect(instanceLine({ ...dl, load: { phase: 'loading' } }, false).state).toBe('Loading');
-    expect(instanceLine({ ...dl, load: {} }, true).state).toBe('Loading');
-    expect(instanceLine({ ...dl, status: 'ready', load: { phase: 'ready' } }, true).state).toBe('Ready');
+    expect(instanceLine(dl, true).state).toBe('Downloading weights 40%');
+    expect(instanceLine({ ...dl, load: { phase: 'loading', started_at: '2026-12-01T10:00:00Z' } }, false).state).toBe(
+      'Loading',
+    );
+    expect(instanceLine({ ...dl, load: undefined }, true).state).toBe('Loading');
+    expect(instanceLine({ ...dl, status: 'ready', load: undefined }, true).state).toBe('Ready');
   });
   it('reads the phase from the node report', () => {
     const n = node('p', {
@@ -165,8 +167,7 @@ describe('instanceLine', () => {
           in_flight: null,
           queue: null,
           device_ids: ['0'],
-          phase: 'downloading',
-          progress: { bytes_done: 1, bytes_total: 2, percent: 50 },
+          load: { phase: 'downloading', started_at: '2026-12-01T10:00:00Z', download: { done: 1, total: 2 } },
         },
       ],
     });
@@ -325,8 +326,8 @@ describe('node order and model errors', () => {
   it('carries a failed model’s reason and raw detail to its instance', () => {
     const failed = { ...mod('glm', ['0'], 'error'), error: 'Out of GPU memory', error_detail: 'CUDA OOM at …' };
     const [r] = nodeRows([node('n', { devices: [dev('0')], models: [failed] })], []);
-    expect(r.instances[0].load.error).toBe('Out of GPU memory');
-    expect(r.instances[0].load.error_detail).toBe('CUDA OOM at …');
+    expect(r.instances[0].error).toBe('Out of GPU memory');
+    expect(r.instances[0].error_detail).toBe('CUDA OOM at …');
   });
 });
 
@@ -336,7 +337,9 @@ describe('node status groups', () => {
       node('c-down', { devices: [dev('0')], models: [mod('glm', ['0'])] }),
       node('b-loading', {
         devices: [dev('0')],
-        models: [{ ...mod('glm', ['0'], 'loading'), phase: 'loading' as const }],
+        models: [
+          { ...mod('glm', ['0'], 'loading'), load: { phase: 'loading' as const, started_at: '2026-12-01T10:00:00Z' } },
+        ],
       }),
       node('a-up', { devices: [dev('0')], models: [mod('glm', ['0'])] }),
       node('0-up', { devices: [dev('0')], models: [mod('glm', ['0'])] }),
@@ -377,10 +380,11 @@ describe('node status groups', () => {
             models: [
               {
                 ...mod('glm', ['0'], 'loading'),
-                phase: 'loading' as const,
-                step: 'weights' as const,
-                step_done,
-                step_total,
+                load: {
+                  phase: 'loading' as const,
+                  started_at: '2026-12-01T10:00:00Z',
+                  step: { name: 'weights' as const, done: step_done, total: step_total },
+                },
               },
             ],
           }),

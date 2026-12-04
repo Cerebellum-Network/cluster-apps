@@ -22,7 +22,7 @@ import { bytes, compact, hoursNumber, num, shortTime, vcpuHours } from '~/format
 import { useView } from '~/hooks/useView';
 
 import { BILLING_LABEL, BILLING_TONE, billingLines, billingReason } from './billing';
-import { byDay, type Day } from './dac';
+import { byDay, eraLengthMs, type Day } from './dac';
 
 const SEALED = new Set(['ERA_PROCESSED', 'ERA_INSPECTED', 'ERA_PAID', 'ERA_EMPTY']);
 
@@ -46,6 +46,8 @@ export function Revenue() {
   const v = useView<DACView>('/dac', { hours }, 60_000);
   const usage = useView<UsageView>('/usage', { hours }, 60_000);
   const d = v.data;
+  // The era length from the eras themselves, as the era strip reads it (20 minutes when none has one).
+  const eraMs = eraLengthMs(d?.eras ?? [], 20 * 60_000);
   const period = hours === 24 ? 'last 24 h' : 'last 7 days';
   const done = d?.eras.filter((e) => e.status !== 'ERA_IN_PROGRESS') ?? [];
   const sealed = done.filter((e) => SEALED.has(e.status)).length;
@@ -126,7 +128,7 @@ export function Revenue() {
               {delivered && (
                 <TimeChart
                   starts={delivered.starts}
-                  stepMs={20 * 60_000}
+                  stepMs={eraMs}
                   series={[
                     {
                       key: 'b',
@@ -148,7 +150,7 @@ export function Revenue() {
               {cpuUnits && (
                 <TimeChart
                   starts={cpuUnits.starts}
-                  stepMs={20 * 60_000}
+                  stepMs={eraMs}
                   series={[
                     {
                       key: 'c',
@@ -170,7 +172,7 @@ export function Revenue() {
               {gpuUnits && (
                 <TimeChart
                   starts={gpuUnits.starts}
-                  stepMs={20 * 60_000}
+                  stepMs={eraMs}
                   series={[
                     {
                       key: 'g',
@@ -197,7 +199,7 @@ export function Revenue() {
                 <Typography sx={{ ...text.label, marginBottom: 0.5 }}>vCPU-hours billed per era</Typography>
                 <TimeChart
                   starts={eraUse.map((e) => Date.parse(e.start))}
-                  stepMs={20 * 60_000}
+                  stepMs={eraMs}
                   series={[
                     {
                       key: 'f',

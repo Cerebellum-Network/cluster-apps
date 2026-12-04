@@ -125,7 +125,7 @@ function LoadNote({ i, now }: { i: Instance; now: number }) {
  */
 export function Instances({ r, open, readOnly }: { r: NodeRow; open: boolean; readOnly?: boolean }) {
   const controls = modelControls(r).show;
-  const loading = r.instances.some((i) => i.load.phase === 'loading' && !i.stale);
+  const loading = r.instances.some((i) => i.load?.phase === 'loading' && !i.stale);
   const now = useNow(loading);
   if (open && controls) return null;
   if (r.instances.length === 0) return <Quiet>No model</Quiet>;
@@ -161,7 +161,7 @@ export function Instances({ r, open, readOnly }: { r: NodeRow; open: boolean; re
             </Typography>
             {line.gpus && <Typography sx={text.caption}>{line.gpus}</Typography>}
             <LoadNote i={i} now={now} />
-            {!i.stale && <ModelError p={i.load} />}
+            {!i.stale && <ModelError p={i} />}
           </Box>
         );
       })}
@@ -222,7 +222,7 @@ export function NodeDetail({ r, onChanged, readOnly }: { r: NodeRow; onChanged?:
  */
 function ModelControl({ r, onChanged, readOnly }: { r: NodeRow; onChanged?: () => void; readOnly?: boolean }) {
   const { show, offline } = modelControls(r);
-  const loading = r.instances.some((i) => i.load.phase === 'loading' && !i.stale);
+  const loading = r.instances.some((i) => i.load?.phase === 'loading' && !i.stale);
   const now = useNow(loading);
   if (!show) return null;
   return (
@@ -254,10 +254,8 @@ function ModelControl({ r, onChanged, readOnly }: { r: NodeRow; onChanged?: () =
                   {line.gpus ? ` · ${line.gpus}` : ''}
                 </Typography>
                 <LoadNote i={i} now={now} />
-                {!i.stale && <ModelError p={i.load} />}
-                {!i.stale && (i.load.phase === 'loading' || failed({ status: i.status, ...i.load })) && (
-                  <EngineLog p={i.load} />
-                )}
+                {!i.stale && <ModelError p={i} />}
+                {!i.stale && (i.load?.phase === 'loading' || failed(i)) && <EngineLog load={i.load} />}
               </Box>
               {!readOnly && !i.stale && (
                 <InstanceActions

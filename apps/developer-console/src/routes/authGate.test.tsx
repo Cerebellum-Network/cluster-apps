@@ -119,10 +119,15 @@ describe('Home and Login', () => {
     getSigner: () => {
       throw new Error('no wallet');
     },
+    delegation: null,
     ...over,
   });
   const store = { accountStore: { isReady: () => false } } as unknown as AppStore;
-  const render = (s: Session, entry: string | { pathname: string; search?: string; state?: unknown }, page = <Home apps={[]} />) =>
+  const render = (
+    s: Session,
+    entry: string | { pathname: string; search?: string; state?: unknown },
+    page = <Home apps={[]} />,
+  ) =>
     renderToStaticMarkup(
       <SessionContext.Provider value={s}>
         <AppStoreContext.Provider value={store}>
@@ -154,12 +159,16 @@ describe('Home and Login', () => {
 
   it('Login returns a connected user to that page', () => {
     const from = { pathname: '/inference/usage', search: '', hash: '' };
-    const t = target(render(session({ state: 'connected', account: 'ab' }), { pathname: '/login', state: { from } }, <Login />));
+    const t = target(
+      render(session({ state: 'connected', account: 'ab' }), { pathname: '/login', state: { from } }, <Login />),
+    );
     expect(t?.to).toBe('/inference/usage');
   });
 
   it('Login ignores a ?from= in the URL and goes to /', () => {
-    const t = target(render(session({ state: 'connected', account: 'ab' }), '/login?from=%2F%2Fevil.example', <Login />));
+    const t = target(
+      render(session({ state: 'connected', account: 'ab' }), '/login?from=%2F%2Fevil.example', <Login />),
+    );
     expect(t?.to).toBe('/');
   });
 });

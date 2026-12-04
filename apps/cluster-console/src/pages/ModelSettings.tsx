@@ -204,7 +204,7 @@ function Editor({
         subtitle="Left: what runs now. Right: your edit. Nothing changes until you apply."
         actions={edits > 0 ? <Pill tone="primary">{edits} edited</Pill> : undefined}
       >
-        <LastChangeNote change={s.last_change} log={s} />
+        <LastChangeNote change={s.last_change} log={s.load} />
         <Box sx={{ padding: '4px 22px 18px' }}>
           <Typography sx={{ fontSize: 13, fontWeight: 600, marginBottom: 1 }}>GPU mapping</Typography>
           <GpuChips
@@ -339,7 +339,7 @@ function Editor({
 /** The model is loading (a restart, a load from elsewhere) and no reload of ours is: what the node says it is doing. */
 function LoadingNow({ s }: { s: Settings }) {
   const now = useNow(true);
-  const steps = loadSteps(s, now);
+  const steps = loadSteps(s.load, now);
   if (!steps) return null;
   return (
     <Panel
@@ -348,7 +348,7 @@ function LoadingNow({ s }: { s: Settings }) {
       actions={<Pill tone="primary">Loading</Pill>}
     >
       <StepsStrip steps={steps} />
-      <EngineLog p={s} />
+      <EngineLog load={s.load} />
     </Panel>
   );
 }
@@ -395,7 +395,7 @@ export function ModelSettings() {
   const [loadingNow, setLoadingNow] = useState(false);
   const sv = useView<Settings>(settingsPath(nodeId, ref), undefined, loadingNow ? 10_000 : 0);
   const s = sv.data;
-  const isLoadingNow = s?.phase === 'loading' || s?.phase === 'downloading';
+  const isLoadingNow = s?.load?.phase === 'loading' || s?.load?.phase === 'downloading';
   const followModel = isLoadingNow || (gone && s?.status !== 'ready' && s?.status !== 'error');
   useEffect(() => setLoadingNow(followModel), [followModel]);
   // The settings carry only the node id; its host is in the nodes view.
@@ -537,7 +537,7 @@ export function ModelSettings() {
               ) : (
                 <Typography sx={{ fontSize: 12.5 }}>The node gave no reason.</Typography>
               )}
-              <EngineLog p={s} />
+              <EngineLog load={s.load} />
             </Box>
           )}
           {sv.error && <ErrorNote error={describeError(sv.error, false)} />}

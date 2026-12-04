@@ -178,9 +178,7 @@ const ContentStorage = () => {
           }
         }
       };
-      await Promise.all(
-        Array.from({ length: Math.min(UPLOAD_CONCURRENCY, acceptedFiles.length) }, worker),
-      );
+      await Promise.all(Array.from({ length: Math.min(UPLOAD_CONCURRENCY, acceptedFiles.length) }, worker));
 
       await refetchBucket(bucketId);
 
@@ -382,10 +380,20 @@ const ContentStorage = () => {
                       Disconnect Cere from your storage? You can allow it again the next time you create a bucket.
                     </Typography>
                     <Stack direction="row" spacing={1}>
-                      <Button variant="text" color="secondary" disabled={isRevoking} onClick={() => setDisconnectConfirm(false)}>
+                      <Button
+                        variant="text"
+                        color="secondary"
+                        disabled={isRevoking}
+                        onClick={() => setDisconnectConfirm(false)}
+                      >
                         Cancel
                       </Button>
-                      <LoadingButton variant="contained" color="error" loading={isRevoking} onClick={handleRevokeGateway}>
+                      <LoadingButton
+                        variant="contained"
+                        color="error"
+                        loading={isRevoking}
+                        onClick={handleRevokeGateway}
+                      >
                         Disconnect
                       </LoadingButton>
                     </Stack>

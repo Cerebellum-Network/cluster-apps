@@ -10,7 +10,10 @@
 import { inferenceConfig } from './inferenceConfig';
 
 export class GatewayError extends Error {
-  constructor(readonly status: number, message: string) {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
     super(message);
     this.name = 'GatewayError';
   }
@@ -79,7 +82,11 @@ export interface Series {
   points: Array<[number, number]>;
 }
 
-interface PromResult { metric?: Record<string, string>; value?: [number, string]; values?: Array<[number, string]> }
+interface PromResult {
+  metric?: Record<string, string>;
+  value?: [number, string];
+  values?: Array<[number, string]>;
+}
 
 const point = ([t, v]: [number, string]): [number, number] => [t * 1000, Number(v)];
 
@@ -93,14 +100,20 @@ export function toSeries(body: unknown): Series[] {
 }
 
 /** "1338/glm-5.3/v1.0.0" → "glm-5.3"; leaves a bare name untouched. */
-export const nameOf = (modelId: string): string => (modelId.includes('/') ? modelId.split('/')[1] ?? modelId : modelId);
+export const nameOf = (modelId: string): string =>
+  modelId.includes('/') ? (modelId.split('/')[1] ?? modelId) : modelId;
 
 /**
  * [from, to] cut into pieces spanning at most `maxMs`, each starting one step
  * after the last ended so no sample is read twice. The gateway caps a range
  * query's span (24h by default), so 24h is one query and 7d is seven.
  */
-export function chunkRange(fromMs: number, toMs: number, maxMs: number, stepMs: number): Array<{ from: number; to: number }> {
+export function chunkRange(
+  fromMs: number,
+  toMs: number,
+  maxMs: number,
+  stepMs: number,
+): Array<{ from: number; to: number }> {
   const out: Array<{ from: number; to: number }> = [];
   let from = fromMs;
   for (;;) {

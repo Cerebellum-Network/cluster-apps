@@ -12,7 +12,14 @@ const TONE = { neutral: color.textSecondary, bad: color.warning, good: color.suc
 const AT_LIMIT = color.warning;
 const FULL = color.warningSoft;
 
-function Tile({ label, value, sub, delta, deltaTone = 'neutral', foot }: {
+function Tile({
+  label,
+  value,
+  sub,
+  delta,
+  deltaTone = 'neutral',
+  foot,
+}: {
   label: string;
   value: string;
   sub: string;
@@ -39,17 +46,29 @@ function Tile({ label, value, sub, delta, deltaTone = 'neutral', foot }: {
     >
       <Typography sx={text.secondary}>{label}</Typography>
       {/* The card-title size (Section's 18 bold): the shared scale's largest, no custom display font. */}
-      <Typography sx={{ ...text.title, overflowWrap: 'anywhere', fontVariantNumeric: 'tabular-nums' }}>{value}</Typography>
+      <Typography sx={{ ...text.title, overflowWrap: 'anywhere', fontVariantNumeric: 'tabular-nums' }}>
+        {value}
+      </Typography>
       <Typography sx={text.secondary}>{sub}</Typography>
       {delta && (
-        <Typography sx={{ fontSize: 12, color: TONE[deltaTone], fontWeight: deltaTone === 'neutral' ? 400 : 600 }}>{delta}</Typography>
+        <Typography sx={{ fontSize: 12, color: TONE[deltaTone], fontWeight: deltaTone === 'neutral' ? 400 : 600 }}>
+          {delta}
+        </Typography>
       )}
       <Box sx={{ marginTop: 'auto' }}>{foot}</Box>
     </Box>
   );
 }
 
-const UsageTiles = ({ tiles, prevLabel, scope = 'All models' }: { tiles: Tiles; prevLabel: string; /** "All models", "glm-5.3", "2 models". */ scope?: string }) => {
+const UsageTiles = ({
+  tiles,
+  prevLabel,
+  scope = 'All models',
+}: {
+  tiles: Tiles;
+  prevLabel: string;
+  /** "All models", "glm-5.3", "2 models". */ scope?: string;
+}) => {
   const { gpu, requests, refused, closest } = tiles;
   const refusedChange = countChangeText(refused.total, refused.prevTotal, prevLabel);
   const share = (part: number) => `${refused.total ? (part / refused.total) * 100 : 0}%`;
@@ -57,10 +76,19 @@ const UsageTiles = ({ tiles, prevLabel, scope = 'All models' }: { tiles: Tiles; 
     <Box
       component="section"
       aria-label="Totals"
-      sx={{ display: 'grid', gridTemplateColumns: { xs: 'repeat(2, minmax(0, 1fr))', md: 'repeat(4, minmax(0, 1fr))' }, gap: '12px' }}
+      sx={{
+        display: 'grid',
+        gridTemplateColumns: { xs: 'repeat(2, minmax(0, 1fr))', md: 'repeat(4, minmax(0, 1fr))' },
+        gap: '12px',
+      }}
     >
       <Tile label="GPU units" value={gpuWords(gpu.total)} sub={scope} delta={changeText(gpu.change, prevLabel)} />
-      <Tile label="Requests" value={fmtCount(requests.total)} sub={scope} delta={changeText(requests.change, prevLabel)} />
+      <Tile
+        label="Requests"
+        value={fmtCount(requests.total)}
+        sub={scope}
+        delta={changeText(requests.change, prevLabel)}
+      />
       <Tile
         label="Refused (429)"
         value={fmtCount(refused.total)}
@@ -69,7 +97,10 @@ const UsageTiles = ({ tiles, prevLabel, scope = 'All models' }: { tiles: Tiles; 
         deltaTone={refusedChange.tone}
         foot={
           refused.total > 0 ? (
-            <Box aria-hidden sx={{ display: 'flex', height: 8, borderRadius: '4px', overflow: 'hidden', backgroundColor: color.grid }}>
+            <Box
+              aria-hidden
+              sx={{ display: 'flex', height: 8, borderRadius: '4px', overflow: 'hidden', backgroundColor: color.grid }}
+            >
               <Box sx={{ backgroundColor: AT_LIMIT, width: share(refused.limit) }} />
               <Box sx={{ backgroundColor: FULL, width: share(refused.full) }} />
             </Box>

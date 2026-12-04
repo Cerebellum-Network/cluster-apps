@@ -54,8 +54,18 @@ export function useView<T>(path: string, params?: Params, everyMs = 30_000): Vie
 
   useEffect(() => {
     if (!everyMs) return;
-    const t = setInterval(() => setTick((n) => n + 1), everyMs);
-    return () => clearInterval(t);
+    // Polling pauses while the tab is hidden and catches up when it shows again.
+    const t = setInterval(() => {
+      if (document.visibilityState !== 'hidden') setTick((n) => n + 1);
+    }, everyMs);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') setTick((n) => n + 1);
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      clearInterval(t);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, [everyMs, key]);
 
   const refresh = useCallback(() => setTick((n) => n + 1), []);

@@ -45,7 +45,7 @@ export function SandboxesService() {
   const f = useFilters(['hours']);
   const hours = f.values.hours === '168' ? 168 : 24;
 
-  const live = useView<LiveView>('/live', undefined, paused ? 0 : 1_000);
+  const live = useView<LiveView>('/live', undefined, paused ? 0 : 5_000);
   const fleet = useView<FleetView>('/fleet', undefined, 60_000);
   const usage = useView<UsageView>('/usage', { hours }, 60_000);
 
