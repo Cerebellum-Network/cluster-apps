@@ -35,6 +35,8 @@ export function useWalletSignIn() {
   });
   const [phase, setPhase] = useState<SignInPhase>('idle');
   const [error, setError] = useState<string | null>(null);
+  /** The key of a wallet the backend refused for having no role, so the person can send it to the manager. */
+  const [deniedKey, setDeniedKey] = useState<string | null>(null);
   const pending = useRef<ConnectedWallet | null>(null);
   const resumed = w.wallet ? normalize(w.wallet.publicKeyHex) : null;
 
@@ -74,7 +76,9 @@ export function useWalletSignIn() {
         }
         pending.current = null;
         setPhase('idle');
-        setError(failureOf(e, describeError));
+        const f = failureOf(e, cw.publicKeyHex, describeError);
+        setDeniedKey(f.deniedKey);
+        setError(f.error);
         await closeWallet();
       }
     },
@@ -85,12 +89,14 @@ export function useWalletSignIn() {
   const begin = useCallback(
     (open: () => Promise<ConnectedWallet>) => {
       setError(null);
+      setDeniedKey(null);
       setPhase('wallet');
       open()
         .then((cw) => sign(cw))
         .catch((e: unknown) => {
+          const f = failureOf(e, null, describeError);
           setPhase('idle');
-          setError(failureOf(e, describeError));
+          setError(f.error);
           void closeWallet();
         });
     },
@@ -101,6 +107,7 @@ export function useWalletSignIn() {
   const start = useCallback(() => {
     if (w.wallet) {
       setError(null);
+      setDeniedKey(null);
       void sign(w.wallet);
       return;
     }
@@ -120,6 +127,7 @@ export function useWalletSignIn() {
 
   const useAnother = useCallback(() => {
     setError(null);
+    setDeniedKey(null);
     setPhase('idle');
     pending.current = null;
     void w.logout().catch(() => {});
@@ -132,6 +140,7 @@ export function useWalletSignIn() {
     phase,
     busy: phase !== 'idle' && phase !== 'needs-click',
     error: error ?? session.error,
+    deniedKey,
     start,
     create,
     resume,

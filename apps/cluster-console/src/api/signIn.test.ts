@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { ApiError, ConsoleApi, query } from './client';
 import { toHex } from './delegation';
-import { failureOf, isCancelled, normalizeKey } from './signIn';
+import { failureOf, isCancelled, isNoRole, normalizeKey } from './signIn';
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -73,15 +73,36 @@ describe('bearer', () => {
   });
 });
 
+describe('isNoRole', () => {
+  it('is true only for the backend refusing a wallet with no role', () => {
+    expect(isNoRole(new ApiError(403, 'no_role', 'no role'))).toBe(true);
+    expect(isNoRole(new ApiError(403, 'manager_only', 'managers only'))).toBe(false);
+    expect(isNoRole(new Error('no_role'))).toBe(false);
+  });
+});
+
 describe('a failed sign-in', () => {
+  it('a wallet with no role shows its full key', () => {
+    const err = new ApiError(403, 'no_role', 'no role');
+    const shown = failureOf(err, '0xAB12cd34', (e) => String(e));
+    expect(shown.deniedKey).toBe('ab12cd34');
+    expect(shown.error).toBeTruthy();
+  });
+
+  it('shows no key for other failures', () => {
+    const err = new ApiError(403, 'manager_only', 'managers only');
+    expect(failureOf(err, '0xAB12cd34', String).deniedKey).toBeNull();
+    expect(failureOf(new ApiError(403, 'no_role', 'x'), null, String).deniedKey).toBeNull();
+  });
+
   it('a closed or cancelled wallet window is not an error', () => {
     for (const code of ['popup-closed', 'user-cancelled']) {
       const e = Object.assign(new Error('x'), { code });
       expect(isCancelled(e)).toBe(true);
-      expect(failureOf(e, String)).toBeNull();
+      expect(failureOf(e, null, String)).toEqual({ error: null, deniedKey: null });
     }
-    expect(failureOf(new Error('boom'), () => 'boom')).toBe('boom');
-    expect(failureOf({ code: 'popup-blocked' }, String)).toMatch(/blocked the wallet window/);
+    expect(failureOf(new Error('boom'), null, () => 'boom').error).toBe('boom');
+    expect(failureOf({ code: 'popup-blocked' }, null, String).error).toMatch(/blocked the wallet window/);
   });
 
   it('reads a wallet key as the backend knows the account', () => {

@@ -3,9 +3,8 @@
  * compute-gateway route (sandboxes, agents) and the inference gateway's usage
  * reads take as `Authorization: Bearer`.
  *
- *   - cached per (account, bucket) in localStorage until it nearly expires
- *     (inference/usageToken.ts), so the wallet is asked once a day, not on
- *     every visit, and Inference → Usage and Sandboxes share it;
+ *   - cached per (account, bucket) in sessionStorage until it nearly expires
+ *     (inference/usageToken.ts), so the wallet is not asked again on a reload, and Inference → Usage and Sandboxes share it;
  *   - minted on mount when none is cached (the wallet shows its own consent),
  *     with one mint per (account, bucket) in flight across the app, so React's
  *     double-run effects never pop the wallet twice;

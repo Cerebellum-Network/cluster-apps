@@ -1,9 +1,10 @@
 /**
  * The console's COMPUTE token for a bucket (compute/useComputeToken.ts): what
  * Inference → Usage reads the inference gateway with, and what Sandboxes and
- * Agents call the compute gateway with. Cached in localStorage per (account,
- * bucket) until it expires, so the wallet is asked once a day, not on every
- * visit, and one token serves every page.
+ * Agents call the compute gateway with. Cached in sessionStorage per (account,
+ * bucket) until it expires, so the wallet is not asked again on a reload or
+ * another page of the same tab (the cache dies with the tab), and one token
+ * serves every page.
  *
  * The gateway's /api/v1/metrics and /api/v1/limits sit behind the same
  * COMPUTE check as inference (ddc-node pkg/shared/auth tokenmiddleware): there
@@ -14,7 +15,7 @@
 /** How long a minted usage token lives. */
 export const USAGE_TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
 /** A cached token this close to expiry is treated as gone, so a read never races it. */
-export const USAGE_TOKEN_MARGIN_MS = 5 * 60 * 1000;
+export const USAGE_TOKEN_MARGIN_MS = 2 * 60 * 1000;
 
 const PREFIX = 'dc.inference.usageToken';
 /** Every cached token's key starts with this. */
@@ -34,7 +35,7 @@ export type ListableStorage = TokenStorage & Pick<Storage, 'length' | 'key'>;
 
 function storage(): ListableStorage | null {
   try {
-    return typeof localStorage === 'undefined' ? null : localStorage;
+    return typeof sessionStorage === 'undefined' ? null : sessionStorage;
   } catch {
     return null;
   }

@@ -166,6 +166,8 @@ export interface ModelCard {
   context: string | null;
   price: string | null;
   pricePerMillion: PerMillionPrice | null;
+  /** The manifest's price per unit, as given; Billing multiplies use by it. */
+  pricing: ModelManifest['pricing'] | null;
   description: string | null;
 }
 
@@ -229,6 +231,7 @@ export function toModelCard(m: GatewayModel, manifest: ModelManifest | null): Mo
     context: contextWindowOf(manifest),
     price: priceOf(manifest),
     pricePerMillion: pricePerMillionOf(manifest),
+    pricing: manifest?.pricing ?? null,
     description: (manifest?.description as string | undefined) ?? null,
   };
 }
