@@ -105,15 +105,37 @@ export interface CapacityModel {
   served: boolean;
 }
 
+/** How the cluster stores what users upload (its props on chain). */
+export interface StorageRedundancy {
+  /** Erasure coding: any ec_required of ec_total pieces rebuild the data. */
+  ec_required: number;
+  ec_total: number;
+  replication_total: number;
+}
+
 /**
  * The cluster's selling settings (console backend, GET /capacity): each
  * model's capacity (what its nodes serve, unless the manager overrides it),
- * how far past capacity the plans may sell (models and disk), and the disk.
+ * how far past capacity the plans may sell (models and storage), and the
+ * storage capacity.
  */
 export interface CapacitySettings {
   overcommit_percent: number;
   models: CapacityModel[];
-  storage: { disk_bytes: number | null };
+  storage: {
+    /**
+     * User bytes, what the storage quotas are checked against: the console
+     * backend's setting, else the raw disk × ec_required / ec_total. Null when
+     * neither is known.
+     */
+    capacity_bytes: number | null;
+    /** "setting": the console backend's figure; "nodes": the estimate. */
+    source: 'nodes' | 'setting';
+    /** The storage nodes' raw disk. */
+    disk_bytes: number | null;
+    /** Null when the blockchain was not read. */
+    redundancy: StorageRedundancy | null;
+  };
   missing: { source: string; detail: string }[];
   read_at: string;
 }
