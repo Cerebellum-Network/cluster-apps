@@ -187,10 +187,39 @@ describe('transactions (board dv_13_bill)', () => {
     });
   });
 
-  it('CSV: a plan fee is negative and names its plan, a plan credit is positive', () => {
-    const csv = transactionsToCsv([fee, included]).split('\n');
+  const trial: Transaction = {
+    type: 'credit',
+    at: '2026-12-01T00:00:09Z',
+    usd_cents: 500,
+    usd_micros: 5_000_000,
+    payment_id: 't1',
+    status: 'succeeded',
+    reason: 'trial_signup',
+  };
+
+  it("a credit (a trial, the cluster's): money in, never a charge", () => {
+    expect(transactionRow(trial)).toEqual({
+      key: 't1',
+      when: 'Dec 1, 00:00',
+      label: 'Credit',
+      tone: 'success',
+      amount: '+$5.00',
+      credit: true,
+      details: 'Sign-up credit, added to your balance',
+    });
+    expect(transactionRow({ ...trial, reason: 'trial_card' }).details).toBe(
+      'Credit for adding a card, added to your balance',
+    );
+    expect(transactionRow({ ...trial, reason: 'goodwill' }).details).toBe(
+      'Credit from the cluster, added to your balance',
+    );
+  });
+
+  it('CSV: a plan fee is negative and names its plan, a plan credit and a credit are positive', () => {
+    const csv = transactionsToCsv([fee, included, trial]).split('\n');
     expect(csv[1]).toBe('2026-12-01T00:00:00Z,Plan fee,-50.00,,4242,succeeded,f1,pro');
     expect(csv[2]).toBe('2026-12-01T00:00:05Z,Plan credit,20.00,,,succeeded,c1,');
+    expect(csv[3]).toBe('2026-12-01T00:00:09Z,Credit,5.00,,,succeeded,t1,');
   });
 
   it('CSV: signed dollars, a charge negative, quoted when needed', () => {

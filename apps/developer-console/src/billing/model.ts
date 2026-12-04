@@ -106,11 +106,11 @@ export interface TransactionRow {
   key: string;
   /** "Dec 2, 11:40" (UTC). */
   when: string;
-  label: 'Top-up' | 'Charge' | 'Plan fee' | 'Plan credit';
+  label: 'Top-up' | 'Charge' | 'Plan fee' | 'Plan credit' | 'Credit';
   tone: 'success' | 'neutral';
   /** "+$10.00", "−$0.42", or "−12.5 CERE" for a charge only on CERE deposited directly. */
   amount: string;
-  /** Money in (a top-up, a plan credit): shown in the success colour. */
+  /** Money in (a top-up, a plan credit, a credit): shown in the success colour. */
   credit: boolean;
   /** "Card •••• 4242", "Usage 11:20–11:40". */
   details: string;
@@ -150,6 +150,17 @@ export function transactionRow(t: Transaction, index = 0, nameOf: (id: string) =
       details: 'Included use, added to your balance',
     };
   }
+  if (t.type === 'credit') {
+    return {
+      key: t.payment_id ?? `credit:${t.at}:${index}`,
+      when,
+      label: 'Credit',
+      tone: 'success',
+      amount: `+${usdExact(usd)}`,
+      credit: true,
+      details: creditDetails(t.reason),
+    };
+  }
   if (t.type === 'topup') {
     const status = t.status && t.status !== 'succeeded' ? ` · ${t.status}` : '';
     return {
@@ -177,11 +188,24 @@ export function transactionRow(t: Transaction, index = 0, nameOf: (id: string) =
   };
 }
 
+/** What a credit was for, as a credit row says it. */
+function creditDetails(reason: string | undefined): string {
+  switch (reason) {
+    case 'trial_signup':
+      return 'Sign-up credit, added to your balance';
+    case 'trial_card':
+      return 'Credit for adding a card, added to your balance';
+    default:
+      return 'Credit from the cluster, added to your balance';
+  }
+}
+
 const CSV_TYPE: Record<Transaction['type'], string> = {
   topup: 'Top-up',
   charge: 'Charge',
   plan_fee: 'Plan fee',
   plan_credit: 'Plan credit',
+  credit: 'Credit',
 };
 
 /** The transactions as CSV, for "Download CSV". Amounts are signed: a charge and a plan fee are negative. */
@@ -203,7 +227,7 @@ export function transactionsToCsv(transactions: Transaction[] | null | undefined
       CSV_TYPE[t.type] ?? t.type,
       // Money into the balance is positive; a charge and a plan fee (paid by card) are negative.
       (
-        (t.type === 'topup' || t.type === 'plan_credit' ? 1 : -1) *
+        (t.type === 'topup' || t.type === 'plan_credit' || t.type === 'credit' ? 1 : -1) *
         (t.usd_micros != null ? t.usd_micros / 1e6 : t.usd_cents / 100)
       )
         .toFixed(6)

@@ -140,12 +140,14 @@ export type TransactionType = 'topup' | 'charge';
  * payment that succeeded; a charge is one balance reading in which the chain
  * took something from the deposit. A plan fee is a paid plan's fee, paid by
  * card (the balance is unchanged); a plan credit is that plan's included use,
- * credited to the balance. `usd_cents` is positive for every type: `type` says
+ * credited to the balance; a credit is any other credit to the balance (a
+ * trial, or one the cluster gave), with why in `reason`. `usd_cents` is
+ * positive for every type: `type` says
  * the direction. A charge's `usd_cents` comes off the service's top-ups at the
  * price paid, its `direct_planck` off CERE deposited directly.
  */
 export interface Transaction {
-  type: TransactionType | 'plan_fee' | 'plan_credit';
+  type: TransactionType | 'plan_fee' | 'plan_credit' | 'credit';
   at: string;
   usd_cents: number;
   /** Exact amount in micro-dollars; absent on an older service (fall back to `usd_cents`). */
@@ -162,6 +164,8 @@ export interface Transaction {
   status?: string;
   /** Plan fee only: the plan it paid for. */
   plan?: string;
+  /** Credit only: why it was given (`trial_signup`, `trial_card`, or the cluster's reason). */
+  reason?: string;
 }
 
 export interface TransactionPage {
