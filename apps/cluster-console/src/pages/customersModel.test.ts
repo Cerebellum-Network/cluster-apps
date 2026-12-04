@@ -1,59 +1,95 @@
 import { describe, expect, it } from 'vitest';
 
 import type { AdminAccount } from '~/api/accounts';
-import type { UsageByBucket } from '~/api/types';
+import { unitPrices } from '../api/prices';
+import type { CustomerBucket } from '~/api/types';
+import { usd } from '../format';
 
-import { groupCustomers, ownerKeys } from './customersModel';
+import {
+  buildCustomers,
+  matches,
+  ownerKeys,
+  pageOf,
+  sortCustomers,
+  spendOf,
+  type CustomerFilter,
+} from './customersModel';
 
 const A = 'aa'.repeat(32);
 const B = 'bb'.repeat(32);
 const C = 'cc'.repeat(32);
+const D = 'dd'.repeat(32);
 
-const bucket = (
-  id: number,
-  account: string | null | undefined,
-  billed: number,
-  last = '2026-12-03T10:00:00Z',
-): UsageByBucket => ({
+const sbx = (id: number, account: string | null, billed: number, last = '2026-12-03T10:00:00Z'): CustomerBucket => ({
   bucket: id,
   account,
-  sandboxes: 1,
+  sandboxes: { sandboxes: 1, billed_cpu_s: billed, billed_ram_gib_s: billed / 4 },
+  inference: null,
   last_active: last,
-  records: 1,
-  cpu_s: billed / 2,
-  ram_gib_s: 0,
-  billed_cpu_s: billed,
-  billed_ram_gib_s: billed / 4,
-  without_billed: 0,
 });
 
-const acct = (account: string, email: string | null, name: string | null): AdminAccount => ({
+const inf = (id: number, account: string | null, gpu: number, tokens = 1000): CustomerBucket => ({
+  bucket: id,
+  account,
+  sandboxes: null,
+  inference: { requests: 10, gpu_units: gpu, tokens_in: tokens, tokens_out: tokens / 10 },
+  last_active: null,
+});
+
+const acct = (
+  account: string,
+  email: string | null,
+  name: string | null,
+  created = '2026-12-01T00:00:00Z',
+): AdminAccount => ({
   account,
   status: 'active',
   email,
   name,
   plan: 'free',
-  created_at: '2026-12-01T00:00:00Z',
+  created_at: created,
 });
 
-describe('groupCustomers', () => {
-  const usage = [
-    bucket(1, A, 10, '2026-12-03T09:00:00Z'),
-    bucket(2, B, 30),
-    bucket(3, `0x${A.toUpperCase()}`, 25, '2026-12-03T11:00:00Z'),
-    bucket(4, null, 5),
-    bucket(5, undefined, 1),
-    bucket(6, C, 2),
+// $1 per GPU unit, $0.01 per CPU-second, $0.002 per GiB-second.
+const PRICES = unitPrices({
+  cluster_id: 'c',
+  read_at: '',
+  cpu_usd_per_unit: '0.01',
+  ram_usd_per_unit: '0.002',
+  gpu_usd_per_unit: '1',
+});
+
+describe('buildCustomers', () => {
+  const buckets = [
+    sbx(1, A, 10, '2026-12-03T09:00:00Z'),
+    inf(2, B, 0.5),
+    sbx(3, `0x${A.toUpperCase()}`, 25, '2026-12-03T11:00:00Z'),
+    inf(3, `0x${A.toUpperCase()}`, 2),
+    sbx(4, null, 5),
+    inf(6, C, 0.01),
   ];
 
-  it('groups an account’s buckets and sums them, largest billed first', () => {
-    const rows = groupCustomers(usage, null);
-    expect(rows.map((r) => r.key)).toEqual([A, B, 'bucket:4', C, 'bucket:5']);
+  it('groups an account’s buckets across services and prices them as the chain charges', () => {
+    const rows = buildCustomers(buckets, null, null, PRICES);
+    expect(rows.map((r) => r.key)).toEqual([A, B, 'bucket:4', C]);
     const a = rows[0];
-    expect(a.buckets).toEqual([1, 3]);
-    expect(a.billed_cpu_s).toBe(35);
-    expect(a.sandboxes).toBe(2);
-    expect(a.last_active).toBe('2026-12-03T11:00:00Z');
+    expect(a.buckets.map((b) => b.bucket)).toEqual([1, 3, 3]);
+    expect(a.sandboxes).toEqual({ sandboxes: 2, billedCpuS: 35, billedRamGibS: 8.75 });
+    expect(a.inference).toEqual({ requests: 10, gpuUnits: 2, tokensIn: 1000, tokensOut: 100 });
+    expect(a.lastActive).toBe('2026-12-03T11:00:00Z');
+    // 2 GPU units × $1 + 35 CPU-s × $0.01 + 8.75 GiB-s × $0.002
+    expect(a.spend?.inference).toBeCloseTo(2);
+    expect(a.spend?.sandboxes).toBeCloseTo(0.3675);
+    expect(a.spend?.total).toBeCloseTo(2.3675);
+  });
+
+  it('leaves spend unknown without prices, and ranks by the compute units then', () => {
+    const rows = buildCustomers(buckets, null, null, null);
+    expect(rows.every((r) => r.spend === null)).toBe(true);
+    expect(rows.map((r) => r.key)).toEqual([A, B, C, 'bucket:4']);
+    expect(
+      unitPrices({ cluster_id: 'c', read_at: '', cpu_usd_per_unit: '', ram_usd_per_unit: '1', gpu_usd_per_unit: '1' }),
+    ).toBeNull();
   });
 
   it('names a customer by email, then name, then key, then bucket', () => {
@@ -61,21 +97,92 @@ describe('groupCustomers', () => {
       [A, acct(A, 'ann@example.test', 'Ann')],
       [B, acct(B, null, 'Bob')],
     ]);
-    const rows = groupCustomers(usage, accounts);
-    const by = Object.fromEntries(rows.map((r) => [r.key, r]));
-    expect(by[A]).toMatchObject({ label: 'ann@example.test', detail: 'Ann', registered: true });
-    expect(by[B]).toMatchObject({ label: 'Bob', detail: 'bbbbbb…bbbb', registered: true });
-    expect(by[C]).toMatchObject({ label: 'cccccc…cccc', detail: null, registered: false });
-    expect(by['bucket:4']).toMatchObject({ label: 'Bucket 4', account: null, registered: null });
+    const by = Object.fromEntries(buildCustomers(buckets, accounts, null, PRICES).map((r) => [r.key, r]));
+    expect(by[A]).toMatchObject({ label: 'ann@example.test', detail: 'Ann', unregistered: false });
+    expect(by[B]).toMatchObject({ label: 'Bob', detail: 'bbbbbb…bbbb', unregistered: false });
+    expect(by[C]).toMatchObject({ label: 'cccccc…cccc', detail: null, unregistered: true });
+    expect(by['bucket:4']).toMatchObject({ label: 'Bucket 4', account: null, unregistered: false });
   });
 
   it('does not call an account unregistered when the service was not asked', () => {
-    expect(groupCustomers(usage, null).find((r) => r.key === C)?.registered).toBeNull();
+    expect(buildCustomers(buckets, null, null, PRICES).find((r) => r.key === C)?.unregistered).toBe(false);
+  });
+
+  it('lists the registered accounts with no use in the same table, after those in use', () => {
+    const rows = buildCustomers(
+      buckets,
+      new Map(),
+      [acct(D, 'dee@example.test', null), acct(A, 'ann@example.test', null)],
+      PRICES,
+    );
+    expect(rows.map((r) => r.key)).toEqual([A, B, 'bucket:4', C, D]);
+    const d = rows[4];
+    expect(d).toMatchObject({ label: 'dee@example.test', inference: null, sandboxes: null, buckets: [] });
+    expect(d.spend?.total).toBe(0);
+    expect(rows[0].label).toBe('ann@example.test');
+  });
+});
+
+describe('matches, sortCustomers and pageOf', () => {
+  const rows = buildCustomers(
+    [sbx(41, A, 100, '2026-12-03T08:00:00Z'), inf(42, B, 3, 50_000), sbx(43, B, 1, '2026-12-03T12:00:00Z')],
+    new Map([[A, acct(A, 'ann@example.test', 'Ann')]]),
+    [acct(C, 'carl@example.test', null, '2026-12-04T00:00:00Z'), acct(A, 'ann@example.test', 'Ann')],
+    PRICES,
+  );
+  const f = (o: Partial<CustomerFilter>): CustomerFilter => ({ q: '', activity: 'all', service: null, ...o });
+  const keys = (o: Partial<CustomerFilter>) => rows.filter((r) => matches(r, f(o))).map((r) => r.key);
+
+  it('searches email, name, key with or without 0x, and bucket id', () => {
+    expect(keys({ q: 'ANN@' })).toEqual([A]);
+    expect(keys({ q: 'ann' })).toEqual([A]);
+    expect(keys({ q: `0x${B.slice(0, 8)}` })).toEqual([B]);
+    expect(keys({ q: '42' })).toEqual([B]);
+    expect(keys({ q: 'nobody' })).toEqual([]);
+  });
+
+  it('filters by activity and by service', () => {
+    expect(keys({ activity: 'idle' })).toEqual([C]);
+    expect(keys({ activity: 'active' }).sort()).toEqual([A, B].sort());
+    expect(keys({ service: 'inference' })).toEqual([B]);
+    expect(keys({ service: 'sandboxes' }).sort()).toEqual([A, B].sort());
+  });
+
+  it('sorts by spend, tokens, CPU, last active or newest account', () => {
+    expect(sortCustomers(rows, 'spend').map((r) => r.key)).toEqual([B, A, C]);
+    expect(sortCustomers(rows, 'tokens').map((r) => r.key)).toEqual([B, A, C]);
+    expect(sortCustomers(rows, 'cpu').map((r) => r.key)).toEqual([A, B, C]);
+    expect(sortCustomers(rows, 'recent').map((r) => r.key)).toEqual([B, A, C]);
+    expect(sortCustomers(rows, 'newest')[0].key).toBe(C);
+  });
+
+  it('pages, and clamps a page past the last', () => {
+    const xs = Array.from({ length: 53 }, (_, i) => i);
+    expect(pageOf(xs, 0, 25)).toMatchObject({ page: 0, pages: 3, from: 1, to: 25, total: 53 });
+    expect(pageOf(xs, 2, 25).rows).toEqual([50, 51, 52]);
+    expect(pageOf(xs, 9, 25)).toMatchObject({ page: 2, from: 51, to: 53 });
+    expect(pageOf([], 0, 25)).toMatchObject({ page: 0, pages: 1, from: 0, to: 0, total: 0 });
+  });
+});
+
+describe('spendOf and usd', () => {
+  it('prices only the services used', () => {
+    expect(spendOf(null, null, PRICES)).toEqual({ inference: 0, sandboxes: 0, total: 0 });
+    expect(spendOf(null, { sandboxes: 1, billedCpuS: 100, billedRamGibS: 0 }, null)).toBeNull();
+  });
+
+  it('shows dollars from fractions of a cent up', () => {
+    expect(usd(0)).toBe('$0.00');
+    expect(usd(0.001531)).toBe('$0.0015');
+    expect(usd(0.0000001)).toBe('$0.0000001');
+    expect(usd(12.4)).toBe('$12.40');
+    expect(usd(12_345)).toBe('$12.3K');
+    expect(usd(null)).toBe('—');
   });
 });
 
 describe('ownerKeys', () => {
   it('is each owner once, normalised', () => {
-    expect(ownerKeys([bucket(1, A, 1), bucket(2, `0x${A}`, 1), bucket(3, null, 1), bucket(4, B, 1)])).toEqual([A, B]);
+    expect(ownerKeys([sbx(1, A, 1), sbx(2, `0x${A}`, 1), sbx(3, null, 1), inf(4, B, 1)])).toEqual([A, B]);
   });
 });

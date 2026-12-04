@@ -3,7 +3,7 @@
 ### vNext
 
 - [Cluster Console] v0.1.0: new app for the cluster manager: SSCP wallet challenge sign-in with roles from the blockchain; Overview, Nodes, Customers, Revenue, Storage, Delivery, Inference, Sandboxes (with the outbound requests log) and Data sources from the cluster's console backend; missing sources shown as missing
-- [Cluster Console] Customers by email: buckets grouped by their owner on the blockchain and named by the email the account registered with (Payment Service `GET /v1/admin/accounts`, read with a wallet delegation token from sign-in); "Registered, no sandbox use" lists accounts with no use in the period; new `paymentUrl` runtime config
+- [Cluster Console] Customers by email: buckets grouped by their owner on the blockchain and named by the email the account registered with (Payment Service `GET /v1/admin/accounts`, read with a wallet delegation token from sign-in); Customers counts every service read per customer, not sandboxes alone: inference (requests, tokens, GPU units) and sandboxes (vCPU-hours, GiB-hours) priced in dollars at the cluster's unit prices (Payment Service `GET /v1/prices`); registered accounts with no use in the same table; search by email, name, key or bucket, filters by activity and service, sort, 25 rows a page; new `paymentUrl` runtime config
 
 ### [Developer Console] v0.17.0
 

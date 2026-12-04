@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 
-import { listAccounts, readAccounts, type AdminAccount } from '~/api/accounts';
+import { listAccounts, MAX_KEYS, readAccounts, type AdminAccount } from '~/api/accounts';
+import { readPrices, type UnitPrices } from '~/api/prices';
 import { config } from '~/config';
 import { loadDelegation } from '~/session/delegation';
 import { useSession } from '~/session/SessionProvider';
@@ -54,48 +55,68 @@ export function useAccounts(keys: string[]): Accounts {
   return { accounts: state === 'off' || state === 'no-token' ? null : accounts, state, error };
 }
 
-export interface AccountList {
-  /** Every registered account read so far, newest first. */
+/** The most registered accounts read for Customers: 20 pages of 100. */
+export const MAX_REGISTERED = 2000;
+
+export interface Registered {
+  /** Every registered account read, newest first. */
   items: AdminAccount[];
   state: AccountsState;
   error: Error | null;
-  /** More accounts are past what was read. */
-  more: boolean;
-  loadMore: () => void;
+  /** More accounts are past MAX_REGISTERED: they are not on the page. */
+  capped: boolean;
 }
 
-/** Every registered account, a page at a time, newest first. */
-export function useAccountList(pageSize = 50): AccountList {
+/**
+ * Every registered account, read page by page up to MAX_REGISTERED, so
+ * Customers can list, search and page them with their use in one table.
+ */
+export function useRegistered(): Registered {
   const { info } = useSession();
-  const [items, setItems] = useState<AdminAccount[]>([]);
-  const [cursor, setCursor] = useState<string | null>(null);
-  const [more, setMore] = useState(false);
-  const [state, setState] = useState<AccountsState>('loading');
-  const [error, setError] = useState<Error | null>(null);
-  const [want, setWant] = useState<string | null>(null);
+  const [out, setOut] = useState<Registered>({ items: [], state: 'loading', error: null, capped: false });
 
   useEffect(() => {
-    if (!config.paymentUrl) return setState('off');
+    if (!config.paymentUrl) return setOut({ items: [], state: 'off', error: null, capped: false });
     const d = loadDelegation(info?.account);
-    if (!d) return setState('no-token');
+    if (!d) return setOut({ items: [], state: 'no-token', error: null, capped: false });
+    const base = config.paymentUrl;
     const ctl = new AbortController();
-    setState('loading');
-    listAccounts(config.paymentUrl, d.token, want, pageSize, ctl.signal)
-      .then((p) => {
-        setItems((prev) => (want ? [...prev, ...p.accounts] : p.accounts));
-        setCursor(p.next_cursor);
-        setMore(p.next_cursor !== null);
-        setError(null);
-        setState('ok');
-      })
+    setOut((o) => ({ ...o, state: o.state === 'ok' ? 'ok' : 'loading' }));
+    (async () => {
+      const items: AdminAccount[] = [];
+      let cursor: string | null = null;
+      do {
+        const p = await listAccounts(base, d.token, cursor, MAX_KEYS, ctl.signal);
+        items.push(...p.accounts);
+        cursor = p.next_cursor;
+      } while (cursor && items.length < MAX_REGISTERED);
+      return { items, capped: cursor !== null };
+    })()
+      .then(({ items, capped }) => setOut({ items, state: 'ok', error: null, capped }))
       .catch((e: unknown) => {
         if (ctl.signal.aborted) return;
-        setError(e instanceof Error ? e : new Error(String(e)));
-        setState('error');
+        setOut((o) => ({ ...o, state: 'error', error: e instanceof Error ? e : new Error(String(e)) }));
       });
     return () => ctl.abort();
-  }, [info?.account, want, pageSize]);
+  }, [info?.account]);
 
-  const loadMore = useCallback(() => setWant(cursor), [cursor]);
-  return { items, state, error, more, loadMore };
+  return out;
+}
+
+/** The cluster's unit prices from the Payment Service; null until read, or when it cannot be. */
+export function usePrices(): { prices: UnitPrices | null; error: Error | null; off: boolean } {
+  const [prices, setPrices] = useState<UnitPrices | null>(null);
+  const [error, setError] = useState<Error | null>(null);
+  useEffect(() => {
+    if (!config.paymentUrl) return;
+    const ctl = new AbortController();
+    readPrices(config.paymentUrl, ctl.signal)
+      .then((p) => {
+        setPrices(p);
+        setError(p ? null : new Error('the prices are not numbers'));
+      })
+      .catch((e: unknown) => !ctl.signal.aborted && setError(e instanceof Error ? e : new Error(String(e))));
+    return () => ctl.abort();
+  }, []);
+  return { prices, error, off: !config.paymentUrl };
 }
