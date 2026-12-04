@@ -13,7 +13,7 @@ From the repository root (Node 22.13.0, `.nvmrc`):
    ```
 
 2. Copy the devnet environment file (Dragon 1 devnet: the blockchain index, the DDC S3 gateway, the inference,
-   compute, reconciliation and payment services, and the devnet wallet):
+   compute and payment services, and the devnet wallet):
 
    ```
    cp .env.dev .env
@@ -39,8 +39,7 @@ From the repository root (Node 22.13.0, `.nvmrc`):
 | `VITE_DDC_CLUSTER_ID` | `0x7f82864e4f097e63d04cc279e4d8d2eb45a42ffa` |
 | `VITE_INFERENCE_GATEWAY_URL` | `https://inference-gateway.compute.dev.ddcdragon.com` |
 | `VITE_MODELS_CDN_URL` | `https://cdn.dragon-1.xyz` |
-| `VITE_RECON_URL` | `https://reconciliation-service.compute.dev.ddcdragon.com` |
-| `VITE_PAYMENT_URL` | `https://payment-service.compute.dev.ddcdragon.com` |
+| `VITE_PAYMENT_URL` | `https://payments.compute.dev.ddcdragon.com` |
 | `VITE_API_URL` | `https://api.compute.dev.ddcdragon.com` |
 
 A deployed console reads these from `/config.js` (the `cef-developer-console` Helm chart) instead; `src/config.ts`

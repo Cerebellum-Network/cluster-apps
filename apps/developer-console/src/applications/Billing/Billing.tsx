@@ -1,65 +1,53 @@
-import {
-  Box,
-  Typography,
-  Stack,
-  Button,
-  IconButton,
-  CircularProgress,
-  Table,
-  TableHead,
-  TableBody,
-  TableRow,
-  TableCell,
-  Collapse,
-  Alert,
-} from '@cluster-apps/ui';
+import { Box, Typography, Stack, Button, IconButton, Alert } from '@cluster-apps/ui';
 import { Dialog, DialogTitle, DialogContent } from '@mui/material';
-import { Close, KeyboardArrowRight } from '@mui/icons-material';
+import { Close } from '@mui/icons-material';
 import { observer } from 'mobx-react-lite';
-import { useState, useEffect, useRef, Fragment } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 
 import { useAccount } from '~/hooks';
-import { PageHeader, Section, ComingSoon, Pill } from '~/components';
+import { PageHeader, Section, ComingSoon } from '~/components';
 import { text } from '~/theme/tokens';
-import { useBills, useBalance, useProfile, usePayments, useEnsureRegistered } from '~/billing/useBilling';
-import { burnPerDay, billSections, balanceBox, monthFunding, paymentsToCsv } from '~/billing/model';
+import { useStatements, useProfile, usePayments, usePrices, useEnsureRegistered } from '~/billing/useBilling';
+import { money, num, usdExact, brandName, runway } from '~/billing/format';
+import { balanceUsd, normalizeAccount, newIdempotencyKey, toCents } from '~/billing/api';
+import { cereOf } from '~/billing/model';
 import {
-  money,
-  usd,
-  usdBalance,
-  signedMoney,
-  signedUsd,
-  monthLabel,
-  brandName,
-  runway,
-  shortDate,
-} from '~/billing/format';
-import { normalizeAccount, newIdempotencyKey, toCents, type MonthBill } from '~/billing/api';
-import { cardReturnStatus, readCardBefore, readCheckoutAmount } from '~/billing/checkout';
+  cardReturnStatus,
+  readCardBefore,
+  readCheckoutAmount,
+  topUpProgress,
+  TOPUP_POLL_MS,
+  TOPUP_GIVE_UP_MS,
+  TOPUP_ADDED_SHOW_MS,
+  type PendingTopUp,
+  topUpAdding,
+  topUpBanner,
+} from '~/billing/checkout';
 import { isBillingConfigured } from '~/billing/billingConfig';
+import { ComputeProvider } from '~/compute/ComputeProvider';
 import { BillingPayments } from './BillingPayments';
-import { BillingHistory } from './BillingHistory';
+import { BillingMonths } from './BillingMonths';
+import { BillingTransactions } from './BillingTransactions';
 import { ReplaceCardDialog } from './ReplaceCardDialog';
 
 /**
- * Billing — one page (mockup board 10): balance, plan and payment method on top,
- * then Bills, one row per month, the open month expanded with its line items.
- * Every number appears once; the KPI cards, the second balance and the separate
- * "Spend by service" block are gone (#190 review). The inline Add funds / history
- * are interim — they become the Add funds dialog and the per-month balance box.
- * Data comes from recon (bills) and payment-service (account, balance, payments).
+ * Billing — one page (mockup board dv_13_bill): balance, plan and payment method
+ * on top (the balance once, never per month), then the months, the open one
+ * expanded with Used, Charged and Top-ups and what was used, then Transactions.
+ * Data: payment-service (account, balance, statements, payments, transactions) and, for the
+ * live "Used", the inference and compute gateways' meters (BillingMonths).
  */
 const Billing = () => {
   const account = useAccount();
-  const bills = useBills();
-  const balance = useBalance();
+  const statements = useStatements();
+  // One read of the account: balance, card, auto top-up and top-up limits.
   const profile = useProfile();
   const payments = usePayments();
+  const prices = usePrices();
   // Register the account on first visit so a top-up doesn't fail with
-  // not_registered (#190 follow-up); the balance reads once it is registered.
-  useEnsureRegistered(profile, balance.reload);
-  const [openMonth, setOpenMonth] = useState<string | null>(null);
+  // not_registered (#190 follow-up); the account reads again once it is registered.
+  useEnsureRegistered(profile);
   const [addOpen, setAddOpen] = useState(false);
 
   // The account menu and the low-balance alert deep-link to `/billing?add=1` to
@@ -78,10 +66,52 @@ const Billing = () => {
   };
 
   const reloadPayments = () => {
-    balance.reload();
     profile.reload();
     payments.reload();
   };
+
+  // A top-up that is paid but not yet on the balance (the CERE deposit takes a
+  // few minutes to finalize): poll until the balance rises by the amount.
+  const [topUp, setTopUp] = useState<PendingTopUp | null>(null);
+  const [txReload, setTxReload] = useState(0);
+  const balanceCents = profile.data?.balance ? profile.data.balance.usd_cents : null;
+  const startTopUp = (cents: number, base: number | null) => setTopUp({ cents, base, phase: 'adding' });
+  const onPaid = (paidCents?: number) => {
+    reloadPayments();
+    if (paidCents != null) startTopUp(paidCents, balanceCents);
+  };
+  const adding = topUp?.phase === 'adding';
+  useEffect(() => {
+    if (!adding) return;
+    const reloadAll = () => {
+      reloadPayments();
+      statements.reload();
+      setTxReload((n) => n + 1);
+    };
+    reloadAll();
+    const t = setInterval(reloadAll, TOPUP_POLL_MS);
+    const stop = setTimeout(() => {
+      clearInterval(t);
+      setTopUp((c) => (c && c.phase === 'adding' ? { ...c, phase: 'slow' } : c));
+    }, TOPUP_GIVE_UP_MS);
+    return () => {
+      clearInterval(t);
+      clearTimeout(stop);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [adding]);
+  // Each read of the balance: remember where it started, and notice when it has risen.
+  useEffect(() => {
+    if (!topUp || topUp.phase === 'added' || balanceCents == null) return;
+    const next = topUpProgress(topUp, balanceCents);
+    if (next !== topUp) setTopUp(next);
+  }, [topUp, balanceCents]);
+  const added = topUp?.phase === 'added';
+  useEffect(() => {
+    if (!added) return;
+    const t = setTimeout(() => setTopUp(null), TOPUP_ADDED_SHOW_MS);
+    return () => clearTimeout(t);
+  }, [added]);
 
   // Idempotency key for a top-up, held by the page (not the dialog) so closing
   // and reopening Add funds cannot mint a new key for the same charge and
@@ -104,7 +134,6 @@ const Billing = () => {
   // the Add funds dialog closed, so the page — not the dialog, which is
   // unmounted — shows the confirmation and polls the reload while the webhook
   // lands (#190 review).
-  const [checkoutOk, setCheckoutOk] = useState<number | null>(null);
   // Back from Replace card: the card on file before Stripe (see checkout.ts), until dismissed.
   const [cardReturn, setCardReturn] = useState<{ before: string | null } | null>(null);
   const [pollDone, setPollDone] = useState(false);
@@ -115,11 +144,12 @@ const Billing = () => {
     if (!result) return;
     if (result === 'card') setCardReturn({ before: readCardBefore() });
     const paid = result === 'card' ? null : readCheckoutAmount();
-    if (result === 'success') setCheckoutOk(paid ?? 0);
+    if (result === 'success') startTopUp(paid != null ? toCents(paid) : 0, null);
     q.delete('checkout');
     const rest = q.toString();
     window.history.replaceState(null, '', window.location.pathname + (rest ? `?${rest}` : '') + window.location.hash);
     reloadPayments();
+    if (result !== 'card') return;
     const t = setInterval(reloadPayments, 3000);
     const stop = setTimeout(() => {
       clearInterval(t);
@@ -149,27 +179,17 @@ const Billing = () => {
     );
   }
 
-  const loading = bills.loading || balance.loading || profile.loading;
-  const months = bills.data?.months ?? [];
-  const rates = bills.data?.rates ?? null;
   const pubkey = account.account ? normalizeAccount(account.account) : null;
-  const perDay = bills.data ? burnPerDay(bills.data) : 0;
-  const bal = balance.data;
-  const runwayText = bal != null && perDay > 0 ? `${runway(bal, perDay).text} at this month’s use` : null;
-
-  const downloadCsv = () => {
-    const blob = new Blob([paymentsToCsv(payments.data)], { type: 'text/csv;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'payments.csv';
-    document.body.appendChild(a);
-    a.click();
-    setTimeout(() => {
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-    }, 100);
-  };
+  const bal = profile.data ? balanceUsd(profile.data) : null;
+  // A registered account whose balance the service couldn't read from the chain: say so, never $0.
+  const balanceError = profile.data && bal == null ? 'The balance is unavailable right now.' : null;
+  const direct = cereOf(profile.data?.balance?.direct_planck);
+  // How long the balance lasts at this month's use, as the open month's statement estimates it.
+  const runwayDays = statements.data?.find((s) => s.status === 'open')?.estimate?.runway_days;
+  const runwayText =
+    bal != null && bal > 0 && runwayDays != null && runwayDays >= 0
+      ? `${runway(runwayDays, 1).text} at this month’s use`
+      : null;
 
   const card = profile.data?.card ?? null;
   // The new card shows only once the PSP webhook lands: "saving" until the profile has it.
@@ -180,33 +200,6 @@ const Billing = () => {
     : auto.paused
       ? 'Auto top-up paused'
       : `Auto top-up ${money(auto.amount_cents / 100)} below ${money(auto.threshold_cents / 100)}`;
-
-  const current = bills.data?.current_month;
-  // Last day of a YYYY-MM month, for the forecast's "by <date>".
-  const monthEnd = (ym: string): Date => {
-    const [y, mo] = ym.split('-').map(Number);
-    return new Date(Date.UTC(y, mo, 0));
-  };
-  // One-line summary under each month (mockup): open → "$X so far, about $Y by
-  // <month end>" from current_month.forecast_usd (not the month-to-date total at
-  // as_of); settled → how the cost was covered, but only once the payments are
-  // in, so a loading/failed list doesn't read as "$total from balance".
-  const summaryFor = (m: MonthBill): string => {
-    if (m.status !== 'settled') {
-      const soFar = usd(m.total_usd);
-      const forecast = current && current.month === m.month ? current.forecast_usd : null;
-      return forecast != null
-        ? `${soFar} so far, about ${money(forecast)} by ${shortDate(monthEnd(m.month))}`
-        : `${soFar} so far`;
-    }
-    if (payments.loading || !payments.data) return '';
-    const total = Number(m.total_usd);
-    if (!(total > 0)) return '';
-    const f = monthFunding(payments.data, m.month, total);
-    if (f.card > 0 && f.fromBalance > 0) return `${money(f.card)} by card, ${money(f.fromBalance)} from balance`;
-    if (f.card > 0) return `${money(f.card)} by card`;
-    return `${money(f.fromBalance)} from balance`;
-  };
 
   if (!account.account) {
     return (
@@ -223,9 +216,9 @@ const Billing = () => {
     <Stack spacing="20px">
       <PageHeader title="Billing" subtitle="US dollars" />
 
-      {(bills.error || balance.error || profile.error) && (
+      {(profile.error || balanceError) && (
         <Typography color="error" variant="body2">
-          {bills.error ?? balance.error ?? profile.error}
+          {profile.error ?? balanceError}
         </Typography>
       )}
 
@@ -241,9 +234,12 @@ const Billing = () => {
         </Alert>
       )}
 
-      {checkoutOk != null && (
-        <Alert severity="success" onClose={() => setCheckoutOk(null)}>
-          {checkoutOk > 0 ? `${money(checkoutOk)} paid.` : 'Payment received.'} Your balance updates in a minute or two.
+      {topUp && (
+        <Alert
+          severity={topUp.phase === 'added' ? 'success' : topUp.phase === 'slow' ? 'warning' : 'info'}
+          onClose={topUp.phase === 'adding' ? undefined : () => setTopUp(null)}
+        >
+          {topUpBanner(topUp)}
         </Alert>
       )}
 
@@ -257,9 +253,15 @@ const Billing = () => {
         }}
       >
         <Section title="Balance" fill>
-          <Typography sx={{ ...text.amount, fontVariantNumeric: 'tabular-nums' }}>
-            {balance.loading && bal == null ? '…' : usdBalance(bal)}
-          </Typography>
+          <Typography sx={{ ...text.amount, fontVariantNumeric: 'tabular-nums' }}>{usdExact(bal)}</Typography>
+          {topUp?.phase === 'adding' && (
+            <Typography sx={{ ...text.secondary, marginTop: '4px' }}>{topUpAdding(topUp.cents)}</Typography>
+          )}
+          {direct > 0 && (
+            <Typography
+              sx={{ ...text.secondary, marginTop: '4px' }}
+            >{`${num(direct, 2)} CERE topped up directly`}</Typography>
+          )}
           <Typography sx={{ ...text.secondary, marginTop: '4px' }}>{runwayText ?? autoStatus}</Typography>
           <Stack direction="row" alignItems="center" spacing={1.5} sx={{ marginTop: 'auto', paddingTop: '16px' }}>
             <Button variant="outlined" color="secondary" size="small" onClick={() => setAddOpen(true)}>
@@ -323,7 +325,7 @@ const Billing = () => {
               profile={profile.data}
               payments={payments.data}
               balance={bal ?? null}
-              onPaid={reloadPayments}
+              onPaid={onPaid}
               onCancel={closeAdd}
               idemKeyFor={idemKeyFor}
               clearIdem={clearIdem}
@@ -334,206 +336,13 @@ const Billing = () => {
 
       {pubkey && <ReplaceCardDialog open={cardOpen} account={pubkey} card={card} onClose={() => setCardOpen(false)} />}
 
-      {/* Bills, one row per month */}
-      <Section title="Bills" flush>
-        {loading && months.length === 0 ? (
-          <Box display="flex" justifyContent="center" padding="24px">
-            <CircularProgress size={24} />
-          </Box>
-        ) : months.length === 0 ? (
-          <Box padding="18px 22px">
-            <Typography variant="body2" color="text.secondary">
-              No bills yet.
-            </Typography>
-          </Box>
-        ) : (
-          <Table>
-            <TableHead>
-              <TableRow>
-                <TableCell sx={{ width: 40 }} />
-                <TableCell>Month</TableCell>
-                <TableCell>Status</TableCell>
-                <TableCell align="right">Total</TableCell>
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {months.map((m) => {
-                const open = openMonth === m.month;
-                return (
-                  <Fragment key={m.month}>
-                    <TableRow
-                      hover
-                      onClick={() => setOpenMonth(open ? null : m.month)}
-                      sx={{ cursor: 'pointer', '& > td': { borderBottom: open ? 'none' : undefined } }}
-                    >
-                      {/* The toggle is a real button (keyboard, aria-expanded), like the Usage models table; the row click is a shortcut. */}
-                      <TableCell sx={{ paddingRight: 0 }}>
-                        <IconButton
-                          size="small"
-                          aria-expanded={open}
-                          aria-label={`${open ? 'Hide' : 'Show'} the ${monthLabel(m.month)} bill`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setOpenMonth(open ? null : m.month);
-                          }}
-                        >
-                          <KeyboardArrowRight
-                            sx={{
-                              fontSize: 20,
-                              transition: 'transform 150ms',
-                              transform: open ? 'rotate(90deg)' : 'none',
-                            }}
-                          />
-                        </IconButton>
-                      </TableCell>
-                      <TableCell>
-                        <Typography variant="body2">{monthLabel(m.month)}</Typography>
-                        <Typography variant="caption" color="text.secondary">
-                          {summaryFor(m)}
-                        </Typography>
-                      </TableCell>
-                      <TableCell>
-                        <Pill tone={m.status === 'settled' ? 'success' : 'neutral'}>
-                          {m.status === 'settled' ? 'Settled' : 'Estimated'}
-                        </Pill>
-                      </TableCell>
-                      <TableCell align="right">{usd(m.total_usd)}</TableCell>
-                    </TableRow>
-                    <TableRow>
-                      <TableCell colSpan={4} sx={{ p: 0, borderBottom: open ? undefined : 'none' }}>
-                        <Collapse in={open} unmountOnExit>
-                          <Box padding="8px 8px 20px">
-                            {m.status !== 'settled' && (
-                              <Typography variant="caption" color="text.secondary">
-                                Estimated, month in progress
-                              </Typography>
-                            )}
-                            {billSections(m, rates).map((sec) => (
-                              <Box key={sec.title} marginTop="16px">
-                                <Stack
-                                  direction="row"
-                                  justifyContent="space-between"
-                                  alignItems="baseline"
-                                  paddingBottom="6px"
-                                  sx={{ borderBottom: (theme) => `2px solid ${theme.palette.text.primary}` }}
-                                >
-                                  <Typography variant="subtitle2">{sec.title}</Typography>
-                                  <Typography variant="subtitle2">{sec.amount}</Typography>
-                                </Stack>
-                                {sec.rows.map((r) => (
-                                  <Stack
-                                    key={r.item}
-                                    direction="row"
-                                    alignItems="baseline"
-                                    spacing={2}
-                                    padding="8px 0"
-                                    sx={{ borderBottom: (theme) => `1px solid ${theme.palette.divider}` }}
-                                  >
-                                    <Box flex={2}>
-                                      <Typography variant="body2">{r.item}</Typography>
-                                      {r.sub && (
-                                        <Typography variant="caption" color="text.secondary">
-                                          {r.sub}
-                                        </Typography>
-                                      )}
-                                    </Box>
-                                    <Typography variant="body2" color="text.secondary" flex={1.3} textAlign="right">
-                                      {r.used}
-                                    </Typography>
-                                    <Typography variant="body2" color="text.secondary" flex={1.3} textAlign="right">
-                                      {r.rate}
-                                    </Typography>
-                                    <Typography variant="body2" flex={1} textAlign="right">
-                                      {r.amount}
-                                    </Typography>
-                                  </Stack>
-                                ))}
-                                {sec.note && (
-                                  <Typography variant="caption" color="text.secondary" display="block" paddingTop="8px">
-                                    {sec.note}
-                                  </Typography>
-                                )}
-                                {sec.title === 'Compute' && (
-                                  <Stack direction="row" alignItems="center" spacing={1} paddingTop="8px">
-                                    <Typography variant="caption" color="text.secondary">
-                                      Per-model breakdown
-                                    </Typography>
-                                    <ComingSoon />
-                                  </Stack>
-                                )}
-                              </Box>
-                            ))}
+      {/* The months: Used (live, from the gateways), Charged and Top-ups (statements). */}
+      <ComputeProvider>
+        <BillingMonths statements={statements} payments={payments.data} prices={prices} />
+      </ComputeProvider>
 
-                            {/* Balance box: the money in and out this month — top-ups paid
-                                (payment-service) and the month's usage (its bill). */}
-                            {(() => {
-                              const box = balanceBox(payments.data, m.month, Number(m.total_usd));
-                              if (!box) return null;
-                              const lines: [string, string][] = [
-                                ['Top-ups', signedMoney(box.topups)],
-                                ['Usage', signedUsd(box.usage)],
-                              ];
-                              return (
-                                <Box
-                                  marginTop="20px"
-                                  padding="12px 16px"
-                                  sx={{ backgroundColor: 'background.default', borderRadius: '8px' }}
-                                >
-                                  <Typography variant="subtitle2" marginBottom="8px">
-                                    Balance
-                                  </Typography>
-                                  {lines.map(([label, val]) => (
-                                    <Stack
-                                      key={label}
-                                      direction="row"
-                                      justifyContent="space-between"
-                                      sx={{ paddingY: '3px' }}
-                                    >
-                                      <Typography variant="body2" color="text.secondary">
-                                        {label}
-                                      </Typography>
-                                      <Typography variant="body2">{val}</Typography>
-                                    </Stack>
-                                  ))}
-                                </Box>
-                              );
-                            })()}
-                          </Box>
-                        </Collapse>
-                      </TableCell>
-                    </TableRow>
-                  </Fragment>
-                );
-              })}
-            </TableBody>
-          </Table>
-        )}
-      </Section>
-
-      {/* Payments — the per-month balance box covers the per-month view; this is
-          every payment, with a CSV export. */}
-      <Section
-        title="Payments"
-        actions={
-          <>
-            <Button
-              variant="outlined"
-              color="secondary"
-              size="small"
-              onClick={downloadCsv}
-              disabled={!payments.data?.length}
-            >
-              Download CSV
-            </Button>
-            <Button variant="outlined" color="secondary" size="small" disabled>
-              PDF
-            </Button>
-            <ComingSoon />
-          </>
-        }
-      >
-        <BillingHistory payments={payments.data} loading={payments.loading} />
-      </Section>
+      {/* Transactions: top-ups and charges, from payment-service's /transactions. */}
+      <BillingTransactions reloadSignal={txReload} />
     </Stack>
   );
 };

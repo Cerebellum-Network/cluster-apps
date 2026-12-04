@@ -16,7 +16,6 @@ interface ImportMetaEnv {
   readonly VITE_DDC_CLUSTER_ID?: string;
   readonly VITE_STATS_ENDPOINT?: string;
   // Billing slice (src/billing/billingConfig.ts)
-  readonly VITE_RECON_URL?: string;
   readonly VITE_PAYMENT_URL?: string;
   readonly VITE_TERMS_VERSION?: string;
   // Inference slice (src/inference/inferenceConfig.ts)
@@ -45,7 +44,6 @@ interface RuntimeConfig {
   };
   /** Billing slice (src/billing/billingConfig.ts). */
   billing?: {
-    reconUrl?: string;
     paymentUrl?: string;
     termsVersion?: string;
   };
