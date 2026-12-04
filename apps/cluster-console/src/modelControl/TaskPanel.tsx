@@ -168,7 +168,7 @@ export function TaskPanel({
   const since = elapsed(task.started_at, now);
   const load = pickProgress(task, progress);
   const steps = loadSteps(load, now);
-  const tail = logTail(task);
+  const tail = logTail(task.load);
 
   if (phase === 'working') {
     return (

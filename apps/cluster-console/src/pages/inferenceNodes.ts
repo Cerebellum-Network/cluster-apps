@@ -1,5 +1,5 @@
 import type { InferenceNodeMetrics } from '~/api/metricsTypes';
-import type { LoadProgress } from '~/api/modelControl';
+import type { ModelLoad } from '~/api/modelControl';
 import type { NodeView } from '~/api/types';
 
 import { phaseWords } from '~/modelControl/progress';
@@ -20,8 +20,8 @@ export interface Instance {
   bucket: string;
   version: string;
   status: string;
-  /** Phase and download progress while it loads, when the node reports them. */
-  load: LoadProgress;
+  /** Where it is in its load, while it loads or after it failed, when the node reports it. */
+  load?: ModelLoad;
   /** The GPU ids it holds; null when the node does not say. */
   gpuIds: string[] | null;
   /** True when the node has the same name twice (another bucket or version), so the line adds both. */
@@ -83,7 +83,7 @@ function instances(n: NodeView, host: PoolHost): Instance[] {
       bucket: m.bucket,
       version: m.version,
       status: m.status,
-      load: { phase: m.phase, phase_started_at: m.phase_started_at, progress: m.progress },
+      load: m.load,
       // A host that cannot say what each GPU holds does not say it per model either.
       gpuIds: host.known || ids ? ids : null,
       ambiguous: (names.get(m.name) ?? 0) > 1,

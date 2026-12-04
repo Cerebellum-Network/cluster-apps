@@ -33,26 +33,46 @@ export interface NodeGpus {
   gpus: NodeGpu[];
 }
 
-/** Weights fetched so far; present only while downloading. `percent` is 0 to 100. */
-export interface DownloadProgress {
-  bytes_done: number;
-  bytes_total: number;
-  percent: number;
+export type LoadPhase = 'downloading' | 'loading' | 'error';
+
+/** Weights fetched against expected, in bytes; the total is an estimate, so `done` can pass it. */
+export interface LoadDownload {
+  done: number;
+  total: number;
 }
 
-export type LoadPhase = 'downloading' | 'loading' | 'ready' | 'error';
+/** What the engine is doing while it starts. `done` and `total` come together, only when the step has a counter. */
+export interface LoadStep {
+  name: 'weights' | 'compile' | 'cuda_graphs' | 'kv_cache' | 'starting';
+  done?: number;
+  total?: number;
+}
 
-/**
- * Where a model is in its load, as the node reports it (ddc-node PR #1607).
- * Every field is optional: an older node sends none of them.
- */
-export interface LoadProgress {
-  phase?: LoadPhase;
+/** What the engine wrote. After a failed load only `log_tail` and `last_line` are known: no `last_output_at`. */
+export interface LoadEngine {
+  last_line: string;
   /** RFC 3339. */
-  phase_started_at?: string;
-  progress?: DownloadProgress;
-  /** Up to 8 lines the engine wrote before a failed load. */
-  engine_log_tail?: string;
+  last_output_at?: string;
+  /** The engine's last lines. */
+  log_tail: string;
+}
+
+/** A model's load: present only while a load runs or after a failed one (ddc-node PR #1607). */
+export interface ModelLoad {
+  phase: LoadPhase;
+  /** RFC 3339, when the phase began. */
+  started_at: string;
+  /** Only while downloading. */
+  download?: LoadDownload;
+  /** When the engine reports one. */
+  step?: LoadStep;
+  /** When the node captures the engine's output. */
+  engine?: LoadEngine;
+}
+
+/** Where a model is in its load, as the node reports it. Absent from an older node, and from a ready model. */
+export interface LoadProgress {
+  load?: ModelLoad;
 }
 
 export interface LastWorking {
