@@ -43,7 +43,7 @@ const sse = (text: string) =>
     { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
   );
 
-const BASE = 'https://agent-gateway.example';
+const BASE = 'https://api.example';
 
 describe('createComputeClient', () => {
   it('sends the token as a bearer and lists with repeated label filters', async () => {
