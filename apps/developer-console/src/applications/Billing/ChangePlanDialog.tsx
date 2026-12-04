@@ -391,16 +391,18 @@ export function ChangePlanDialog({
           </Stack>
         ) : (
           <Stack spacing="16px">
-            {!plans && plansError ? (
+            {(!plans && plansError) || (plans && sorted.length + customCards.length === 0) ? (
+              // A failed load, or a catalogue with nothing in it: never an endless
+              // "Loading plans…" or an empty grid.
               <Alert
-                severity="error"
+                severity="warning"
                 action={
                   <Button color="inherit" size="small" onClick={onRetryPlans}>
-                    Try again
+                    Retry
                   </Button>
                 }
               >
-                The plans couldn’t be loaded.
+                Plans aren’t available right now.
               </Alert>
             ) : !plans ? (
               <Typography sx={text.secondary}>Loading plans…</Typography>
