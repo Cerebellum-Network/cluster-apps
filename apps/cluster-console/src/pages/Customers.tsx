@@ -1,19 +1,18 @@
 import { Box, Stack, Typography } from '@cluster-apps/ui';
-import { Search } from '@mui/icons-material';
+import { Download, Search } from '@mui/icons-material';
 import { Button, InputAdornment, MenuItem, TextField, ToggleButton, ToggleButtonGroup } from '@mui/material';
 import { useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 
 import type { CustomersView } from '~/api/types';
-import { RankedBars } from '~/components/charts';
+import type { Column } from '~/components/ui';
 import { useFilters } from '~/components/Filters';
 import {
   color,
   CouldNotRead,
-  Facts,
   Figure,
   Figures,
   Loading,
-  Mono,
   NotYet,
   PageHeader,
   Panel,
@@ -23,21 +22,25 @@ import {
 } from '~/components/ui';
 import { ago, compact, gibHours, num, percent, plural, usd, vcpuHours } from '~/format';
 import { useAccounts, usePrices, useRegistered, type Accounts, type Registered } from '~/hooks/useAccounts';
+import { useDeposits, type Deposit } from '~/hooks/useCustomer';
 import { useView } from '~/hooks/useView';
 
+import { cere, depositUsd, lastsFor, runwayDays, SHORT_RUNWAY_DAYS } from './customerModel';
 import {
   buildCustomers,
+  customersCsv,
   isActive,
   matches,
+  nextSort,
   ownerKeys,
   pageOf,
   SERVICE_LABEL,
   services,
-  SORT_LABEL,
   sortCustomers,
   type Activity,
   type CustomerRow,
   type Service,
+  type Sort,
   type SortKey,
 } from './customersModel';
 
@@ -79,7 +82,7 @@ export function Customers() {
   const [q, setQ] = useState('');
   const [activity, setActivity] = useState<Activity>('all');
   const [service, setService] = useState<Service | null>(null);
-  const [sort, setSort] = useState<SortKey>('spend');
+  const [sort, setSort] = useState<Sort>({ key: 'spend', dir: 'desc' });
   const [page, setPage] = useState(0);
   useEffect(() => setPage(0), [q, activity, service, sort, hours]);
   const shown = useMemo(
@@ -91,6 +94,13 @@ export function Customers() {
     [all, q, activity, service, sort],
   );
   const pg = pageOf(shown, page, PAGE_SIZE);
+  const navigate = useNavigate();
+  const deposits = useDeposits(useMemo(() => pg.rows.flatMap((r) => (r.registered ? [r.key] : [])), [pg.rows]));
+  const sortBy = (key: SortKey) => ({
+    active: sort.key === key,
+    dir: sort.dir,
+    onSort: () => setSort((cur) => nextSort(cur, key)),
+  });
 
   const active = all.filter(isActive);
   const idle = all.length - active.length;
@@ -104,7 +114,6 @@ export function Customers() {
   const gpu = sum((r) => r.inference?.gpuUnits ?? 0);
   const cpuS = sum((r) => r.sandboxes?.billedCpuS ?? 0);
   const ramS = sum((r) => r.sandboxes?.billedRamGibS ?? 0);
-  const ranked = sortCustomers(active, 'spend').slice(0, 8);
   const newIn = reg.items.filter((a) => d && Date.parse(a.created_at) >= Date.parse(d.since)).length;
 
   return (
@@ -161,141 +170,137 @@ export function Customers() {
             />
             <Figure label={`Sandboxes, ${period}`} value={vcpuHours(cpuS)} sub={`${gibHours(ramS)} billed`} />
           </Figures>
-          <Box
-            sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: 'minmax(0, 1fr) minmax(0, 2.4fr)' }, gap: 2 }}
+          <Panel
+            flush
+            title="Every customer"
+            subtitle={`${num(pg.total, 0)} of ${num(all.length, 0)} · ${num(active.length, 0)} active, ${num(idle, 0)} with no use ${period}`}
           >
-            <Panel title={prices ? 'Largest by spend' : 'Largest by use'}>
-              <RankedBars
-                rows={ranked.map((r) => ({
-                  key: r.key,
-                  label: r.label,
-                  sub: services(r)
-                    .map((s) => SERVICE_LABEL[s])
-                    .join(' · '),
-                  value: r.spend?.total ?? 0,
-                  display: r.spend ? `${usd(r.spend.total)} · ${percent(r.spend.total, spend)}` : '—',
-                  title: `${r.label}: ${r.spend ? usd(r.spend.total) : 'not priced'}`,
-                }))}
-                empty="No customer used the cluster’s compute in this period."
-              />
-            </Panel>
-            <Panel
-              flush
-              title="Every customer"
-              subtitle={`${num(pg.total, 0)} of ${num(all.length, 0)} · ${num(active.length, 0)} active, ${num(idle, 0)} with no use ${period}`}
-            >
-              <Toolbar
-                q={q}
-                setQ={setQ}
-                activity={activity}
-                setActivity={setActivity}
-                service={service}
-                setService={setService}
-                sort={sort}
-                setSort={setSort}
-              />
-              <RowsTable
-                rows={pg.rows}
-                rowKey={(r) => r.key}
-                detail={(r) => <Detail r={r} />}
-                empty={
-                  all.length === 0
-                    ? 'No customer used the cluster’s compute in this period.'
-                    : 'No customer matches the search and filters.'
-                }
-                columns={[
-                  { label: 'Customer', render: (r) => <Customer r={r} /> },
-                  { label: 'Plan', render: (r) => r.registered?.plan ?? '—' },
-                  {
-                    label: 'Services',
-                    render: (r) =>
-                      isActive(r) ? (
-                        <Stack direction="row" spacing={0.5}>
-                          {services(r).map((s) => (
-                            <Pill key={s} tone={s === 'inference' ? 'primary' : 'success'}>
-                              {SERVICE_LABEL[s]}
-                            </Pill>
-                          ))}
-                        </Stack>
-                      ) : (
-                        <Pill>No use</Pill>
-                      ),
-                  },
-                  {
-                    label: 'Spend',
-                    align: 'right',
-                    render: (r) => (
-                      <Box
-                        title={
-                          r.spend
-                            ? `Inference ${usd(r.spend.inference)} · Sandboxes ${usd(r.spend.sandboxes)}`
-                            : undefined
-                        }
-                      >
-                        <b>{r.spend ? usd(r.spend.total) : '—'}</b>
-                        {r.spend && r.spend.total > 0 && spend ? (
-                          <Typography sx={{ ...text.caption, color: color.textTertiary }}>
-                            {percent(r.spend.total, spend)}
-                          </Typography>
-                        ) : null}
-                      </Box>
+            <Toolbar
+              onCsv={() => downloadCsv(customersCsv(shown), hours)}
+              csvRows={shown.length}
+              q={q}
+              setQ={setQ}
+              activity={activity}
+              setActivity={setActivity}
+              service={service}
+              setService={setService}
+            />
+            <RowsTable
+              rows={pg.rows}
+              rowKey={(r) => r.key}
+              onOpen={(r) => navigate(`/customers/${encodeURIComponent(r.key)}${hours === 168 ? '?hours=168' : ''}`)}
+              empty={
+                all.length === 0
+                  ? 'No customer used the cluster’s compute in this period.'
+                  : 'No customer matches the search and filters.'
+              }
+              columns={[
+                { label: 'Customer', sort: sortBy('customer'), render: (r) => <Customer r={r} /> },
+                { label: 'Plan', sort: sortBy('plan'), render: (r) => r.registered?.plan ?? '—' },
+                {
+                  label: 'Services',
+                  render: (r) =>
+                    isActive(r) ? (
+                      <Stack direction="row" spacing={0.5}>
+                        {services(r).map((s) => (
+                          <Pill key={s} tone={s === 'inference' ? 'primary' : 'success'}>
+                            {SERVICE_LABEL[s]}
+                          </Pill>
+                        ))}
+                      </Stack>
+                    ) : (
+                      <Pill>No use</Pill>
                     ),
-                  },
-                  {
-                    label: 'Inference',
-                    align: 'right',
-                    render: (r) =>
-                      r.inference ? (
-                        <Box>
-                          {compact(r.inference.tokensIn + r.inference.tokensOut)} tokens
-                          <Typography sx={{ ...text.caption, color: color.textTertiary }}>
-                            {compact(r.inference.requests)} req · {num(r.inference.gpuUnits, 2)} GPU u
-                          </Typography>
-                        </Box>
-                      ) : (
-                        '—'
-                      ),
-                  },
-                  {
-                    label: 'Sandboxes',
-                    align: 'right',
-                    render: (r) =>
-                      r.sandboxes ? (
-                        <Box>
-                          {vcpuHours(r.sandboxes.billedCpuS)}
-                          <Typography sx={{ ...text.caption, color: color.textTertiary }}>
-                            {gibHours(r.sandboxes.billedRamGibS)} ·{' '}
-                            {plural(r.sandboxes.sandboxes, 'sandbox', 'sandboxes')}
-                          </Typography>
-                        </Box>
-                      ) : (
-                        '—'
-                      ),
-                  },
-                  {
-                    label: 'Last active',
-                    render: (r) =>
-                      r.lastActive
-                        ? ago(r.lastActive)
-                        : r.inference
-                          ? `inference, ${period}`
-                          : r.registered
-                            ? `joined ${ago(r.registered.created_at)}`
-                            : '—',
-                  },
-                ]}
-              />
-              <Pager page={pg.page} pages={pg.pages} from={pg.from} to={pg.to} total={pg.total} onPage={setPage} />
-            </Panel>
-          </Box>
+                },
+                {
+                  label: 'Spend',
+                  align: 'right',
+                  sort: sortBy('spend'),
+                  render: (r) => (
+                    <Box
+                      title={
+                        r.spend
+                          ? `Inference ${usd(r.spend.inference)} · Sandboxes ${usd(r.spend.sandboxes)}`
+                          : undefined
+                      }
+                    >
+                      <b>{r.spend ? usd(r.spend.total) : '—'}</b>
+                      {r.spend && r.spend.total > 0 && spend ? (
+                        <Typography sx={{ ...text.caption, color: color.textTertiary }}>
+                          {r.spend.total / spend < 0.01 ? '<1%' : percent(r.spend.total, spend)}
+                        </Typography>
+                      ) : null}
+                    </Box>
+                  ),
+                },
+                {
+                  label: 'Inference',
+                  align: 'right',
+                  sort: sortBy('tokens'),
+                  title: 'Sorts by tokens',
+                  render: (r) =>
+                    r.inference ? (
+                      <Box>
+                        {compact(r.inference.tokensIn + r.inference.tokensOut)} tokens
+                        <Typography sx={{ ...text.caption, color: color.textTertiary }}>
+                          {compact(r.inference.requests)} req · {num(r.inference.gpuUnits, 2)} GPU u
+                        </Typography>
+                      </Box>
+                    ) : (
+                      '—'
+                    ),
+                },
+                {
+                  label: 'Refused',
+                  align: 'right',
+                  sort: sortBy('refused'),
+                  title: 'Inference requests refused with 429: at the customer’s limit, or with the model full',
+                  render: (r) => <Refused r={r} />,
+                },
+                {
+                  label: 'Sandboxes',
+                  align: 'right',
+                  sort: sortBy('cpu'),
+                  title: 'Sorts by billed vCPU-hours',
+                  render: (r) =>
+                    r.sandboxes ? (
+                      <Box>
+                        {vcpuHours(r.sandboxes.billedCpuS)}
+                        <Typography sx={{ ...text.caption, color: color.textTertiary }}>
+                          {gibHours(r.sandboxes.billedRamGibS)} ·{' '}
+                          {plural(r.sandboxes.sandboxes, 'sandbox', 'sandboxes')}
+                        </Typography>
+                      </Box>
+                    ) : (
+                      '—'
+                    ),
+                },
+                depositColumn(deposits, hours),
+                {
+                  label: 'Last active',
+                  sort: sortBy('recent'),
+                  render: (r) =>
+                    r.lastActive
+                      ? ago(r.lastActive)
+                      : r.inference
+                        ? `inference, ${period}`
+                        : r.registered
+                          ? `joined ${ago(r.registered.created_at)}`
+                          : '—',
+                },
+              ]}
+            />
+            <Pager page={pg.page} pages={pg.pages} from={pg.from} to={pg.to} total={pg.total} onPage={setPage} />
+          </Panel>
           <Box>
-            <NotYet why="Storage and delivery per customer come from DAC's era reports per customer; deposits from the cluster's deposit contract. The console backend reads neither per customer yet.">
-              storage and delivery per customer, and deposits.
+            <NotYet why="Storage and delivery per customer come from DAC's era reports per customer; the console backend does not read them per customer yet. Sandbox quotas per customer are not a limit anything holds yet.">
+              storage and delivery per customer, and sandbox quotas per customer.
             </NotYet>
             <Typography sx={{ ...text.caption, color: color.textTertiary, marginTop: 0.5 }}>
               Spend is the use priced at the cluster’s unit prices (GPU units, billed vCPU- and GiB-seconds), the way
               the chain charges: an estimate, not what a balance was charged. Inference has no time per request, so
-              “last active” is a sandbox’s.
+              “last active” is a sandbox’s. A deposit is read from the Payment Service for the rows shown: what is left
+              of the top-ups through it, at the price paid; it lasts as long as it covers this period’s spend.
               {d.unattributed &&
                 ` The gateway metered ${compact(d.unattributed.requests)} requests (${num(d.unattributed.gpu_units, 2)} GPU units) past its per-bucket series cap, on no customer.`}{' '}
               A bucket belongs to one account, read from the blockchain. {namesNote(acc, reg)}
@@ -308,14 +313,14 @@ export function Customers() {
 }
 
 function Toolbar(p: {
+  onCsv: () => void;
+  csvRows: number;
   q: string;
   setQ: (q: string) => void;
   activity: Activity;
   setActivity: (a: Activity) => void;
   service: Service | null;
   setService: (s: Service | null) => void;
-  sort: SortKey;
-  setSort: (s: SortKey) => void;
 }) {
   return (
     <Stack
@@ -362,20 +367,16 @@ function Toolbar(p: {
         <MenuItem value="inference">{SERVICE_LABEL.inference}</MenuItem>
         <MenuItem value="sandboxes">{SERVICE_LABEL.sandboxes}</MenuItem>
       </TextField>
-      <TextField
-        select
+      <Button
         size="small"
-        label="Sort by"
-        value={p.sort}
-        onChange={(e) => p.setSort(e.target.value as SortKey)}
-        sx={{ minWidth: 170 }}
+        variant="outlined"
+        startIcon={<Download />}
+        disabled={!p.csvRows}
+        onClick={p.onCsv}
+        title={`The ${p.csvRows} customers shown, every page, as CSV`}
       >
-        {(Object.keys(SORT_LABEL) as SortKey[]).map((k) => (
-          <MenuItem key={k} value={k}>
-            {SORT_LABEL[k]}
-          </MenuItem>
-        ))}
-      </TextField>
+        CSV
+      </Button>
     </Stack>
   );
 }
@@ -395,11 +396,14 @@ function Pager({
   total: number;
   onPage: (p: number) => void;
 }) {
-  if (pages <= 1) return null;
+  if (pages <= 1)
+    return total ? (
+      <Typography sx={{ ...text.caption, padding: '10px 20px' }}>Click a customer to open.</Typography>
+    ) : null;
   return (
     <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ padding: '10px 20px' }}>
       <Typography sx={{ ...text.caption }}>
-        {num(from, 0)}–{num(to, 0)} of {num(total, 0)}
+        {num(from, 0)}–{num(to, 0)} of {num(total, 0)} · click a customer to open
       </Typography>
       <Stack direction="row" spacing={1} alignItems="center">
         <Button size="small" variant="outlined" disabled={page === 0} onClick={() => onPage(page - 1)}>
@@ -416,6 +420,31 @@ function Pager({
   );
 }
 
+/** Inference refused with 429, and under it the peak at once; a warning when any was refused at the limit. */
+function Refused({ r }: { r: CustomerRow }) {
+  const i = r.inference;
+  if (!i) return <>—</>;
+  const refused = i.refusedAtLimit + i.refusedModelFull;
+  return (
+    <Box
+      title={`${num(i.refusedAtLimit, 0)} at the customer’s limit · ${num(i.refusedModelFull, 0)} with the model full · peak ${num(i.peakInFlight, 0)} at once`}
+    >
+      {i.refusedAtLimit > 0 ? <Pill tone="warning">{compact(refused)}</Pill> : refused > 0 ? compact(refused) : '0'}
+      <Typography sx={{ ...text.caption, color: color.textTertiary }}>peak {num(i.peakInFlight, 0)} at once</Typography>
+    </Box>
+  );
+}
+
+/** Saves the CSV in the browser: nothing is sent anywhere. */
+function downloadCsv(csv: string, hours: number) {
+  const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `customers-${hours === 168 ? '7d' : '24h'}-${new Date().toISOString().slice(0, 10)}.csv`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
 /** The customer's name, and under it what else names it. */
 function Customer({ r }: { r: CustomerRow }) {
   return (
@@ -430,62 +459,43 @@ function Customer({ r }: { r: CustomerRow }) {
   );
 }
 
-/** A customer opened: who it is, and its use per bucket. */
-function Detail({ r }: { r: CustomerRow }) {
+/** The deposit column: dollars left, and how long they last at this period's spend. */
+function depositColumn(deposits: Map<string, Deposit>, hours: number): Column<CustomerRow> {
+  return {
+    label: 'Deposit',
+    align: 'right',
+    title: 'Read for the rows shown; not sortable',
+    render: (r) => <DepositCell d={r.registered ? deposits.get(r.key) : undefined} r={r} hours={hours} />,
+  };
+}
+
+function DepositCell({ d, r, hours }: { d: Deposit | undefined; r: CustomerRow; hours: number }) {
+  if (!r.registered) return <>—</>;
+  if (!d) return <Typography sx={{ ...text.caption, color: color.textTertiary }}>reading…</Typography>;
+  if ('error' in d)
+    return (
+      <Typography title={d.error.message} sx={{ ...text.caption, color: color.textTertiary }}>
+        not read
+      </Typography>
+    );
+  if (!d.balance) return <>—</>;
+  const direct = cere(d.balance.direct_planck);
+  const days = runwayDays(d.balance, r.spend?.total, hours);
   return (
-    <Stack spacing={1.5}>
-      <Facts
-        items={[
-          ['Account', r.account ? <Mono title={`0x${r.account}`}>0x{r.account}</Mono> : 'Not read from the blockchain'],
-          ...(r.registered
-            ? ([
-                ['Email', r.registered.email ?? '—'],
-                ['Name', r.registered.name ?? '—'],
-                ['Plan', r.registered.plan],
-                ['Status', r.registered.status],
-                ['Registered', ago(r.registered.created_at)],
-              ] as [string, string][])
-            : []),
-          ...(r.spend
-            ? ([['Spend', `Inference ${usd(r.spend.inference)} · Sandboxes ${usd(r.spend.sandboxes)}`]] as [
-                string,
-                string,
-              ][])
-            : []),
-        ]}
-      />
-      {r.buckets.length > 0 ? (
-        <RowsTable
-          rows={r.buckets}
-          rowKey={(b) => `${b.bucket}`}
-          columns={[
-            { label: 'Bucket', render: (b) => <Mono>{b.bucket}</Mono> },
-            {
-              label: 'Tokens in / out',
-              align: 'right',
-              render: (b) =>
-                b.inference ? `${compact(b.inference.tokens_in)} / ${compact(b.inference.tokens_out)}` : '—',
-            },
-            { label: 'Requests', align: 'right', render: (b) => (b.inference ? compact(b.inference.requests) : '—') },
-            { label: 'GPU units', align: 'right', render: (b) => (b.inference ? num(b.inference.gpu_units, 2) : '—') },
-            { label: 'Sandboxes', align: 'right', render: (b) => (b.sandboxes ? num(b.sandboxes.sandboxes, 0) : '—') },
-            {
-              label: 'Billed vCPU-h',
-              align: 'right',
-              render: (b) => (b.sandboxes ? vcpuHours(b.sandboxes.billed_cpu_s) : '—'),
-            },
-            {
-              label: 'Billed GiB-h',
-              align: 'right',
-              render: (b) => (b.sandboxes ? gibHours(b.sandboxes.billed_ram_gib_s) : '—'),
-            },
-            { label: 'Last active', render: (b) => (b.last_active ? ago(b.last_active) : '—') },
-          ]}
-        />
-      ) : (
-        <Typography sx={{ ...text.caption }}>No use in this period.</Typography>
+    <Box>
+      <b>{usd(depositUsd(d.balance))}</b>
+      {direct > 0 && (
+        <Typography sx={{ ...text.caption, color: color.textTertiary }}>+ {num(direct, 2)} CERE</Typography>
       )}
-    </Stack>
+      {days !== null &&
+        (days < SHORT_RUNWAY_DAYS ? (
+          <Box sx={{ marginTop: 0.25 }}>
+            <Pill tone="warning">{lastsFor(days)}</Pill>
+          </Box>
+        ) : (
+          <Typography sx={{ ...text.caption, color: color.textTertiary }}>{lastsFor(days)}</Typography>
+        ))}
+    </Box>
   );
 }
 

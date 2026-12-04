@@ -7,12 +7,15 @@ import { usd } from '../format';
 
 import {
   buildCustomers,
+  customersCsv,
   matches,
+  nextSort,
   ownerKeys,
   pageOf,
   sortCustomers,
   spendOf,
   type CustomerFilter,
+  type SortKey,
 } from './customersModel';
 
 const A = 'aa'.repeat(32);
@@ -28,11 +31,25 @@ const sbx = (id: number, account: string | null, billed: number, last = '2026-12
   last_active: last,
 });
 
-const inf = (id: number, account: string | null, gpu: number, tokens = 1000): CustomerBucket => ({
+const inf = (
+  id: number,
+  account: string | null,
+  gpu: number,
+  tokens = 1000,
+  limits = { peak: 0, atLimit: 0, modelFull: 0 },
+): CustomerBucket => ({
   bucket: id,
   account,
   sandboxes: null,
-  inference: { requests: 10, gpu_units: gpu, tokens_in: tokens, tokens_out: tokens / 10 },
+  inference: {
+    requests: 10,
+    gpu_units: gpu,
+    tokens_in: tokens,
+    tokens_out: tokens / 10,
+    peak_in_flight: limits.peak,
+    refused_at_limit: limits.atLimit,
+    refused_model_full: limits.modelFull,
+  },
   last_active: null,
 });
 
@@ -75,12 +92,38 @@ describe('buildCustomers', () => {
     const a = rows[0];
     expect(a.buckets.map((b) => b.bucket)).toEqual([1, 3, 3]);
     expect(a.sandboxes).toEqual({ sandboxes: 2, billedCpuS: 35, billedRamGibS: 8.75 });
-    expect(a.inference).toEqual({ requests: 10, gpuUnits: 2, tokensIn: 1000, tokensOut: 100 });
+    expect(a.inference).toEqual({
+      requests: 10,
+      gpuUnits: 2,
+      tokensIn: 1000,
+      tokensOut: 100,
+      peakInFlight: 0,
+      refusedAtLimit: 0,
+      refusedModelFull: 0,
+    });
     expect(a.lastActive).toBe('2026-12-03T11:00:00Z');
     // 2 GPU units × $1 + 35 CPU-s × $0.01 + 8.75 GiB-s × $0.002
     expect(a.spend?.inference).toBeCloseTo(2);
     expect(a.spend?.sandboxes).toBeCloseTo(0.3675);
     expect(a.spend?.total).toBeCloseTo(2.3675);
+  });
+
+  it('takes the highest bucket peak and sums the refusals, and sorts by them', () => {
+    const rows = buildCustomers(
+      [
+        inf(1, A, 1, 10, { peak: 6, atLimit: 3, modelFull: 1 }),
+        inf(2, A, 1, 10, { peak: 4, atLimit: 2, modelFull: 0 }),
+        inf(3, B, 1, 10, { peak: 9, atLimit: 0, modelFull: 0 }),
+        sbx(4, C, 1),
+      ],
+      null,
+      null,
+      PRICES,
+    );
+    const a = rows.find((r) => r.key === A)!;
+    expect(a.inference).toMatchObject({ peakInFlight: 6, refusedAtLimit: 5, refusedModelFull: 1 });
+    expect(sortCustomers(rows, { key: 'refused', dir: 'desc' }).map((r) => r.key)).toEqual([A, B, C]);
+    expect(sortCustomers(rows, { key: 'refused', dir: 'asc' }).map((r) => r.key)).toEqual([B, A, C]);
   });
 
   it('leaves spend unknown without prices, and ranks by the compute units then', () => {
@@ -148,12 +191,24 @@ describe('matches, sortCustomers and pageOf', () => {
     expect(keys({ service: 'sandboxes' }).sort()).toEqual([A, B].sort());
   });
 
-  it('sorts by spend, tokens, CPU, last active or newest account', () => {
-    expect(sortCustomers(rows, 'spend').map((r) => r.key)).toEqual([B, A, C]);
-    expect(sortCustomers(rows, 'tokens').map((r) => r.key)).toEqual([B, A, C]);
-    expect(sortCustomers(rows, 'cpu').map((r) => r.key)).toEqual([A, B, C]);
-    expect(sortCustomers(rows, 'recent').map((r) => r.key)).toEqual([B, A, C]);
-    expect(sortCustomers(rows, 'newest')[0].key).toBe(C);
+  it('sorts by a column either way, a customer with nothing there last', () => {
+    const by = (key: SortKey, dir: 'asc' | 'desc') => sortCustomers(rows, { key, dir }).map((r) => r.key);
+    expect(by('spend', 'desc')).toEqual([B, A, C]);
+    expect(by('spend', 'asc')).toEqual([C, A, B]);
+    expect(by('tokens', 'desc')).toEqual([B, A, C]);
+    expect(by('tokens', 'asc')).toEqual([B, A, C]);
+    expect(by('cpu', 'desc')).toEqual([A, B, C]);
+    expect(by('cpu', 'asc')).toEqual([B, A, C]);
+    expect(by('recent', 'desc')).toEqual([B, A, C]);
+    expect(by('customer', 'asc')).toEqual([A, B, C]);
+    expect(by('customer', 'desc')).toEqual([C, B, A]);
+    expect(by('plan', 'asc')).toEqual([A, C, B]);
+  });
+
+  it('turns a sorted header round, and starts another its own way', () => {
+    expect(nextSort({ key: 'spend', dir: 'desc' }, 'spend')).toEqual({ key: 'spend', dir: 'asc' });
+    expect(nextSort({ key: 'spend', dir: 'asc' }, 'customer')).toEqual({ key: 'customer', dir: 'asc' });
+    expect(nextSort({ key: 'customer', dir: 'asc' }, 'cpu')).toEqual({ key: 'cpu', dir: 'desc' });
   });
 
   it('pages, and clamps a page past the last', () => {
@@ -162,6 +217,27 @@ describe('matches, sortCustomers and pageOf', () => {
     expect(pageOf(xs, 2, 25).rows).toEqual([50, 51, 52]);
     expect(pageOf(xs, 9, 25)).toMatchObject({ page: 2, from: 51, to: 53 });
     expect(pageOf([], 0, 25)).toMatchObject({ page: 0, pages: 1, from: 0, to: 0, total: 0 });
+  });
+});
+
+describe('customersCsv', () => {
+  it('is a row per customer in the order shown, empty where a service was not used, formulas defused', () => {
+    const accounts = new Map([[A, acct(A, 'ann@example.test', '=Ann, "the" one')]]);
+    const rows = buildCustomers(
+      [sbx(1, A, 7200), inf(2, A, 1.5, 1000, { peak: 6, atLimit: 3, modelFull: 1 }), sbx(4, null, 3600)],
+      accounts,
+      null,
+      PRICES,
+    );
+    const lines = customersCsv(rows).trimEnd().split('\r\n');
+    expect(lines).toHaveLength(3);
+    expect(lines[0].split(',')).toHaveLength(21);
+    expect(lines[0].startsWith('customer,email,name,account,registered,plan,buckets,spend_usd')).toBe(true);
+    // 1.5 GPU u × $1 + 7200 CPU-s × $0.01 + 1800 GiB-s × $0.002 = 77.1
+    expect(lines[1]).toBe(
+      `ann@example.test,ann@example.test,"'=Ann, ""the"" one",0x${A},yes,free,1 2,77.1,1.5,75.6,10,1000,100,1.5,6,3,1,1,2,0.5,2026-12-03T10:00:00Z`,
+    );
+    expect(lines[2]).toBe('Bucket 4,,,,,,4,37.8,0,37.8,,,,,,,,1,1,0.25,2026-12-03T10:00:00Z');
   });
 });
 

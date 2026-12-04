@@ -577,13 +577,20 @@ export interface CustomerSandboxes {
 
 /**
  * One bucket's inference in the window, from the gateway's meters: GPU units
- * (one H100-second each, what DAC charges for) and tokens for token-priced models.
+ * (one H100-second each, what DAC charges for) and tokens for token-priced
+ * models; and how close it came to its limits.
  */
 export interface CustomerInference {
   requests: number;
   gpu_units: number;
   tokens_in: number;
   tokens_out: number;
+  /** The most requests in flight at once, all models and gateway replicas together, sampled every 30 s. */
+  peak_in_flight: number;
+  /** Requests refused with 429 at the bucket's own limit (requests at once). */
+  refused_at_limit: number;
+  /** Requests refused with 429 because the model was at its ceiling, with room left in the bucket's limit. */
+  refused_model_full: number;
 }
 
 /** One customer bucket that used the cluster's compute in the window; a service it did not use is null. */

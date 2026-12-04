@@ -13,6 +13,12 @@ export interface InferenceUse {
   gpuUnits: number;
   tokensIn: number;
   tokensOut: number;
+  /** The highest of its buckets' peaks (requests at once); the buckets' peaks need not fall together. */
+  peakInFlight: number;
+  /** Refused at the bucket's own limit, summed. */
+  refusedAtLimit: number;
+  /** Refused because the model was full, summed. */
+  refusedModelFull: number;
 }
 
 export interface SandboxUse {
@@ -117,11 +123,23 @@ export function buildCustomers(
     }
     r.buckets.push(b);
     if (b.inference) {
-      const i = (r.inference ??= { requests: 0, gpuUnits: 0, tokensIn: 0, tokensOut: 0 });
+      const i = (r.inference ??= {
+        requests: 0,
+        gpuUnits: 0,
+        tokensIn: 0,
+        tokensOut: 0,
+        peakInFlight: 0,
+        refusedAtLimit: 0,
+        refusedModelFull: 0,
+      });
       i.requests += b.inference.requests;
       i.gpuUnits += b.inference.gpu_units;
       i.tokensIn += b.inference.tokens_in;
       i.tokensOut += b.inference.tokens_out;
+      // A console backend from before these fields leaves them out.
+      i.peakInFlight = Math.max(i.peakInFlight, b.inference.peak_in_flight ?? 0);
+      i.refusedAtLimit += b.inference.refused_at_limit ?? 0;
+      i.refusedModelFull += b.inference.refused_model_full ?? 0;
     }
     if (b.sandboxes) {
       const s = (r.sandboxes ??= { sandboxes: 0, billedCpuS: 0, billedRamGibS: 0 });
@@ -151,39 +169,61 @@ export function buildCustomers(
       lastActive: null,
     });
   }
-  return sortCustomers([...rows.values()], 'spend');
+  return sortCustomers([...rows.values()], { key: 'spend', dir: 'desc' });
 }
 
-export type SortKey = 'spend' | 'tokens' | 'cpu' | 'recent' | 'newest';
-export const SORT_LABEL: Record<SortKey, string> = {
-  spend: 'Spend',
-  tokens: 'Tokens',
-  cpu: 'Sandbox vCPU-hours',
-  recent: 'Last active',
-  newest: 'Newest account',
+export type SortKey = 'customer' | 'plan' | 'spend' | 'tokens' | 'refused' | 'cpu' | 'recent';
+export type SortDir = 'asc' | 'desc';
+export interface Sort {
+  key: SortKey;
+  dir: SortDir;
+}
+
+/** The way a header sorts on its first click: names A to Z, amounts and times largest first. */
+export const FIRST_DIR: Record<SortKey, SortDir> = {
+  customer: 'asc',
+  plan: 'asc',
+  spend: 'desc',
+  tokens: 'desc',
+  refused: 'desc',
+  cpu: 'desc',
+  recent: 'desc',
 };
 
-const by = (f: (r: CustomerRow) => number) => (x: CustomerRow, y: CustomerRow) => f(y) - f(x);
-const time = (iso: string | null | undefined) => (iso ? Date.parse(iso) : 0);
-const tokens = (r: CustomerRow) => (r.inference ? r.inference.tokensIn + r.inference.tokensOut : 0);
+/** A click on a header: the other way round on the sorted one, else its first way. */
+export const nextSort = (cur: Sort, key: SortKey): Sort =>
+  cur.key === key ? { key, dir: cur.dir === 'asc' ? 'desc' : 'asc' } : { key, dir: FIRST_DIR[key] };
+
 /**
  * Spend, else (prices unknown) the compute units themselves: a GPU unit is an
  * H100-second, so GPU units first, then vCPU-seconds.
  */
 const spendOrUnits = (r: CustomerRow) =>
-  r.spend ? r.spend.total : (r.inference?.gpuUnits ?? 0) * 1e6 + (r.sandboxes?.billedCpuS ?? 0);
+  r.spend ? r.spend.total : isActive(r) ? (r.inference?.gpuUnits ?? 0) * 1e6 + (r.sandboxes?.billedCpuS ?? 0) : null;
 
-/** Largest first; a tie goes to the one in use, then by label. */
-export function sortCustomers(rows: CustomerRow[], key: SortKey): CustomerRow[] {
-  const f = {
-    spend: by(spendOrUnits),
-    tokens: by(tokens),
-    cpu: by((r) => r.sandboxes?.billedCpuS ?? 0),
-    recent: by((r) => time(r.lastActive)),
-    newest: by((r) => time(r.registered?.created_at)),
-  }[key];
+/** What a column sorts on; null is a customer with nothing there, listed last whichever way. */
+const VALUE: Record<SortKey, (r: CustomerRow) => number | string | null> = {
+  customer: (r) => r.label.toLowerCase(),
+  plan: (r) => r.registered?.plan ?? null,
+  spend: spendOrUnits,
+  tokens: (r) => (r.inference ? r.inference.tokensIn + r.inference.tokensOut : null),
+  refused: (r) => (r.inference ? r.inference.refusedAtLimit + r.inference.refusedModelFull : null),
+  cpu: (r) => r.sandboxes?.billedCpuS ?? null,
+  recent: (r) => (r.lastActive ? Date.parse(r.lastActive) : null),
+};
+
+/** Sorted by one column; a tie goes to the one in use, then by label. */
+export function sortCustomers(rows: CustomerRow[], sort: Sort): CustomerRow[] {
+  const v = VALUE[sort.key];
+  const sign = sort.dir === 'asc' ? 1 : -1;
+  const cmp = (x: CustomerRow, y: CustomerRow) => {
+    const a = v(x);
+    const b = v(y);
+    if (a === null || b === null) return a === b ? 0 : a === null ? 1 : -1;
+    return sign * (typeof a === 'string' || typeof b === 'string' ? `${a}`.localeCompare(`${b}`) : a - b);
+  };
   return [...rows].sort(
-    (x, y) => f(x, y) || Number(isActive(y)) - Number(isActive(x)) || x.label.localeCompare(y.label),
+    (x, y) => cmp(x, y) || Number(isActive(y)) - Number(isActive(x)) || x.label.localeCompare(y.label),
   );
 }
 
@@ -246,3 +286,76 @@ export function pageOf<T>(rows: T[], page: number, size: number): Page<T> {
 /** The distinct owner keys of the buckets, to ask the Payment Service about. */
 export const ownerKeys = (buckets: CustomerBucket[]): string[] =>
   [...new Set(buckets.flatMap((b) => (b.account ? [norm(b.account)] : [])))].sort();
+
+/** One CSV field: quoted when it holds a comma, a quote or a line break; a formula's leading sign defused. */
+function csvField(v: string | number | null | undefined): string {
+  if (v === null || v === undefined) return '';
+  let s = typeof v === 'number' ? (Number.isFinite(v) ? `${v}` : '') : v;
+  // A spreadsheet runs a cell that starts with = + - @ as a formula.
+  if (typeof v === 'string' && /^[=+\-@]/.test(s)) s = `'${s}`;
+  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+const round = (n: number, places: number) => Math.round(n * 10 ** places) / 10 ** places;
+
+/**
+ * The customers as CSV, in the order given (the search, filters and sort
+ * shown), every page: a row per customer, use summed over its buckets. Hours
+ * of compute, not seconds; dollars at the cluster's unit prices, empty when
+ * the prices are unknown; a service it did not use is empty, not 0.
+ */
+export function customersCsv(rows: CustomerRow[]): string {
+  const head = [
+    'customer',
+    'email',
+    'name',
+    'account',
+    'registered',
+    'plan',
+    'buckets',
+    'spend_usd',
+    'spend_inference_usd',
+    'spend_sandboxes_usd',
+    'requests',
+    'tokens_in',
+    'tokens_out',
+    'gpu_units',
+    'peak_in_flight',
+    'refused_at_limit',
+    'refused_model_full',
+    'sandboxes',
+    'billed_vcpu_hours',
+    'billed_gib_hours',
+    'last_active',
+  ];
+  const lines = rows.map((r) => {
+    const i = r.inference;
+    const s = r.sandboxes;
+    return [
+      r.label,
+      r.registered?.email,
+      r.registered?.name,
+      r.account ? `0x${r.account}` : null,
+      r.registered ? 'yes' : r.unregistered ? 'no' : null,
+      r.registered?.plan,
+      [...new Set(r.buckets.map((b) => b.bucket))].join(' '),
+      r.spend ? round(r.spend.total, 6) : null,
+      r.spend ? round(r.spend.inference, 6) : null,
+      r.spend ? round(r.spend.sandboxes, 6) : null,
+      i ? round(i.requests, 0) : null,
+      i ? round(i.tokensIn, 0) : null,
+      i ? round(i.tokensOut, 0) : null,
+      i ? round(i.gpuUnits, 4) : null,
+      i ? round(i.peakInFlight, 0) : null,
+      i ? round(i.refusedAtLimit, 0) : null,
+      i ? round(i.refusedModelFull, 0) : null,
+      s ? s.sandboxes : null,
+      s ? round(s.billedCpuS / 3600, 4) : null,
+      s ? round(s.billedRamGibS / 3600, 4) : null,
+      r.lastActive,
+    ]
+      .map(csvField)
+      .join(',');
+  });
+  return [head.join(','), ...lines].join('\r\n') + '\r\n';
+}
