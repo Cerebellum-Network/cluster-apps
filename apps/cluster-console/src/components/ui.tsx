@@ -11,6 +11,7 @@ import {
   TableCell,
   TableHead,
   TableRow,
+  TableSortLabel,
   Tooltip,
 } from '@mui/material';
 import {
@@ -420,6 +421,10 @@ export interface Column<T> {
   render: (row: T) => ReactNode;
   align?: 'left' | 'right';
   width?: number | string;
+  /** A header that sorts the table: its state, and what a click does. */
+  sort?: { active: boolean; dir: 'asc' | 'desc'; onSort: () => void };
+  /** A header's hover note. */
+  title?: string;
 }
 
 /**
@@ -461,8 +466,24 @@ export function RowsTable<T>({
           <TableRow sx={{ backgroundColor: color.inset }}>
             {expands && <TableCell width={28} />}
             {columns.map((c, i) => (
-              <TableCell key={i} align={c.align} width={c.width}>
-                {c.label}
+              <TableCell
+                key={i}
+                align={c.align}
+                width={c.width}
+                title={c.title}
+                sortDirection={c.sort?.active ? c.sort.dir : false}
+              >
+                {c.sort ? (
+                  <TableSortLabel
+                    active={c.sort.active}
+                    direction={c.sort.active ? c.sort.dir : 'desc'}
+                    onClick={c.sort.onSort}
+                  >
+                    {c.label}
+                  </TableSortLabel>
+                ) : (
+                  c.label
+                )}
               </TableCell>
             ))}
           </TableRow>

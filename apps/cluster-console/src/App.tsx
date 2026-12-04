@@ -5,6 +5,7 @@ import { developerConsoleTheme } from '@cluster-apps/developer-console/src/theme
 import { color } from '@cluster-apps/developer-console/src/theme/tokens';
 
 import { Shell } from '~/components/Shell';
+import { CustomerPage } from '~/pages/CustomerPage';
 import { Customers } from '~/pages/Customers';
 import { Delivery } from '~/pages/Delivery';
 import { Egress } from '~/pages/Egress';
@@ -51,6 +52,7 @@ const router = createBrowserRouter([
           { index: true, element: <Overview /> },
           { path: 'nodes', element: <Nodes /> },
           { path: 'customers', element: <Customers /> },
+          { path: 'customers/:key', element: <CustomerPage /> },
           { path: 'revenue', element: <Revenue /> },
           { path: 'storage', element: <Storage /> },
           { path: 'delivery', element: <Delivery /> },
