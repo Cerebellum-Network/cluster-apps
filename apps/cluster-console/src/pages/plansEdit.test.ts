@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { AdminPlan } from '~/api/plans';
 
-import { capacityCheck, capacityModels, changeOf, counted, dirty, draftOf, limitFor } from './plansEdit';
+import { capacityCheck, capacityGaps, capacityModels, changeOf, counted, dirty, draftOf, limitFor } from './plansEdit';
 
 const base: Omit<AdminPlan, 'id' | 'name'> = {
   fee_cents: 0,
@@ -210,6 +210,31 @@ describe('capacityModels', () => {
   });
 });
 
+describe('what /capacity could not read', () => {
+  const settings = (missing: { source: string; detail: string }[], disk: number | null) => ({
+    overcommit_percent: 150,
+    models: [{ model: 'gemma4_31b', ids: [], capacity: 32, source: 'setting' as const, nodes: null, served: false }],
+    storage: { disk_bytes: disk },
+    missing,
+    read_at: '2026-12-04T00:00:00Z',
+  });
+  it('the resource manager down: the nodes are missing, and served is not known', () => {
+    const rm = { source: 'resource-manager GET /api/v1/nodes', detail: 'connection refused' };
+    const s = settings([rm], 6e12);
+    expect(capacityGaps(s)).toEqual({ models: rm, disk: null });
+    expect(capacityModels(null, s)?.[0].served).toBeNull();
+  });
+  it('no disk figure: the storage source that did not answer, else the backend', () => {
+    const vm = { source: 'metrics(ddc-nodes) storage_total_daily', detail: 'answered 503' };
+    const used = { source: 'metrics(ddc-nodes) storage_used_daily', detail: 'answered 503' };
+    expect(capacityGaps(settings([used, vm], null)).disk).toEqual(vm);
+    expect(capacityGaps(settings([used], null)).disk).toEqual(used);
+    expect(capacityGaps(settings([], null)).disk?.source).toBe('console backend');
+    expect(capacityGaps(settings([], null)).models).toBeNull();
+    expect(capacityModels(null, settings([], null))?.[0].served).toBe(false);
+  });
+});
+
 describe('a cap resolved as the gateway does', () => {
   const caps = (models: Record<string, number>) => ({
     inference: { models: Object.fromEntries(Object.entries(models).map(([k, n]) => [k, { maxInFlight: n }])) },
@@ -227,9 +252,21 @@ describe('a cap resolved as the gateway does', () => {
     expect(limitFor(caps({ '*': 1, 'glm-5.?': 7 }), 'glm-5.3', [])).toBe(7);
     expect(limitFor(caps({ '*': 1, 'glm-5.?': 7 }), 'glm-5.31', [])).toBe(1);
   });
-  it('a model served as several ids: the highest of their caps', () => {
-    const l = caps({ '*': 1, '1338/glm-5.3/v1': 9 });
-    expect(limitFor(l, 'glm-5.3', ['1338/glm-5.3/v1', '1338/glm-5.3/v2'])).toBe(9);
+  it('a model served as several ids: their caps add up, as the gateway counts per id', () => {
+    const ids = ['1338/glm-5.3/v1', '1338/glm-5.3/v2'];
+    expect(limitFor(caps({ '*': 1, '1338/glm-5.3/v1': 9 }), 'glm-5.3', ids)).toBe(10);
+    expect(limitFor(caps({ 'glm-5.3': 6 }), 'glm-5.3', ids)).toBe(12);
+    expect(limitFor(caps({ '1338/glm-5.3/v1': 3, 'glm*': 5 }), 'glm-5.3', ids)).toBe(8);
+  });
+  it('an id no cap matches leaves the whole account limit', () => {
+    const l = { inference_max_in_flight: 20, ...caps({ '1338/glm-5.3/v2': 4 }) };
+    expect(limitFor(l, 'glm-5.3', ['1338/glm-5.3/v1', '1338/glm-5.3/v2'])).toBe(20);
+    expect(
+      limitFor({ inference_max_in_flight: 20, ...caps({ 'glm-5.3': 15 }) }, 'glm-5.3', [
+        '1338/glm-5.3/v1',
+        '1338/glm-5.3/v2',
+      ]),
+    ).toBe(20);
   });
   it('the check passes the ids along', () => {
     const p = { ...pro, limits: caps({ '*': 1, '1338/glm-5.3/v1': 10 }), accounts: 3 };

@@ -1,4 +1,5 @@
 import type { AdminPlan, CapacitySettings, PlanLimits, PlanSettings, PlanTerms } from '~/api/plans';
+import type { SourceError } from '~/api/types';
 
 import { formFromTerms, givesLess, holders, termsDiff, termsFromForm } from './plansModel';
 
@@ -153,16 +154,22 @@ function capFor(ms: Record<string, { maxInFlight: number }>, name: string, id: s
 }
 
 /**
- * A plan's cap on a model: resolved for each instance it is served as (the
- * highest of them), or by its name when no node serves it.
+ * A plan's cap on a model. The gateway resolves a cap for each id the model
+ * is served as and counts an account's requests per id, so a model served as
+ * two ids takes its cap on each: the caps add up. An id no cap matches leaves
+ * the model to the whole account's limit. By its name when no node serves it.
  */
 function modelCap(l: PlanLimits, model: string, ids: string[]): number | undefined {
   const ms = l.inference?.models;
   if (!ms) return undefined;
-  const caps = (ids.length ? ids : [null])
-    .map((id) => capFor(ms, model, id))
-    .filter((n): n is number => n !== undefined);
-  return caps.length ? Math.max(...caps) : undefined;
+  if (!ids.length) return capFor(ms, model, null);
+  let sum = 0;
+  for (const id of ids) {
+    const cap = capFor(ms, model, id);
+    if (cap === undefined) return undefined;
+    sum += cap;
+  }
+  return sum;
 }
 
 /**
@@ -182,7 +189,8 @@ export interface CapacityRow {
   source: 'nodes' | 'setting';
   /** What the ready nodes report now. */
   nodes: number | null;
-  served: boolean;
+  /** False: a setting no node serves. Null: not known, the resource manager did not answer. */
+  served: boolean | null;
 }
 
 /**
@@ -195,7 +203,10 @@ export function capacityModels(
   nodes: { model: string; bucket: string; version: string; ceiling: number | null }[] | null,
   settings: CapacitySettings | null,
 ): CapacityRow[] | null {
-  if (settings) return settings.models.map((m) => ({ ...m, ids: m.ids ?? [] }));
+  if (settings) {
+    const unknown = capacityGaps(settings).models !== null;
+    return settings.models.map((m) => ({ ...m, ids: m.ids ?? [], served: unknown ? null : m.served }));
+  }
   if (!nodes) return null;
   const by = new Map<string, CapacityRow>();
   for (const n of nodes) {
@@ -213,6 +224,24 @@ export function capacityModels(
     by.set(n.model, row);
   }
   return [...by.values()].sort((a, b) => (a.model < b.model ? -1 : a.model > b.model ? 1 : 0));
+}
+
+/**
+ * What /capacity could not read. Models: the resource manager did not answer,
+ * so the models only the nodes report are missing from the check. Disk: no
+ * figure, with the source that did not answer when /capacity names it.
+ */
+export function capacityGaps(s: CapacitySettings): { models: SourceError | null; disk: SourceError | null } {
+  const models = s.missing.find((m) => m.source.startsWith('resource-manager')) ?? null;
+  const disk =
+    s.storage.disk_bytes !== null
+      ? null
+      : (s.missing.find((m) => m.source.includes('storage_total')) ??
+        s.missing.find((m) => m.source.includes('storage')) ?? {
+          source: 'console backend',
+          detail: 'It served no figure for the storage disk.',
+        });
+  return { models, disk };
 }
 
 /** Free is best effort: a public plan with no fee is not counted against capacity. */
