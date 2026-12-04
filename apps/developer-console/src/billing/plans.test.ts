@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  accountPlan,
   deliveryAllowance,
   nextPeriod,
-  planBill,
+  planChangeError,
+  planFees,
   planNamer,
   planLine,
   planLines,
@@ -12,6 +14,7 @@ import {
   restOfMonthLabel,
   startNotice,
   storageAllowance,
+  trialLines,
   type Plan,
 } from './plans';
 
@@ -104,11 +107,12 @@ describe('planState', () => {
   const now = new Date(Date.UTC(2026, 11, 10));
   const visa = { brand: 'visa', last4: '4242' };
   it('a paid plan names its next fee and card', () => {
-    expect(planState({ plan: 'pro', plan_status: 'active' }, [free, pro], visa, now)).toEqual({
+    expect(planState({ plan: 'pro', plan_status: 'active', plan_paid_by_card: true }, [free, pro], visa, now)).toEqual({
       name: 'Pro',
       fee: '$50.00 a month',
       detail: 'Next fee on Jan 1 to card ···· 4242',
       tone: 'neutral',
+      replaceCard: false,
     });
   });
   it('a move at the period end wins over the next fee', () => {
@@ -120,32 +124,103 @@ describe('planState', () => {
     );
     expect(s?.detail).toBe('Moves to Free on Jan 1');
   });
-  it('a failed fee is a warning', () => {
-    expect(planState({ plan: 'pro', plan_status: 'past_due' }, [free, pro], visa, now)?.tone).toBe('warning');
+  it('a failed fee is a warning that points to replacing the card', () => {
+    const s = planState({ plan: 'pro', plan_status: 'past_due' }, [free, pro], visa, now);
+    expect(s?.tone).toBe('warning');
+    expect(s?.replaceCard).toBe(true);
+    expect(s?.detail).toMatch(/replace the card/);
   });
-  it('a free plan has no fee line; a private plan shows its id', () => {
+  it('an ended plan says so, never a next fee', () => {
+    const s = planState({ plan: 'pro', plan_status: 'canceled' }, [free, pro], visa, now);
+    expect(s?.detail).toBe('This plan has ended. No more fees are charged.');
+    expect(s?.replaceCard).toBe(false);
+  });
+  it('a paid plan the cluster set (no card) claims no next fee', () => {
+    expect(planState({ plan: 'pro', plan_paid_by_card: false }, [free, pro], visa, now)?.detail).toBeNull();
+  });
+  it('a free plan has no fee line', () => {
     expect(planState({ plan: 'free' }, [free, pro], null, now)).toEqual({
       name: 'Free',
       fee: 'No monthly fee',
       detail: null,
       tone: 'neutral',
+      replaceCard: false,
     });
-    expect(planState({ plan: 'custom' }, [free, pro], null, now)?.name).toBe('custom');
     expect(planState(null, [free], null, now)).toBeNull();
+  });
+  it('a plan off the catalogue shows its own name, and a price only when the card pays it', () => {
+    const terms = { id: 'acme', name: 'Acme', fee_cents: 90000 };
+    expect(planState({ plan: 'acme', plan_terms: terms }, [free, pro], null, now)).toEqual({
+      name: 'Acme',
+      fee: null,
+      detail: null,
+      tone: 'neutral',
+      replaceCard: false,
+    });
+    const retired = { id: 'pro2025', name: 'Pro 2025', fee_cents: 4000 };
+    const s = planState({ plan: 'pro2025', plan_terms: retired, plan_paid_by_card: true }, [free, pro], visa, now);
+    expect(s?.fee).toBe('$40.00 a month');
+    expect(s?.detail).toBe('Next fee on Jan 1 to card ···· 4242');
+    expect(planState({ plan: 'legacy' }, [free, pro], null, now)?.name).toBe('legacy');
+  });
+});
+
+describe('accountPlan', () => {
+  it('the catalogue’s plan, else the account’s own terms', () => {
+    const acme: Plan = { ...pro, id: 'acme', name: 'Acme' };
+    expect(accountPlan({ plan: 'pro', plan_terms: acme }, [free, pro])).toBe(pro);
+    expect(accountPlan({ plan: 'acme', plan_terms: acme }, [free, pro])).toBe(acme);
+    expect(accountPlan({ plan: 'other', plan_terms: acme }, [free, pro])).toBeNull();
+    expect(accountPlan(null, [free])).toBeNull();
   });
 });
 
 describe('planNamer', () => {
-  it('names a plan from the catalogue, then the agreed plans, else its id capitalised', () => {
-    const nameOf = planNamer([{ id: 'pro', name: 'Pro' }], [{ id: 'acme', name: 'Acme Custom' }]);
+  it('names a plan from the catalogue, the agreed plans, the account’s own, else its id capitalised', () => {
+    const nameOf = planNamer([{ id: 'pro', name: 'Pro' }], [{ id: 'acme', name: 'Acme Custom' }], {
+      id: 'pro2025',
+      name: 'Pro 2025',
+    });
     expect(nameOf('pro')).toBe('Pro');
     expect(nameOf('acme')).toBe('Acme Custom');
+    expect(nameOf('pro2025')).toBe('Pro 2025');
     expect(nameOf('legacy')).toBe('Legacy');
     expect(planNamer(null, null)('free')).toBe('Free');
   });
 });
 
-describe('planBill', () => {
+describe('planChangeError', () => {
+  it('maps the service’s code, never its text', () => {
+    expect(planChangeError('card_declined')).toBe(
+      'Your card was declined. Your plan stays as it is. You can replace the card on this page.',
+    );
+    for (const c of ['sold_out', 'plan_retired', 'conflict', 'paid_by_card'])
+      expect(planChangeError(c)).toBe('This plan can’t be chosen right now. Your plan stays as it is.');
+    expect(planChangeError(null)).toBe('Something went wrong and your plan stays as it is. Try again in a minute.');
+    expect(planChangeError('internal')).toBe(planChangeError(null));
+  });
+});
+
+describe('trialLines', () => {
+  const trials = { signup_cents: 500, card_cents: 2000 };
+  it('on the free plan, to someone with no card yet: the amounts the cluster gives', () => {
+    expect(trialLines(free, trials, false)).toEqual([
+      '$5.00 to try when you sign up',
+      '$20.00 to try with your first card',
+    ]);
+    expect(trialLines(free, { signup_cents: 0, card_cents: 2000 }, false)).toEqual([
+      '$20.00 to try with your first card',
+    ]);
+  });
+  it('nothing on a paid plan, with a card on file, or when the cluster gives none', () => {
+    expect(trialLines(pro, trials, false)).toEqual([]);
+    expect(trialLines(free, trials, true)).toEqual([]);
+    expect(trialLines(free, { signup_cents: 0, card_cents: 0 }, false)).toEqual([]);
+    expect(trialLines(free, null, false)).toEqual([]);
+  });
+});
+
+describe('planFees', () => {
   const p = (kind: string, cents: number, at: string, reason: string | null = null, status = 'succeeded') => ({
     kind,
     status,
@@ -156,39 +231,25 @@ describe('planBill', () => {
   const ps = [
     p('plan_fee', 3333, '2026-11-11T09:00:00Z', 'pro'),
     p('credit', 667, '2026-11-11T09:00:01Z', 'included'),
-    p('credit', 100, '2026-11-11T08:00:00Z', 'trial_signup'),
     p('topup_card', 5000, '2026-11-18T00:00:00Z'),
     p('plan_fee', 5000, '2026-12-01T00:00:05Z', 'pro'),
-    p('credit', 1000, '2026-12-01T00:00:06Z', 'included'),
     p('plan_fee', 5000, '2026-12-02T00:00:00Z', 'pro', 'failed'),
   ];
   const nameOf = (id: string) => (id === 'pro' ? 'Pro' : id);
 
   it('the first, prorated month (mockup board 10)', () => {
-    expect(planBill(ps, '2026-11', nameOf)).toEqual({
-      fees: [{ item: 'Pro plan, 11–30 Nov', sub: 'paid by card, Nov 11', amount: 33.33 }],
-      included: [{ item: 'Included with Pro', sub: 'prorated, 11–30 Nov', amount: -6.67 }],
-      feeTotal: 33.33,
-      includedTotal: -6.67,
-      plan: 'Pro',
-    });
+    expect(planFees(ps, '2026-11', nameOf)).toEqual([
+      { item: 'Pro plan, 11–30 Nov', sub: 'paid by card, Nov 11', amount: 33.33 },
+    ]);
   });
-
   it('a whole month (mockup board 9); a failed fee is not on the bill', () => {
-    const dec = planBill(ps, '2026-12', nameOf);
-    expect(dec.fees).toEqual([{ item: 'Pro plan, December', sub: 'paid by card, Dec 1', amount: 50 }]);
-    expect(dec.included).toEqual([{ item: 'Included with Pro', sub: 'December', amount: -10 }]);
+    expect(planFees(ps, '2026-12', nameOf)).toEqual([
+      { item: 'Pro plan, December', sub: 'paid by card, Dec 1', amount: 50 },
+    ]);
   });
-
   it('nothing for a month with no plan fee, or while payments load', () => {
-    expect(planBill(ps, '2026-10', nameOf)).toEqual({
-      fees: [],
-      included: [],
-      feeTotal: 0,
-      includedTotal: 0,
-      plan: 'your plan',
-    });
-    expect(planBill(null, '2026-11', nameOf).fees).toEqual([]);
+    expect(planFees(ps, '2026-10', nameOf)).toEqual([]);
+    expect(planFees(null, '2026-11', nameOf)).toEqual([]);
   });
 });
 
@@ -208,32 +269,14 @@ describe('startNotice', () => {
 });
 
 describe('storage and delivery allowances (boards 7 and 8)', () => {
-  // 10 of December's 31 days so far; 13.4 GB-months held means 41.5 GB on average.
-  const bills = {
-    current_month: { month: '2026-12', days_covered: 10, days_in_month: 31 },
-    months: [{ month: '2026-12', usage: { stored_byte_months: String(13.4e9), transferred_bytes: String(95e9) } }],
-  };
-  it('reads the open month against the plan', () => {
-    expect(storageAllowance(bills, pro)).toBe('41.5 GB of 500 GB on Pro, held on average this month');
-    expect(deliveryAllowance(bills, pro)).toBe('95.0 GB of 500 GB this month on Pro');
+  it('the plan’s allowance', () => {
+    expect(storageAllowance(pro)).toBe('500 GB of storage on Pro');
+    expect(deliveryAllowance(pro)).toBe('500 GB a month on Pro');
   });
   it('a plan with no such limit says so; unknown is nothing', () => {
-    expect(deliveryAllowance(bills, free)).toBe('95.0 GB served this month · no monthly limit on Free');
-    expect(storageAllowance(bills, { ...free, limits: {} })).toBe(
-      '41.5 GB held on average this month · no storage limit on Free',
-    );
-    expect(storageAllowance(bills, null)).toBeNull();
-    expect(deliveryAllowance(bills, null)).toBeNull();
-  });
-  it('with no usage source, the plan’s allowance alone', () => {
-    expect(storageAllowance(null, pro)).toBe('500 GB of storage on Pro');
-    expect(deliveryAllowance(null, pro)).toBe('500 GB a month on Pro');
-    expect(storageAllowance(null, { ...free, limits: {} })).toBe('No storage limit on Free');
-    expect(deliveryAllowance(null, free)).toBe('No monthly delivery limit on Free');
-  });
-  it('a month with no usage yet is zero, not unknown', () => {
-    const empty = { current_month: { month: '2026-12', days_covered: 0, days_in_month: 31 }, months: [] };
-    expect(storageAllowance(empty, pro)).toBe('0.0 GB of 500 GB on Pro, held on average this month');
-    expect(deliveryAllowance(empty, pro)).toBe('0.0 GB of 500 GB this month on Pro');
+    expect(storageAllowance({ ...free, limits: {} })).toBe('No storage limit on Free');
+    expect(deliveryAllowance(free)).toBe('No monthly delivery limit on Free');
+    expect(storageAllowance(null)).toBeNull();
+    expect(deliveryAllowance(null)).toBeNull();
   });
 });

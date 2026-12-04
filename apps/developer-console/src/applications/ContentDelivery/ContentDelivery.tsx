@@ -18,7 +18,7 @@ import { storageConfig } from '~/storage/storageConfig';
 import { mono, text } from '~/theme/tokens';
 import { PageHeader, Section, ComingSoon } from '~/components';
 import { usePlans, useProfile } from '~/billing/useBilling';
-import { deliveryAllowance } from '~/billing/plans';
+import { accountPlan, deliveryAllowance } from '~/billing/plans';
 
 /**
  * Content Delivery (mockup): per-bucket read access (public / private), the
@@ -44,10 +44,7 @@ const AccessCard = styled(Box, { shouldForwardProp: (p) => p !== 'selected' })<{
 const ContentDelivery = () => {
   const profile = useProfile();
   const plans = usePlans();
-  const served = deliveryAllowance(
-    null,
-    plans.data?.find((p) => p.id === profile.data?.plan),
-  );
+  const served = deliveryAllowance(accountPlan(profile.data, plans.data));
   const account = useAccount();
   const { showMessage } = useMessages();
   const [isSaving, setSaving] = useState(false);

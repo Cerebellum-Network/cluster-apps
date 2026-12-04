@@ -40,24 +40,38 @@ export function readCheckoutAmount(): number | null {
  */
 const PLAN_KEY = 'dc-billing:checkout-plan';
 
-export function savePlanCheckout(planName: string): void {
+/** A plan handed to Stripe: its id (to tell when the account is on it) and its name. */
+export interface PlanMark {
+  id: string;
+  name: string;
+}
+
+export function savePlanCheckout(plan: PlanMark): void {
   try {
-    sessionStorage.setItem(PLAN_KEY, planName);
+    sessionStorage.setItem(PLAN_KEY, JSON.stringify({ id: plan.id, name: plan.name }));
   } catch {
     /* ignore: the return then reads as a plain payment */
   }
 }
 
-/** Reads and clears the plan mark; null when absent or storage is blocked. */
-export function readPlanCheckout(): string | null {
+/** Reads and clears the plan mark; null when absent, unreadable or storage is blocked. */
+export function readPlanCheckout(): PlanMark | null {
   try {
     const v = sessionStorage.getItem(PLAN_KEY);
     sessionStorage.removeItem(PLAN_KEY);
-    return v;
+    if (!v) return null;
+    const m = JSON.parse(v) as Partial<PlanMark>;
+    return typeof m?.id === 'string' && typeof m.name === 'string' ? { id: m.id, name: m.name } : null;
   } catch {
     return null;
   }
 }
+
+/** While the page waits for a plan to start: read the account every 3 s, for up to 30 s. */
+export const PLAN_POLL_MS = 3000;
+export const PLAN_GIVE_UP_MS = 30_000;
+/** A payment the bank wants confirmed waits on the developer in another tab: up to 10 min. */
+export const PLAN_CONFIRM_GIVE_UP_MS = 10 * 60_000;
 
 // ── Replace card ─────────────────────────────────────────────────────────────
 

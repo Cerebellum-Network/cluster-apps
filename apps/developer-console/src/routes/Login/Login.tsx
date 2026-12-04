@@ -1,11 +1,11 @@
 import { Box, Button, LoadingButton, Stack, Typography } from '@cluster-apps/ui';
 import { observer } from 'mobx-react-lite';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { styled } from '@mui/material';
 
 import { money } from '~/billing/format';
-import { byFee, isPaid, planLines, type Plan, type Trials } from '~/billing/plans';
+import { byFee, isPaid, planLines, trialLines, type Plan, type Trials } from '~/billing/plans';
 import { usePlans } from '~/billing/useBilling';
 import { color, text } from '~/theme/tokens';
 
@@ -45,9 +45,8 @@ function PlanCard({
   busy: boolean;
   onChoose: () => void;
 }) {
-  const lines = planLines(plan);
-  if (!isPaid(plan) && trials && trials.card_cents > 0)
-    lines.unshift(`${money(trials.card_cents / 100)} to try with your first card`);
+  // A visitor has no card yet: the credits to try, as Change plan states them.
+  const lines = [...trialLines(plan, trials, false), ...planLines(plan)];
   return (
     <Box
       sx={{
@@ -90,17 +89,30 @@ const Login = observer(() => {
   const session = useSession();
   const location = useLocation();
   const plans = usePlans();
-  // Where a plan chosen on this page leads once signed in: a paid plan opens
-  // Change plan on Billing (its Checkout), a free one lands on Inference.
-  const [chosen, setChosen] = useState<string | null>(null);
-
-  // Back to the page that sent the user here (router state only, never a URL
-  // parameter), query and hash included: a deep link or a Stripe return.
-  if (session.state === 'connected') {
-    return <Navigate to={chosen ?? returnPath(location.state)} replace />;
-  }
-
+  // A plan chosen on this page: once signed in, a paid one opens its confirm
+  // step on Billing (?plan=<id>), a free one lands on Inference.
+  const [chosen, setChosen] = useState<Plan | null>(null);
   const busy = session.state === 'connecting' || session.state === 'waiting';
+  // A sign-in that ends without a wallet (closed, failed) drops the choice, so
+  // a later plain sign-in doesn't land on a plan picked before.
+  const wasBusy = useRef(false);
+  useEffect(() => {
+    if (busy) wasBusy.current = true;
+    else if (wasBusy.current && session.state !== 'connected') {
+      wasBusy.current = false;
+      setChosen(null);
+    }
+  }, [busy, session.state]);
+
+  if (session.state === 'connected') {
+    // Back to the page that sent the user here (router state only, never a URL
+    // parameter), query and hash included: a deep link or a Stripe return
+    // comes first; else the plan chosen here.
+    const back = returnPath(location.state);
+    const to =
+      back !== '/' || !chosen ? back : isPaid(chosen) ? `/billing?plan=${encodeURIComponent(chosen.id)}` : '/inference';
+    return <Navigate to={to} replace />;
+  }
 
   return (
     <Screen>
@@ -142,16 +154,7 @@ const Login = observer(() => {
               }}
             >
               {byFee(plans.data).map((p) => (
-                <PlanCard
-                  key={p.id}
-                  plan={p}
-                  trials={plans.trials}
-                  busy={busy}
-                  onChoose={() => {
-                    setChosen(isPaid(p) ? '/billing?plan=1' : '/inference');
-                    session.connect();
-                  }}
-                />
+                <PlanCard key={p.id} plan={p} trials={plans.trials} busy={busy} onChoose={() => setChosen(p)} />
               ))}
               {(plans.custom ?? []).map((c) => (
                 <Box
@@ -179,6 +182,29 @@ const Login = observer(() => {
             <Typography sx={{ ...text.secondary, textAlign: 'center' }}>
               On every plan you pay for what you use.
             </Typography>
+            {/* Choose asks how to sign in: a first-time visitor has no wallet yet. */}
+            {chosen && (
+              <Stack
+                spacing="10px"
+                alignItems="center"
+                sx={{ padding: '16px', borderRadius: '12px', border: `1px solid ${color.primary}` }}
+              >
+                <Typography sx={text.body} textAlign="center">
+                  {`To ${isPaid(chosen) ? 'start' : 'use'} ${chosen.name}, sign in with your wallet, or create one if you are new.`}
+                </Typography>
+                <Stack direction="row" spacing={1.5}>
+                  <LoadingButton variant="contained" loading={busy} onClick={() => session.connect()}>
+                    Sign in with your wallet
+                  </LoadingButton>
+                  <Button variant="outlined" disabled={busy} onClick={() => session.createWallet()}>
+                    Create a new wallet
+                  </Button>
+                  <Button variant="text" color="secondary" disabled={busy} onClick={() => setChosen(null)}>
+                    Cancel
+                  </Button>
+                </Stack>
+              </Stack>
+            )}
           </Stack>
         )}
 

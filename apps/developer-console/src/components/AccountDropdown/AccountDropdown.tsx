@@ -7,6 +7,7 @@ import { Dropdown, AvatarIcon, Box, Stack, Truncate, Button, Typography } from '
 import { useAccountStore } from '~/hooks';
 import { useSession } from '~/wallet/session';
 import { useBalance, usePlans, useProfile } from '~/billing/useBilling';
+import { accountPlan } from '~/billing/plans';
 import { money } from '~/billing/format';
 import { elementsRendered } from '../ApplicationTour';
 
@@ -30,7 +31,7 @@ const AccountDropdown = () => {
   const profile = useProfile();
   const plans = usePlans();
   const planId = profile.data?.plan;
-  const planName = planId ? (plans.data?.find((p) => p.id === planId)?.name ?? planId) : null;
+  const planName = planId ? (accountPlan(profile.data, plans.data)?.name ?? planId) : null;
   const [open, setOpen] = useState(false);
 
   useEffect(() => {

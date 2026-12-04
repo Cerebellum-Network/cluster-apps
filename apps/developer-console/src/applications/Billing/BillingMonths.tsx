@@ -9,7 +9,7 @@ import type { Payment, Prices, Statement } from '~/billing/api';
 import type { Loadable } from '~/billing/useBilling';
 import { compact as compactNum, money, monthLabel, plainSmall, runway, shortDate, usdExact } from '~/billing/format';
 import { topupNote } from '~/billing/model';
-import { planBill } from '~/billing/plans';
+import { planFees } from '~/billing/plans';
 import { usedOf } from '~/billing/usedOf';
 import { hours, monthOf, monthSpan, usageText, type InferenceUsage, type UnitPrices } from '~/billing/usage';
 import {
@@ -161,7 +161,7 @@ function MonthBlock(props: MonthProps) {
   const topups = t ? cents(t.payments_in_cents ?? 0) : '—';
   const label = monthLabel(month);
   // The plan, paid by card: not in Charged (it never comes off the balance).
-  const planFees = useMemo(() => planBill(payments, month, nameOf).fees, [payments, month, nameOf]);
+  const fees = useMemo(() => planFees(payments, month, nameOf), [payments, month, nameOf]);
   const status = statement ? STATUS[statement.status] : live ? STATUS.open : null;
 
   const estimate = live && statement?.estimate;
@@ -252,7 +252,7 @@ function MonthBlock(props: MonthProps) {
             <Tile label="Top-ups" value={topups} note={(t && topupLine) || undefined} />
           </Box>
 
-          {planFees.map((f, i) => (
+          {fees.map((f, i) => (
             <Typography key={i} sx={{ ...text.secondary, ...tabular, marginTop: '12px' }}>
               {f.item} · paid by card · <b style={{ color: color.text }}>{money(f.amount)}</b>
             </Typography>

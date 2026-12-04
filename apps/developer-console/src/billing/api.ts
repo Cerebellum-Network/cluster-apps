@@ -36,6 +36,17 @@ export interface Account {
   plan_ends_at?: string;
   next_plan?: string;
   /**
+   * The plan in force at the version the account is on. A retired or private
+   * (Custom) plan is not on /v1/plans, so this is where its name and terms come from.
+   */
+  plan_terms?: Plan;
+  /**
+   * The plan's fee is a card subscription: a dearer plan moves it, the
+   * difference charged to that card. False on a free plan and on one the
+   * cluster set (no card): a paid plan from there goes through Checkout.
+   */
+  plan_paid_by_card?: boolean;
+  /**
    * The active on-chain deposit, read live; omitted when the chain read fails.
    * `usd_*` is what is left of the service's top-ups at the price paid;
    * `direct_planck` is CERE put on the deposit any other way.

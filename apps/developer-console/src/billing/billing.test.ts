@@ -1,10 +1,18 @@
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 
 import { usd, usdExact, usdBalance, money, signedMoney, monthLabel, brandName, runway } from './format';
 import { paymentStatus, topupNote, transactionRow, transactionsToCsv } from './model';
 import type { Account, Payment, Transaction } from './api';
 import { ApiError, balanceUsd, isUnconfirmed, paymentApi, toCents, type BillingAuth, type CardSummary } from './api';
-import { cardReturnStatus, cardSignature, topUpProgress, topUpBanner, topUpAdding } from './checkout';
+import {
+  cardReturnStatus,
+  cardSignature,
+  readPlanCheckout,
+  savePlanCheckout,
+  topUpProgress,
+  topUpBanner,
+  topUpAdding,
+} from './checkout';
 import { shouldRegister } from './register';
 import { resourceState } from './resourceState';
 
@@ -604,5 +612,35 @@ describe('resourceState', () => {
   it('idle after load is settled; no account is never settled', () => {
     expect(resourceState(false, true, 'a|', 'a|')).toEqual({ settled: true, loading: false });
     expect(resourceState(false, false, 'null|', 'null|').settled).toBe(false);
+  });
+});
+
+describe('plan checkout mark', () => {
+  // A plain node environment has no sessionStorage: a small one for this test.
+  const store = new Map<string, string>();
+  const g = globalThis as { sessionStorage?: unknown };
+  const before = g.sessionStorage;
+  beforeEach(() => {
+    store.clear();
+    g.sessionStorage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+      removeItem: (k: string) => void store.delete(k),
+    };
+  });
+  afterEach(() => {
+    g.sessionStorage = before;
+  });
+
+  it('keeps the plan’s id and name, and is read once', () => {
+    savePlanCheckout({ id: 'pro', name: 'Pro' });
+    expect(readPlanCheckout()).toEqual({ id: 'pro', name: 'Pro' });
+    expect(readPlanCheckout()).toBeNull();
+  });
+  it('an old or broken mark reads as none', () => {
+    store.set('dc-billing:checkout-plan', 'Pro');
+    expect(readPlanCheckout()).toBeNull();
+    store.set('dc-billing:checkout-plan', '{"name":"Pro"}');
+    expect(readPlanCheckout()).toBeNull();
   });
 });

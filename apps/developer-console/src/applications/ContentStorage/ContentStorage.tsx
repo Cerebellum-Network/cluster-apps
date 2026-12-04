@@ -26,7 +26,7 @@ import { FileManager } from './FileManager/FileManager';
 import { Bucket } from '~/stores';
 import { PageHeader, Section, ComingSoon } from '~/components';
 import { usePlans, useProfile } from '~/billing/useBilling';
-import { storageAllowance } from '~/billing/plans';
+import { accountPlan, storageAllowance } from '~/billing/plans';
 import { storageConfig } from '~/storage/storageConfig';
 import { EMPTY_FILE_NAME, DEFAULT_FOLDER_NAME } from '~/constants.ts';
 import { color, mono, text } from '~/theme/tokens';
@@ -50,10 +50,7 @@ const ContentStorage = () => {
   const account = useAccount();
   const profile = useProfile();
   const plans = usePlans();
-  const quota = storageAllowance(
-    null,
-    plans.data?.find((p) => p.id === profile.data?.plan),
-  );
+  const quota = storageAllowance(accountPlan(profile.data, plans.data));
   const { hideTour } = useApplicationTour();
   const { showMessage } = useMessages();
 

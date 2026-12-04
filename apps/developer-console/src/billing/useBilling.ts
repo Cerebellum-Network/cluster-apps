@@ -4,7 +4,7 @@
 // connected wallet's hex public key (`useAccount().account`), normalized to the
 // lowercase-no-0x form payment-service expects, and call
 // payment-service as that wallet (`useSession().delegation`).
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
 import { useAccount } from '~/hooks';
 import { useSession } from '~/wallet/session';
@@ -114,26 +114,103 @@ export const useStatements = (): Loadable<Statement[] | null> => useAccountResou
 /** The active on-chain deposit in USD; null data for an account not registered yet. */
 export const useBalance = (): Loadable<number | null> => useAccountResource(loadBalance);
 
-const PROFILE_CHANGED = 'dc-billing:profile-changed';
+/**
+ * One load shared by every component that reads it: the header's plan badge,
+ * the account menu and the page all show the same account (or catalogue) from
+ * a single request, and a reload refetches it once for all of them. Keyed by
+ * what it is loaded for (the account and the wallet client); a new key drops
+ * the old data and loads again. A component mounting after `staleMs` reads it
+ * again in the background (a page opened later shows the balance as it is now).
+ */
+interface Shared<T> {
+  key: string | null;
+  data: T | null;
+  error: string | null;
+  loading: boolean;
+  loadedFor: string | null;
+}
+
+function sharedLoader<T>(staleMs: number) {
+  let snap: Shared<T> = { key: null, data: null, error: null, loading: false, loadedFor: null };
+  let load: (() => Promise<T>) | null = null;
+  let seq = 0;
+  let loadedAt = 0;
+  const subs = new Set<() => void>();
+  const set = (next: Partial<Shared<T>>) => {
+    snap = { ...snap, ...next };
+    subs.forEach((f) => f());
+  };
+  const run = () => {
+    if (!load || snap.key == null) return;
+    const mine = ++seq;
+    const key = snap.key;
+    set({ loading: true, error: null });
+    load().then(
+      (data) => {
+        if (mine !== seq) return;
+        loadedAt = Date.now();
+        set({ data, loading: false, loadedFor: key });
+      },
+      (e: unknown) =>
+        mine === seq &&
+        set({ error: e instanceof Error ? e.message : 'Something went wrong.', loading: false, loadedFor: key }),
+    );
+  };
+  return {
+    subscribe: (f: () => void) => {
+      subs.add(f);
+      return () => {
+        subs.delete(f);
+      };
+    },
+    get: () => snap,
+    /** Load for `key` unless that load is already there (and fresh) or under way. */
+    use(key: string | null, loader: () => Promise<T>) {
+      load = loader;
+      if (key === snap.key) {
+        if (key != null && !snap.loading && Date.now() - loadedAt > staleMs) run();
+        return;
+      }
+      seq++; // an answer for the old key is dropped
+      snap = { key, data: null, error: null, loading: false, loadedFor: null };
+      if (key == null) subs.forEach((f) => f());
+      else run();
+    },
+    reload: run,
+  };
+}
+
+const profileStore = sharedLoader<Account | null>(15_000);
+const plansStore = sharedLoader<Awaited<ReturnType<PaymentApi['plans']>>>(5 * 60_000);
 
 /**
  * Tell every profile on screen (the header's plan badge, the account menu, the
- * page) that the account changed — a plan moved, a card was saved — so each
- * reloads; they load apart, so a page's reload alone leaves the header stale.
+ * page) that the account changed (a plan moved, a card was saved): the shared
+ * account is read again, once.
  */
-export const notifyProfileChanged = (): void => {
-  window.dispatchEvent(new Event(PROFILE_CHANGED));
-};
+export const notifyProfileChanged = (): void => profileStore.reload();
 
 /** The payment-service account; null data when it is not registered yet (distinct from "loading"). */
 export function useProfile(): Loadable<Account | null> {
-  const r = useAccountResource(loadAccount);
-  const { reload } = r;
+  const account = useAccount();
+  const pubkey = account.account ? normalizeAccount(account.account) : null;
+  const api = usePaymentApi();
+  const { delegation } = useSession();
+  const key = pubkey ? `${pubkey}|${delegation ? 'signed' : 'anon'}` : null;
   useEffect(() => {
-    window.addEventListener(PROFILE_CHANGED, reload);
-    return () => window.removeEventListener(PROFILE_CHANGED, reload);
-  }, [reload]);
-  return r;
+    if (pubkey) profileStore.use(key, () => loadAccount(api, pubkey));
+    else profileStore.use(null, () => Promise.resolve(null));
+  }, [key, api, pubkey]);
+  const snap = useSyncExternalStore(profileStore.subscribe, profileStore.get, profileStore.get);
+  const mine = snap.key === key;
+  const state = resourceState(mine && snap.loading, !!pubkey, mine ? snap.loadedFor : null, key ?? '');
+  return {
+    data: mine ? snap.data : null,
+    loading: state.loading,
+    error: mine ? snap.error : null,
+    settled: state.settled,
+    reload: profileStore.reload,
+  };
 }
 
 /**
@@ -244,45 +321,24 @@ export function useTransactions(type: TransactionType | null) {
 }
 
 /**
- * The public plan catalogue. Not tied to the account (the catalogue is public),
- * so it loads once per wallet client and on `reload()`.
+ * The public plan catalogue, shared like the account: not tied to the account
+ * (the catalogue is public), so it loads once per page and on `reload()`.
  */
 export function usePlans(): Loadable<Plan[]> & { trials: Trials | null; custom: CustomPlan[] | null } {
   const api = usePaymentApi();
-  const [data, setData] = useState<Plan[] | null>(null);
-  const [trials, setTrials] = useState<Trials | null>(null);
-  const [custom, setCustom] = useState<CustomPlan[] | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [settled, setSettled] = useState(false);
-  const [tick, setTick] = useState(0);
-  const reload = useCallback(() => setTick((t) => t + 1), []);
+  const key = billingConfig.paymentUrl ? String(billingConfig.paymentUrl) : null;
   useEffect(() => {
-    if (!billingConfig.paymentUrl) return;
-    let cancelled = false;
-    setLoading(true);
-    setError(null);
-    api
-      .plans()
-      .then((c) => {
-        if (!cancelled) {
-          setData(c.plans);
-          setTrials(c.trials);
-          setCustom(c.custom);
-        }
-      })
-      .catch((e: unknown) => {
-        if (!cancelled) setError(e instanceof Error ? e.message : 'Something went wrong.');
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setLoading(false);
-          setSettled(true);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [api, tick]);
-  return { data, loading, error, settled, reload, trials, custom };
+    if (key) plansStore.use(key, () => api.plans());
+  }, [key, api]);
+  const snap = useSyncExternalStore(plansStore.subscribe, plansStore.get, plansStore.get);
+  const c = snap.key === key ? snap.data : null;
+  return {
+    data: c?.plans ?? null,
+    loading: snap.loading,
+    error: snap.error,
+    settled: snap.loadedFor != null && !snap.loading,
+    reload: plansStore.reload,
+    trials: c?.trials ?? null,
+    custom: c?.custom ?? null,
+  };
 }

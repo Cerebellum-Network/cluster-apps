@@ -7,6 +7,7 @@ import { color } from '~/theme/tokens';
 import { AccountDropdown } from '../AccountDropdown';
 import { Pill } from '../Pill';
 import { usePlans, useProfile } from '~/billing/useBilling';
+import { accountPlan } from '~/billing/plans';
 
 /** The account's plan as a badge (mockup: next to the account); it opens Change plan. */
 const PlanBadge = () => {
@@ -14,7 +15,7 @@ const PlanBadge = () => {
   const plans = usePlans();
   const id = profile.data?.plan;
   if (!id) return null;
-  const name = plans.data?.find((p) => p.id === id)?.name ?? id;
+  const name = accountPlan(profile.data, plans.data)?.name ?? id;
   return (
     <Box
       component={NavLink}
