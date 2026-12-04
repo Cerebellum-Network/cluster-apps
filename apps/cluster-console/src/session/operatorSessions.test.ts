@@ -4,7 +4,7 @@ import { getHosts } from '../api/cloud';
 import type { Operator } from '../api/operators';
 
 import { OperatorSessions } from './operatorSessions';
-import type { KeyValueStore } from './storage';
+import { loadOperatorStored, loadStored, saveOperatorStored, saveStoredFor, type KeyValueStore } from './storage';
 
 const memory = (): KeyValueStore & { data: Map<string, string> } => {
   const data = new Map<string, string>();
@@ -124,5 +124,47 @@ describe('OperatorSessions', () => {
     // A later sign-in clears the failure.
     sessions.adopt('nebius', info('t2'));
     expect(sessions.failure('nebius')).toBeNull();
+  });
+});
+
+describe('a wallet switch in the same tab', () => {
+  const sessionStore = () => {
+    const data = new Map<string, string>();
+    return {
+      data,
+      get length() {
+        return data.size;
+      },
+      key: (i: number) => [...data.keys()][i] ?? null,
+      getItem: (k: string) => data.get(k) ?? null,
+      setItem: (k: string, v: string) => void data.set(k, v),
+      removeItem: (k: string) => void data.delete(k),
+    } as unknown as Storage & { data: Map<string, string> };
+  };
+  const mine = (account: string) => ({ token: 't', account, expiresAt: '2030-01-01T00:00:00Z' });
+  const now = Date.parse('2029-01-01T00:00:00Z');
+
+  it('drops the operator tokens of the previous wallet when another wallet signs in', () => {
+    const store = sessionStore();
+    saveStoredFor(mine('A'), now, () => store);
+    saveOperatorStored('verda', mine('A'), () => store);
+    saveStoredFor(mine('B'), now, () => store);
+    expect(loadOperatorStored('verda', now, () => store)).toBeNull();
+    expect(loadStored(now, () => store)?.account).toBe('B');
+  });
+
+  it('drops them when the previous console session is gone', () => {
+    const store = sessionStore();
+    saveOperatorStored('verda', mine('A'), () => store);
+    saveStoredFor(mine('B'), now, () => store);
+    expect(loadOperatorStored('verda', now, () => store)).toBeNull();
+  });
+
+  it('keeps them when the same wallet signs in again', () => {
+    const store = sessionStore();
+    saveStoredFor(mine('A'), now, () => store);
+    saveOperatorStored('verda', mine('A'), () => store);
+    saveStoredFor(mine('A'), now, () => store);
+    expect(loadOperatorStored('verda', now, () => store)?.account).toBe('A');
   });
 });

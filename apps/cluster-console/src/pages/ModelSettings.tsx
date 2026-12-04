@@ -148,7 +148,7 @@ function Editor({
     [running, fieldEdits, defs],
   );
   const fieldErrors = validateFields(fieldEdits, defs);
-  const adv = parseAdvanced(advanced, defs);
+  const adv = parseAdvanced(advanced, defs, framework);
   const envErrors = validateEnvRows(envRows, schema.allowed_prefixes, reservedNames(schema.env));
   const envOk = Object.keys(envErrors).length === 0;
   const next = adv.ok && envOk ? buildOverrides(values, adv.value, defs, envFromRows(envRows)) : null;

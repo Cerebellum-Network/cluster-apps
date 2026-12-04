@@ -51,7 +51,6 @@ function clear(key: string, store: () => KeyValueStore) {
 
 export const loadStored = (now: number = Date.now(), store: () => KeyValueStore = defaultStore) =>
   load(KEY, now, store);
-export const saveStored = (s: StoredSession, store: () => KeyValueStore = defaultStore) => save(KEY, s, store);
 export const clearStored = (store: () => KeyValueStore = defaultStore) => clear(KEY, store);
 
 export const loadOperatorStored = (id: string, now: number = Date.now(), store: () => KeyValueStore = defaultStore) =>
@@ -61,7 +60,22 @@ export const saveOperatorStored = (id: string, s: StoredSession, store: () => Ke
 export const clearOperatorStored = (id: string, store: () => KeyValueStore = defaultStore) =>
   clear(operatorKey(id), store);
 
-/** Signing out of the console ends every operator session too. */
+/**
+ * Stores a console session. Operator sessions belong to the wallet that made
+ * them, so they are cleared unless the stored console session is for the same
+ * account (a different wallet in the same tab, or none left to vouch for them).
+ */
+export function saveStoredFor(
+  s: StoredSession,
+  now: number = Date.now(),
+  store: () => Storage = () => window.sessionStorage,
+) {
+  const prev = load(KEY, now, store);
+  if (prev?.account !== s.account) clearAllOperatorStored(store);
+  save(KEY, s, store);
+}
+
+/** Signing out, or losing the console session, ends every operator session too. */
 export function clearAllOperatorStored(store: () => Storage = () => window.sessionStorage) {
   try {
     const s = store();

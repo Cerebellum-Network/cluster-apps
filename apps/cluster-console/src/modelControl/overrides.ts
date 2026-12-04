@@ -251,8 +251,10 @@ export function envOf(overrides: Overrides | null | undefined): Record<string, s
 
 const TOP_KEYS = ['maxConcurrency', 'engine', 'inference', 'preprocess', 'postprocess'];
 const STAGES = ['inference', 'preprocess', 'postprocess'];
-/** Stage keys that are settings; any other key of a stage is an engine's block of arguments. */
+/** Stage keys that are settings; the one other key a stage takes is the model's engine block. */
 const STAGE_KEYS = ['instances', 'maxBatchSize', 'env'];
+/** The engine block accepted when the model's framework is not known: the backend knows `vllm` only until the node reports more. */
+export const DEFAULT_FRAMEWORK = 'vllm';
 
 /** Where the per-model engine environment lives: `{NAME: value}`, edited in its own editor. */
 export const ENV_PATH = ['inference', 'env'];
@@ -261,10 +263,16 @@ export type Advanced = { ok: true; value: Overrides } | { ok: false; error: stri
 
 /**
  * The Advanced JSON as an object, or why not. It mirrors what the backend
- * refuses (unknown keys, an engine block outside a stage, `model` in an engine block), and also
+ * refuses (unknown keys, an engine block outside a stage, an engine other than the model's
+ * `framework` (`vllm` when it is not known), `model` in an engine block), and also
  * refuses a key a field above owns, so there is one place to set each value.
  */
-export function parseAdvanced(textValue: string, defs: FieldDef[] = FIELDS): Advanced {
+export function parseAdvanced(
+  textValue: string,
+  defs: FieldDef[] = FIELDS,
+  framework: string | null | undefined = undefined,
+): Advanced {
+  const engineName = framework || DEFAULT_FRAMEWORK;
   const ownedPaths = [...defs.map((f) => f.path), ENV_PATH];
   const t = textValue.trim();
   if (t === '') return { ok: true, value: {} };
@@ -277,7 +285,7 @@ export function parseAdvanced(textValue: string, defs: FieldDef[] = FIELDS): Adv
   if (!isObject(v)) return { ok: false, error: 'Must be a JSON object, like {"inference": {"instances": 2}}' };
   for (const k of Object.keys(v)) {
     if (!TOP_KEYS.includes(k)) {
-      const hint = isObject(v[k]) ? ` Engine arguments go inside a stage: {"inference": {"<engine>": {…}}}.` : '';
+      const hint = isObject(v[k]) ? ` Engine arguments go inside a stage: {"inference": {"${engineName}": {…}}}.` : '';
       return { ok: false, error: `Unknown key "${k}". Accepted: ${TOP_KEYS.join(', ')}.${hint}` };
     }
   }
@@ -287,11 +295,14 @@ export function parseAdvanced(textValue: string, defs: FieldDef[] = FIELDS): Adv
     if (!isObject(block)) return { ok: false, error: `"${stage}" must be an object` };
     for (const [k, engine] of Object.entries(block)) {
       if (STAGE_KEYS.includes(k)) continue;
-      if (!isObject(engine)) {
+      if (k !== engineName) {
         return {
           ok: false,
-          error: `"${stage}.${k}" must be an engine block (an object) or one of ${STAGE_KEYS.join(', ')}.`,
+          error: `"${stage}.${k}" is not accepted: this model runs ${engineName}, so the engine block is "${stage}.${engineName}". Other keys: ${STAGE_KEYS.join(', ')}.`,
         };
+      }
+      if (!isObject(engine)) {
+        return { ok: false, error: `"${stage}.${k}" must be an object of ${engineName} arguments.` };
       }
       if ('model' in engine) {
         return { ok: false, error: `"${stage}.${k}.model" is refused: the weights path is not overridable.` };
