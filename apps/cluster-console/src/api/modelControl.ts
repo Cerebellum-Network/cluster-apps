@@ -119,7 +119,7 @@ function modelPath(nodeId: string, m: ModelRef): string {
 
 export const settingsPath = (nodeId: string, m: ModelRef) => `${modelPath(nodeId, m)}/settings`;
 export const nodeGpusPath = (nodeId: string) => `/nodes/${seg(nodeId)}/gpus`;
-export const taskPath = (taskId: string) => `/model-tasks/${seg(taskId)}`;
+export const taskPath = (taskId: string) => `/models/tasks/${seg(taskId)}`;
 
 export const loadModel = (api: ConsoleApi, nodeId: string, m: ModelRef, body: LoadBody) =>
   api.post<ModelTask>(`${modelPath(nodeId, m)}/load`, body);
