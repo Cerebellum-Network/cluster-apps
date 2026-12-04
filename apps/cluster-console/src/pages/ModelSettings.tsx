@@ -1,0 +1,454 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Box, Stack, Typography } from '@cluster-apps/ui';
+import { Button, IconButton, Tooltip } from '@mui/material';
+import { ArrowBack } from '@mui/icons-material';
+
+import type { NodesView } from '~/api/types';
+import { reloadModel, settingsPath, type ModelSettings as Settings, type ModelTask } from '~/api/modelControl';
+import { ago, nodeLabel } from '~/format';
+import { color, CouldNotRead, Loading, Mono, PageHeader, Panel, Pill, Status, text, type Tone } from '~/components/ui';
+import { useView } from '~/hooks/useView';
+import { useSession } from '~/session/SessionProvider';
+import { ConfirmDialog, ErrorNote, Note } from '~/modelControl/ConfirmDialog';
+import { GpuChips } from '~/modelControl/GpuChips';
+import { InstanceActions } from '~/modelControl/InstanceActions';
+import { inferenceNodeUrl } from '~/modelControl/location';
+import {
+  buildOverrides,
+  extraFromOverrides,
+  FIELDS,
+  fieldsFromOverrides,
+  formatDevices,
+  runningValues,
+  parseAdvanced,
+  planReload,
+  showValue,
+  validateFields,
+  type FieldDef,
+  type FieldValues,
+} from '~/modelControl/overrides';
+import { SettingsForm } from '~/modelControl/SettingsForm';
+import { describeError, phaseOf, revertBody } from '~/modelControl/task';
+import { TaskPanel } from '~/modelControl/TaskPanel';
+import { useTask } from '~/modelControl/useTask';
+
+const STATE_TONE: Record<string, Tone> = {
+  ready: 'success',
+  loading: 'primary',
+  unloading: 'primary',
+  error: 'danger',
+  degraded: 'warning',
+};
+const STATE_WORD: Record<string, string> = { pending: 'Unloaded' };
+
+const word = (s: string) => STATE_WORD[s] ?? s.charAt(0).toUpperCase() + s.slice(1);
+
+/** `Inference / node / model`, both first crumbs links, and a back arrow to the node's row. */
+function Crumbs({ nodeId, nodeName, model }: { nodeId: string; nodeName: string; model: string }) {
+  const link = { color: color.primaryDark, textDecoration: 'none', '&:hover': { textDecoration: 'underline' } };
+  return (
+    <Stack direction="row" alignItems="center" spacing={1} sx={{ marginBottom: 1.5 }}>
+      <Tooltip title={`Back to ${nodeName}`}>
+        <IconButton
+          component={Link}
+          to={inferenceNodeUrl(nodeId)}
+          size="small"
+          aria-label={`Back to ${nodeName} on Inference`}
+        >
+          <ArrowBack sx={{ fontSize: 18 }} />
+        </IconButton>
+      </Tooltip>
+      <Typography component="nav" aria-label="Breadcrumb" sx={{ fontSize: 13, color: color.textSecondary }}>
+        <Box component={Link} to="/inference" sx={link}>
+          Inference
+        </Box>
+        {' / '}
+        <Box component={Link} to={inferenceNodeUrl(nodeId)} sx={link} title={nodeId}>
+          {nodeName}
+        </Box>
+        {' / '}
+        <span aria-current="page">{model}</span>
+      </Typography>
+    </Stack>
+  );
+}
+
+/** The editable form of one instance. Remounted (by `key`) when what runs changes. */
+const NO_ENGINE_FIELDS: FieldDef[] = [];
+
+function Editor({
+  nodeId,
+  nodeName,
+  s,
+  locked,
+  onApplied,
+  editorRef,
+  engine = NO_ENGINE_FIELDS,
+  framework,
+}: {
+  nodeId: string;
+  nodeName: string;
+  s: Settings;
+  /** Why nothing can be edited now, or null. */
+  locked: string | null;
+  onApplied: (t: ModelTask) => void;
+  editorRef: React.RefObject<HTMLDivElement>;
+  /** The engine rows for this model's framework (`engineFields`); none until its schema is known. */
+  engine?: FieldDef[];
+  framework?: string;
+}) {
+  const { api } = useSession();
+  const defs = useMemo(() => [...FIELDS, ...engine], [engine]);
+  const running = useMemo(() => (s.overrides_reported ? fieldsFromOverrides(s.overrides, defs) : null), [s, defs]);
+  const runningExtra = useMemo(() => JSON.stringify(extraFromOverrides(s.overrides, defs)), [s, defs]);
+  const initialDevices = useMemo(() => s.device_ids ?? [], [s]);
+
+  const [devices, setDevices] = useState<string[]>(initialDevices);
+  const [values, setValues] = useState<FieldValues>(() => running ?? fieldsFromOverrides(null, defs));
+  const [advanced, setAdvanced] = useState(() => {
+    const e = extraFromOverrides(s.overrides, defs);
+    return Object.keys(e).length > 0 ? JSON.stringify(e, null, 2) : '';
+  });
+  const [confirm, setConfirm] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<{ title: string; detail?: string } | null>(null);
+
+  const fieldErrors = validateFields(values, defs);
+  const adv = parseAdvanced(advanced, defs, framework);
+  const next = adv.ok ? buildOverrides(values, adv.value, defs) : null;
+  const plan = next
+    ? planReload({
+        currentDevices: s.device_ids,
+        currentOverrides: s.overrides_reported ? s.overrides : null,
+        devices,
+        overrides: next,
+        effective: runningValues(s, defs),
+        defs,
+      })
+    : null;
+  const edits = plan ? plan.changes.length + (plan.gpuChange ? 1 : 0) : 0;
+  const invalid = Object.keys(fieldErrors).length > 0 || !adv.ok || devices.length === 0;
+  const dirty = !!plan && !plan.empty;
+
+  const discard = () => {
+    setDevices(initialDevices);
+    setValues(running ?? fieldsFromOverrides(null, defs));
+    const e = extraFromOverrides(s.overrides, defs);
+    setAdvanced(Object.keys(e).length > 0 ? JSON.stringify(e, null, 2) : '');
+    setError(null);
+  };
+
+  const apply = async () => {
+    if (!plan) return;
+    setBusy(true);
+    setError(null);
+    try {
+      onApplied(await reloadModel(api, nodeId, s.model, plan.body));
+      setConfirm(false);
+    } catch (e) {
+      setError(describeError(e, true));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runningText = (def: FieldDef) =>
+    def.id === 'context' && running?.context === '' && s.max_model_len ? `${s.max_model_len}` : undefined;
+
+  return (
+    <div ref={editorRef}>
+      <Panel
+        flush
+        title="Settings"
+        subtitle="Left: what runs now. Right: your edit. Nothing changes until you apply."
+        actions={edits > 0 ? <Pill tone="primary">{edits} edited</Pill> : undefined}
+      >
+        <Box sx={{ padding: '4px 22px 18px' }}>
+          <Typography sx={{ fontSize: 13, fontWeight: 600, marginBottom: 1 }}>GPU mapping</Typography>
+          <GpuChips
+            gpus={s.gpus}
+            selected={devices}
+            onChange={setDevices}
+            disabled={!!locked}
+            label={`GPUs for ${s.model.name} on ${nodeName}`}
+            current={s.device_ids}
+          />
+        </Box>
+        <SettingsForm
+          values={values}
+          onValues={setValues}
+          running={running}
+          runningText={runningText}
+          engine={engine}
+          framework={framework}
+          errors={fieldErrors}
+          advanced={advanced}
+          onAdvanced={setAdvanced}
+          advancedError={adv.ok ? undefined : adv.error}
+          runningAdvanced={s.overrides_reported ? runningExtra : undefined}
+          disabled={!!locked}
+        />
+        {!s.overrides_reported && (
+          <Box sx={{ padding: '0 22px 12px' }}>
+            <Typography sx={text.secondary}>
+              This node does not report the settings it runs with. Untouched, they stay as they are; anything you set
+              replaces them whole.
+            </Typography>
+          </Box>
+        )}
+        <Stack
+          direction="row"
+          justifyContent="space-between"
+          alignItems="center"
+          gap={2}
+          flexWrap="wrap"
+          sx={{ padding: '14px 22px', borderTop: `1px solid ${color.border}`, backgroundColor: color.inset }}
+        >
+          <Typography sx={{ fontSize: 13 }}>
+            {locked ? (
+              <b>{locked}</b>
+            ) : invalid ? (
+              <b>
+                {devices.length === 0
+                  ? 'Pick at least one GPU to apply.'
+                  : !adv.ok
+                    ? 'Fix the Advanced JSON to apply.'
+                    : 'Fix the highlighted settings to apply.'}
+              </b>
+            ) : dirty ? (
+              <>
+                <b>
+                  {edits} change{edits === 1 ? '' : 's'}
+                </b>{' '}
+                to {s.model.name} on {nodeName}. Calls fail while it reloads.
+              </>
+            ) : (
+              'No changes.'
+            )}
+          </Typography>
+          <Stack direction="row" spacing={1}>
+            <Button variant="outlined" color="secondary" onClick={discard} disabled={!dirty || !!locked}>
+              Discard edits
+            </Button>
+            <Button variant="contained" onClick={() => setConfirm(true)} disabled={!dirty || invalid || !!locked}>
+              Apply
+            </Button>
+          </Stack>
+        </Stack>
+      </Panel>
+
+      <ConfirmDialog
+        open={confirm}
+        title={`Reload ${s.model.name} with these settings?`}
+        confirmLabel="Reload"
+        busy={busy}
+        error={error}
+        onCancel={() => {
+          setConfirm(false);
+          setError(null);
+        }}
+        onConfirm={apply}
+      >
+        <Typography sx={{ fontSize: 14, marginBottom: 1.5 }}>
+          The engine unloads it{s.device_ids ? ` from GPU ${formatDevices(s.device_ids)}` : ''} and loads it again with
+          the settings below.
+        </Typography>
+        <Box component="ul" sx={{ listStyle: 'none', margin: 0, padding: 0 }}>
+          {plan?.gpuChange && (
+            <Change
+              label="GPUs"
+              from={formatDevices(plan.gpuChange.from)}
+              to={`${formatDevices(plan.gpuChange.to)} · tensor parallel ${plan.gpuChange.to.length}`}
+            />
+          )}
+          {plan?.changes.map((c) => (
+            <Change key={c.path} label={c.label} from={showValue(c.from)} to={showValue(c.to)} />
+          ))}
+        </Box>
+        <Note title="Calls to this instance fail while it reloads.">
+          Typically a few minutes. If the new settings do not come up, the previous ones are put back.
+        </Note>
+      </ConfirmDialog>
+    </div>
+  );
+}
+
+function Change({ label, from, to }: { label: string; from: string; to: string }) {
+  return (
+    <Box
+      component="li"
+      sx={{
+        display: 'flex',
+        justifyContent: 'space-between',
+        gap: 2,
+        padding: '6px 0',
+        borderTop: `1px solid ${color.grid}`,
+        fontSize: 13,
+      }}
+    >
+      <span>{label}</span>
+      <span>
+        <Box component="s" sx={{ color: color.textTertiary }}>
+          {from}
+        </Box>
+        {' → '}
+        <b>{to}</b>
+      </span>
+    </Box>
+  );
+}
+
+/**
+ * One model instance on one node (`/inference/nodes/:nodeId/models/:bucket/:name/:version`):
+ * what runs now against an edit, one Apply that reloads, and the reload's
+ * progress and result on the same page.
+ */
+export function ModelSettings() {
+  const { nodeId = '', bucket = '', name = '', version = '' } = useParams();
+  const ref = useMemo(() => ({ bucket, name, version }), [bucket, name, version]);
+  const { api } = useSession();
+  const navigate = useNavigate();
+  const sv = useView<Settings>(settingsPath(nodeId, ref), undefined, 0);
+  const s = sv.data;
+  // The settings carry only the node id; its host is in the nodes view.
+  const nodes = useView<NodesView>('/nodes', undefined, 0);
+  const nodeName = nodeLabel(nodeId, nodes.data?.items.find((n) => n.id === nodeId)?.host);
+
+  const [seed, setSeed] = useState<ModelTask | null>(null);
+  const state = useTask(seed);
+  const [editorKey, setEditorKey] = useState(0);
+  const [reverting, setReverting] = useState(false);
+  const [revertError, setRevertError] = useState<{ title: string; detail?: string } | null>(null);
+  const editorRef = useRef<HTMLDivElement>(null);
+
+  // When a reload ends, read the instance again: the form then shows what runs now.
+  const phase = state.task ? phaseOf(state.task) : null;
+  const { refresh } = sv;
+  // The form is rebuilt from the answer that follows the end of a reload, not the one before it.
+  const staleAt = useRef<Date | null | undefined>(undefined);
+  useEffect(() => {
+    if (phase && phase !== 'working') {
+      staleAt.current = sv.updatedAt;
+      refresh();
+    }
+    // sv.updatedAt is read once, at the moment the reload ends.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase, refresh]);
+  useEffect(() => {
+    if (staleAt.current !== undefined && sv.updatedAt !== staleAt.current) {
+      staleAt.current = undefined;
+      setEditorKey((k) => k + 1);
+    }
+  }, [sv.updatedAt]);
+
+  const revert = async () => {
+    const body = revertBody(s?.last_working);
+    if (!body) return;
+    setReverting(true);
+    setRevertError(null);
+    try {
+      setSeed(await reloadModel(api, nodeId, ref, body));
+    } catch (e) {
+      setRevertError(describeError(e, true));
+    } finally {
+      setReverting(false);
+    }
+  };
+
+  const offline = s?.node_status === 'offline';
+  const working = phase === 'working';
+  const locked = !s
+    ? null
+    : offline
+      ? 'The node is offline. Nothing can change until its reports resume.'
+      : working
+        ? 'Reloading. Settings are locked until it finishes.'
+        : !s.can_reload
+          ? `Cannot reload now: ${s.blocked_reason ?? 'blocked'}.`
+          : null;
+
+  return (
+    <Box>
+      <Crumbs nodeId={nodeId} nodeName={nodeName} model={name} />
+      <PageHeader
+        title={name}
+        subtitle={
+          <>
+            <Mono>
+              {bucket} / {name} / {version}
+            </Mono>
+            {' · '}
+            <span title={nodeId}>{nodeName}</span>
+            {s?.device_ids && s.device_ids.length > 0 ? ` · GPU ${formatDevices(s.device_ids)}` : ''}
+            {s?.max_model_len ? ` · ${s.max_model_len.toLocaleString('en-US')} tokens of context` : ''}
+          </>
+        }
+        updatedAt={sv.updatedAt}
+        onRefresh={sv.refresh}
+        refreshing={sv.loading}
+        actions={
+          <>
+            {s && (
+              <Status tone={offline ? 'neutral' : working ? 'primary' : (STATE_TONE[s.status] ?? 'neutral')}>
+                {offline ? 'Node offline' : working ? 'Reloading' : word(s.status)}
+              </Status>
+            )}
+            {s && (
+              <InstanceActions
+                nodeId={nodeId}
+                model={{ ...ref, status: s.status }}
+                deviceIds={s.device_ids}
+                offline={offline}
+                showSettings={false}
+                onChanged={sv.refresh}
+                onUnloaded={() => navigate(inferenceNodeUrl(nodeId))}
+              />
+            )}
+          </>
+        }
+      />
+
+      {sv.error && !s && (
+        <Stack spacing={2}>
+          <CouldNotRead what="this model’s settings" error={sv.error} />
+          <Typography sx={text.secondary}>
+            The node may not report this model. <Link to={inferenceNodeUrl(nodeId)}>Back to {nodeName}</Link>
+          </Typography>
+        </Stack>
+      )}
+      {!s && !sv.error && <Loading />}
+
+      {s && (
+        <Stack spacing={2.5}>
+          {offline && (
+            <Note title="The node is offline">
+              Reports stopped {ago(s.last_seen)}. What follows is its last report; nothing can change until they resume.
+            </Note>
+          )}
+          {state.task && (
+            <TaskPanel
+              state={state}
+              progress={s}
+              lastWorking={s.last_working}
+              onRevert={revert}
+              reverting={reverting}
+              revertError={revertError}
+              onEdit={() => editorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+            />
+          )}
+          {sv.error && <ErrorNote error={describeError(sv.error, false)} />}
+          <Editor
+            key={editorKey}
+            nodeId={nodeId}
+            nodeName={nodeName}
+            s={s}
+            locked={locked}
+            editorRef={editorRef}
+            onApplied={setSeed}
+          />
+        </Stack>
+      )}
+    </Box>
+  );
+}

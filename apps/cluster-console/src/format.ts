@@ -7,6 +7,11 @@ export function shortKey(k: string | null | undefined, head = 6, tail = 4): stri
   return s.length <= head + tail + 1 ? s : `${s.slice(0, head)}…${s.slice(-tail)}`;
 }
 
+/** A node as a person reads it: its host or address, else a short id (`c11e1358…fb9b07`). */
+export function nodeLabel(id: string, host?: string | null): string {
+  return host || shortKey(id, 8, 6);
+}
+
 const nf = (max = 1) => new Intl.NumberFormat('en-US', { maximumFractionDigits: max });
 
 export function num(n: number | null | undefined, max = 1): string {

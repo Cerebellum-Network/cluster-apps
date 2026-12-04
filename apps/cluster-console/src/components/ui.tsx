@@ -1,4 +1,4 @@
-import { Fragment, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Box, Stack, Typography } from '@cluster-apps/ui';
 import {
@@ -140,6 +140,12 @@ export function Status({ tone, children }: { tone: Tone; children: ReactNode }) 
       </Box>
     </Stack>
   );
+}
+
+/** A node's state from its metrics: Up, Down, or no reading. */
+export function UpStatus({ up }: { up: boolean | null }) {
+  if (up === null) return <Status tone="neutral">No reading</Status>;
+  return up ? <Status tone="success">Up</Status> : <Status tone="danger">Down</Status>;
 }
 
 /** The page's title, one line on what it answers, and when it was read. */
@@ -417,9 +423,12 @@ export function SectionTitle({ children, sub }: { children: ReactNode; sub?: Rea
 
 export interface Column<T> {
   label: ReactNode;
-  render: (row: T) => ReactNode;
+  /** `open` is true while the row's detail is showing. */
+  render: (row: T, open: boolean) => ReactNode;
   align?: 'left' | 'right';
   width?: number | string;
+  /** Keeps the column in view while the table scrolls sideways. */
+  sticky?: boolean;
 }
 
 /**
@@ -434,6 +443,7 @@ export function RowsTable<T>({
   onOpen,
   empty,
   groupHeader,
+  openKey,
 }: {
   rows: T[];
   columns: Column<T>[];
@@ -442,8 +452,19 @@ export function RowsTable<T>({
   onOpen?: (r: T) => void;
   empty?: ReactNode;
   groupHeader?: (r: T, i: number) => ReactNode | null;
+  /** A row to open and scroll into view when it is there (once per key), e.g. from a link's `?node=`. */
+  openKey?: string | null;
 }) {
   const [open, setOpen] = useState<string | null>(null);
+  const opened = useRef<string | null>(null);
+  const targetRow = useRef<HTMLTableRowElement | null>(null);
+  const present = openKey != null && rows.some((r) => rowKey(r) === openKey);
+  useEffect(() => {
+    if (!present || opened.current === openKey) return;
+    opened.current = openKey;
+    setOpen(openKey);
+    targetRow.current?.scrollIntoView?.({ block: 'center' });
+  }, [present, openKey]);
   const expands = !!detail;
   const clickable = expands || !!onOpen;
   const span = columns.length + (expands ? 1 : 0);
@@ -461,7 +482,12 @@ export function RowsTable<T>({
           <TableRow sx={{ backgroundColor: color.inset }}>
             {expands && <TableCell width={28} />}
             {columns.map((c, i) => (
-              <TableCell key={i} align={c.align} width={c.width}>
+              <TableCell
+                key={i}
+                align={c.align}
+                width={c.width}
+                sx={c.sticky ? { position: 'sticky', left: 0, zIndex: 1, backgroundColor: color.inset } : undefined}
+              >
                 {c.label}
               </TableCell>
             ))}
@@ -490,6 +516,7 @@ export function RowsTable<T>({
                   </TableRow>
                 )}
                 <TableRow
+                  ref={k === openKey ? targetRow : undefined}
                   hover={clickable}
                   onClick={clickable ? activate : undefined}
                   onKeyDown={clickable ? (e) => e.key === 'Enter' && activate() : undefined}
@@ -510,8 +537,15 @@ export function RowsTable<T>({
                     </TableCell>
                   )}
                   {columns.map((c, ci) => (
-                    <TableCell key={ci} align={c.align} sx={{ verticalAlign: 'middle' }}>
-                      {c.render(r)}
+                    <TableCell
+                      key={ci}
+                      align={c.align}
+                      sx={{
+                        verticalAlign: 'middle',
+                        ...(c.sticky ? { position: 'sticky', left: 0, zIndex: 1, backgroundColor: color.surface } : {}),
+                      }}
+                    >
+                      {c.render(r, isOpen)}
                     </TableCell>
                   ))}
                 </TableRow>

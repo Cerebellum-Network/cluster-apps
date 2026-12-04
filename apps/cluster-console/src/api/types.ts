@@ -4,6 +4,8 @@
  * the wire's snake_case.
  */
 
+import type { LoadProgress } from './modelControl';
+
 /** A source that did not answer: the console shows it as missing, with why. */
 export interface SourceError {
   source: string;
@@ -127,7 +129,7 @@ export interface SandboxRuntime {
   disk_free_gib: number | null;
 }
 
-export interface InferenceModel {
+export interface InferenceModel extends LoadProgress {
   name: string;
   version: string;
   bucket: string;
@@ -135,9 +137,13 @@ export interface InferenceModel {
   ceiling: number | null;
   in_flight: number | null;
   queue: number | null;
+  /** The GPUs holding the model; null or absent when the node does not say which. */
+  device_ids?: string[] | null;
 }
 
 export interface Device {
+  /** The node's number for the GPU, the key of a model's device_ids; absent before the backend reported it. */
+  device_id?: string;
   model: string;
   vram_total_bytes: number;
   vram_used_bytes: number;
@@ -147,6 +153,8 @@ export interface NodeView {
   id: string;
   host: string;
   healthy: boolean;
+  /** `offline` once the node's reports stopped (resource manager's freshness window); an older backend omits it. */
+  status?: 'online' | 'offline';
   last_seen: string;
   modules: string[];
   runtimes: string[];
