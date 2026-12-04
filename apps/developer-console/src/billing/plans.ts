@@ -238,7 +238,9 @@ export function planState(
     tone,
     replaceCard,
   });
-  if (account.plan_status === 'canceled') return out('This plan has ended. No more fees are charged.');
+  // An ended plan states no fee: none is charged any more.
+  if (account.plan_status === 'canceled')
+    return { ...out('This plan has ended. No more fees are charged.'), fee: null };
   if (account.plan_ends_at && account.next_plan) {
     const next = find(account.next_plan)?.name ?? account.next_plan;
     return out(`Moves to ${next} on ${dayLabel(account.plan_ends_at)}`);

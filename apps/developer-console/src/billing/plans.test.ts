@@ -134,6 +134,7 @@ describe('planState', () => {
     const s = planState({ plan: 'pro', plan_status: 'canceled' }, [free, pro], visa, now);
     expect(s?.detail).toBe('This plan has ended. No more fees are charged.');
     expect(s?.replaceCard).toBe(false);
+    expect(s?.fee).toBeNull();
   });
   it('a paid plan the cluster set (no card) claims no next fee', () => {
     expect(planState({ plan: 'pro', plan_paid_by_card: false }, [free, pro], visa, now)?.detail).toBeNull();
