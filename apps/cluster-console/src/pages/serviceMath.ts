@@ -1,5 +1,5 @@
 import type { DeliveryNode, DeliveryView, InferenceHistory, Machine, Point, StorageView } from '~/api/metricsTypes';
-import type { ModelOnNode, ModelView, SourceError } from '~/api/types';
+import type { InferenceModel, ModelOnNode, ModelView, SourceError } from '~/api/types';
 
 /**
  * The arithmetic behind the Storage, Delivery and Inference pages. Every
@@ -172,6 +172,21 @@ export function slowestP95(nodes: readonly DeliveryNode[]): { ms: number; node: 
 
 // Inference
 
+/**
+ * Whether a model a node reports is an instance on that node. A resource agent
+ * lists its whole catalogue as `pending` models with no GPUs next to the ones it
+ * runs; those are catalogue entries, not instances. An instance is loading,
+ * ready, unloading, degraded or in error, or holds GPUs.
+ */
+export function isInstance(m: Pick<InferenceModel, 'status' | 'device_ids'>): boolean {
+  // Nodes list their whole bucket catalogue as `pending`, sometimes with the
+  // GPU the model would take: that is not an instance, whatever device it names.
+  if (m.status === 'pending') return false;
+  return INSTANCE_STATES.has(m.status) || (Array.isArray(m.device_ids) && m.device_ids.length > 0);
+}
+
+const INSTANCE_STATES = new Set(['loading', 'ready', 'unloading', 'degraded', 'error']);
+
 /** Requests in flight and requests at once, over the models that have capacity. */
 export function nowLoad(models: readonly ModelView[]): { inFlight: number; capacity: number; serving: number } {
   const serving = models.filter((m) => m.ceiling > 0);
@@ -199,6 +214,9 @@ export function peakOf(points: readonly Point[]): { t: string; v: number } | nul
   return best;
 }
 
+/** A node's row for a model is an instance on it; the node's status is the instance's, which has no devices here. */
+const servesModel = (x: ModelOnNode) => isInstance({ status: x.status, device_ids: null });
+
 export type ModelHistory = InferenceHistory['models'][number];
 
 export interface ModelRow {
@@ -213,6 +231,31 @@ export interface ModelRow {
 }
 
 /**
+ * One entry per node. A model with several versions lists each node once per
+ * version; counted as they come, "ready of N" would be versions × nodes. A node
+ * is ready when any of its versions is; in flight, limit and queue add up.
+ */
+export function mergeNodes(list: readonly ModelOnNode[]): ModelOnNode[] {
+  const by = new Map<string, ModelOnNode>();
+  for (const x of list) {
+    const have = by.get(x.node);
+    if (!have) {
+      by.set(x.node, { ...x });
+      continue;
+    }
+    by.set(x.node, {
+      ...have,
+      healthy: have.healthy && x.healthy,
+      status: have.status === 'ready' ? have.status : x.status === 'ready' ? x.status : have.status || x.status,
+      ceiling: sumKnown([have.ceiling, x.ceiling]),
+      in_flight: sumKnown([have.in_flight, x.in_flight]),
+      queue: sumKnown([have.queue, x.queue]),
+    });
+  }
+  return [...by.values()];
+}
+
+/**
  * One row per model name: the models the nodes list now (versions and buckets
  * of one name added together) joined with the window's history by name.
  * Models with capacity first, then listed with none, then those only in history.
@@ -222,7 +265,8 @@ export function joinModels(now: readonly ModelView[] | null, history: readonly M
   for (const m of now ?? []) {
     const r = rows.get(m.model) ?? { name: m.model, versions: [], nodes: [], ceiling: 0, inFlight: 0, history: null };
     if (m.version && !r.versions.includes(m.version)) r.versions.push(m.version);
-    r.nodes = [...(r.nodes ?? []), ...m.nodes];
+    // A node lists its whole bucket catalogue as `pending`: those are not nodes serving the model.
+    r.nodes = mergeNodes([...(r.nodes ?? []), ...m.nodes.filter(servesModel)]);
     r.ceiling = (r.ceiling ?? 0) + m.ceiling;
     r.inFlight = (r.inFlight ?? 0) + m.in_flight;
     rows.set(m.model, r);

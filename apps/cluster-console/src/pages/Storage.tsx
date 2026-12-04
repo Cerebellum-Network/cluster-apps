@@ -19,6 +19,7 @@ import {
   RowsTable,
   Status,
   text,
+  UpStatus,
 } from '~/components/ui';
 import { ago, bytes, num, percent, plural } from '~/format';
 import { useView } from '~/hooks/useView';
@@ -278,11 +279,6 @@ function NodeName({ host, instance }: { host: string; instance: string }) {
       {host && instance && <Typography sx={text.caption}>{instance}</Typography>}
     </Box>
   );
-}
-
-function UpStatus({ up }: { up: boolean | null }) {
-  if (up === null) return <Status tone="neutral">No reading</Status>;
-  return up ? <Status tone="success">Up</Status> : <Status tone="danger">Down</Status>;
 }
 
 function PeriodToggle({

@@ -1,25 +1,27 @@
 import { useCallback, useRef, useState } from 'react';
 import { useWalletConnect, type ConnectedWallet } from '@cef-ai/wallet-react';
 
-import { failureOf, needsClick, normalizeKey as normalize, signIn } from '~/api/signIn';
+import { failureOf, needsClick, normalizeKey as normalize, signOnce, type OperatorTarget } from '~/api/signIn';
 import { config } from '~/config';
 
+import { operatorSessions } from './operatorSessionsStore';
 import { describeError, useSession } from './SessionProvider';
 
 /**
  * Where a one-click sign-in is:
  *  - `wallet`: the wallet is connecting (passkey at the wallet);
- *  - `signing`: the wallet signs the console backend's challenge;
- *  - `checking`: the backend checks the signature and reads the role from the blockchain;
+ *  - `signing`: the wallet signs the delegation message (one signature for the console backend and every operator);
+ *  - `checking`: the console backend and the operators check it, and the backend reads the roles;
  *  - `needs-click`: the wallet asked for one more click from the page before it signs.
  */
 export type SignInPhase = 'idle' | 'wallet' | 'signing' | 'checking' | 'needs-click';
 
 /**
  * Sign-in in one step. One click connects the SSCP wallet and, as soon as it
- * is connected, asks it to sign the backend's challenge: the signature proves
- * the person holds the wallet's key, and the backend reads that key's role
- * from the blockchain. A wallet resumed from an earlier visit is offered as
+ * is connected, asks it to sign once (the delegation message for a browser-held
+ * session key): the console backend and the operators the wallet acts at each
+ * check that signature and the key's proof. Any wallet that proves its key gets
+ * a session; the backend reads its roles from the blockchain. A wallet resumed from an earlier visit is offered as
  * "Continue as …": the same click signs (the wallet may ask for the passkey).
  * Mounted on the sign-in page only, so no other page loads the wallet.
  */
@@ -38,14 +40,35 @@ export function useWalletSignIn() {
   const pending = useRef<ConnectedWallet | null>(null);
   const resumed = w.wallet ? normalize(w.wallet.publicKeyHex) : null;
 
+  /**
+   * With the popup transport the wallet window stays open ("Waiting for host")
+   * until the wallet session ends, and the SDK has no close-only call (only
+   * `logout()`), so a finished or failed sign-in ends the wallet session. The
+   * iframe transport has no window to close and keeps the session.
+   */
+  const closeWallet = useCallback(async () => {
+    try {
+      if (w.ceremonySurface() === 'popup') await w.logout();
+    } catch {
+      // Nothing to close.
+    }
+  }, [w]);
+
   const sign = useCallback(
     async (cw: ConnectedWallet) => {
       pending.current = cw;
       setPhase('signing');
       try {
-        const s = await signIn(session.api, normalize(cw.publicKeyHex), cw.signer, () => setPhase('checking'));
+        // The operators are public: a list that cannot be read only means no operator sessions now.
+        const listed = await session.api.operators().catch(() => []);
+        const targets: OperatorTarget[] = listed.map((op) => ({ op, api: operatorSessions.api(op) }));
+        const done = await signOnce(session.api, normalize(cw.publicKeyHex), cw.signer, targets, () =>
+          setPhase('checking'),
+        );
         pending.current = null;
-        session.adopt(s);
+        operatorSessions.record(done.operators);
+        session.adopt(done.session);
+        await closeWallet();
       } catch (e) {
         if (needsClick(e)) {
           setPhase('needs-click');
@@ -56,9 +79,10 @@ export function useWalletSignIn() {
         const f = failureOf(e, cw.publicKeyHex, describeError);
         setDeniedKey(f.deniedKey);
         setError(f.error);
+        await closeWallet();
       }
     },
-    [session],
+    [session, closeWallet],
   );
 
   /** Connect (or register) the wallet, then sign. Stays busy until the wallet popup settles. */
@@ -73,9 +97,10 @@ export function useWalletSignIn() {
           const f = failureOf(e, null, describeError);
           setPhase('idle');
           setError(f.error);
+          void closeWallet();
         });
     },
-    [sign],
+    [sign, closeWallet],
   );
 
   /** The one button: connect if needed, then sign. */
