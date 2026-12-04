@@ -6,6 +6,10 @@
  * when the account registered in the Developer Console.
  */
 
+import { PaymentError } from './payment';
+
+export { PaymentError };
+
 /** One account as the Payment Service lists it. */
 export interface AdminAccount {
   account: string;
@@ -14,18 +18,6 @@ export interface AdminAccount {
   name: string | null;
   plan: string;
   created_at: string;
-}
-
-/** An error answer from the Payment Service, in its `{error: {code, message}}` envelope. */
-export class PaymentError extends Error {
-  constructor(
-    readonly status: number,
-    readonly code: string,
-    message: string,
-  ) {
-    super(message);
-    this.name = 'PaymentError';
-  }
 }
 
 /** The most keys the service takes in one call. */

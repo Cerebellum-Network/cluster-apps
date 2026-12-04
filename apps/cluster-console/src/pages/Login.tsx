@@ -1,8 +1,9 @@
 import { Navigate, useLocation } from 'react-router-dom';
 import { Box, Logo, Stack, Typography } from '@cluster-apps/ui';
+import { useState } from 'react';
 import { Button, CircularProgress } from '@mui/material';
 
-import { color, hairline, text } from '~/components/ui';
+import { color, hairline, mono, text } from '~/components/ui';
 import { shortKey } from '~/format';
 import { useSession } from '~/session/SessionProvider';
 import { useWalletSignIn, type SignInPhase } from '~/session/useWalletSignIn';
@@ -104,6 +105,7 @@ function SignIn() {
             {s.error}
           </Typography>
         )}
+        {s.noRole && <AccountKey account={s.noRole} />}
 
         <Typography
           sx={{ ...text.caption, color: color.textTertiary, marginTop: 3, paddingTop: 2, borderTop: hairline }}
@@ -113,5 +115,41 @@ function SignIn() {
         </Typography>
       </Box>
     </Stack>
+  );
+}
+
+/**
+ * The key of a wallet with no role here, whole and copyable: to manage the
+ * cluster it must be its manager on the blockchain (on devnet the console
+ * backend's EXTRA_MANAGERS can list it too).
+ */
+function AccountKey({ account }: { account: string }) {
+  const [copied, setCopied] = useState(false);
+  const copy = () => {
+    navigator.clipboard
+      .writeText(`0x${account}`)
+      .then(() => setCopied(true))
+      .catch(() => {
+        /* clipboard blocked; the key is selectable */
+      });
+  };
+  return (
+    <Box sx={{ marginTop: 1.5, padding: '10px 12px', borderRadius: '10px', backgroundColor: color.inset }}>
+      <Typography sx={{ ...text.label }}>This wallet’s account key</Typography>
+      <Typography
+        sx={{ fontFamily: mono, fontSize: 12.5, wordBreak: 'break-all', marginTop: 0.5, userSelect: 'all' }}
+        data-testid="account-key"
+      >
+        0x{account}
+      </Typography>
+      <Stack direction="row" alignItems="center" justifyContent="space-between" spacing={1} sx={{ marginTop: 1 }}>
+        <Typography sx={{ ...text.caption, color: color.textSecondary }}>
+          Send it to the cluster’s operator to be made a manager.
+        </Typography>
+        <Button size="small" variant="text" onClick={copy}>
+          {copied ? 'Copied' : 'Copy'}
+        </Button>
+      </Stack>
+    </Box>
   );
 }

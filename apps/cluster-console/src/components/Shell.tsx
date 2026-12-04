@@ -20,6 +20,7 @@ const MANAGE: NavItem[] = [
   { to: '/', label: 'Overview' },
   { to: '/nodes', label: 'Nodes' },
   { to: '/customers', label: 'Customers' },
+  { to: '/plans', label: 'Plans' },
   { to: '/revenue', label: 'Revenue' },
 ];
 
