@@ -82,15 +82,17 @@ export function changeKind(from: PlanTerms, to: PlanTerms): { fee: boolean; limi
 
 /**
  * Who a published version reaches, and when, in the words of the confirm step.
- * To all, the accounts following the plan get new limits at once (a limit is
- * not paid for) and a new fee or included use at their next fee; a change of
- * both publishes an interim version first (the new limits at the fee they pay
- * now), so the new terms are the version after it.
+ * To all, the accounts following the plan (those already waiting for the
+ * newest version at their next fee included) get new limits at once (a limit
+ * is not paid for) and a new fee or included use at their next fee. The texts
+ * name no version for it: a change of limits publishes an interim version for
+ * each fee still paid, so the newest version's number depends on who waits.
+ * To new accounts only, the next version is the newest, and is named.
  */
 export function publishImpact(p: AdminPlan, applyTo: ApplyTo, now: Date, to: PlanTerms): string[] {
   const kind = changeKind(p, to);
   const both = applyTo === 'all' && kind.fee && kind.limits;
-  const next = p.version + (both ? 2 : 1);
+  const next = p.version + 1;
   const on = dayLabel(nextPeriod(now));
   const n = holders(p);
   const following = n - p.pinned;
@@ -112,16 +114,16 @@ export function publishImpact(p: AdminPlan, applyTo: ApplyTo, now: Date, to: Pla
       ? [`No account follows ${p.name}'s current version.`]
       : both
         ? [
-            `${who} ${verb(following, 'get')} the new limits at once (version ${p.version + 1}, at the fee ${following === 1 ? 'it pays' : 'they pay'} now) and the new fee and included use at ${its} next fee on ${on} (version ${next}).`,
+            `${who} ${verb(following, 'get')} the new limits at once, at the fee ${following === 1 ? 'it pays' : 'they pay'} now, and the new fee and included use at ${its} next fee on ${on}.`,
           ]
         : kind.fee
           ? [
-              `${who} ${verb(following, 'keep')} version ${p.version} until ${its} next fee on ${on}, then ${verb(following, 'move')} to version ${next}: its fee and included use.`,
+              `${who} ${verb(following, 'keep')} the fee and included use ${following === 1 ? 'it has' : 'they have'} until ${its} next fee on ${on}, then ${verb(following, 'move')} to the new ones.`,
             ]
           : [
-              `${who} ${verb(following, 'move')} to version ${next} at once: only the limits change, so nothing waits for the fee.`,
+              `${who} ${verb(following, 'get')} the new limits at once: only the limits change, so nothing waits for the fee.`,
             ];
-  out.push(`${takers} from now get version ${next} at once.`);
+  out.push(`${takers} from now get the new version at once.`);
   if (p.pinned > 0) out.push(`${accounts(p.pinned)} pinned to an older version ${verb(p.pinned, 'stay')} on it.`);
   return out;
 }

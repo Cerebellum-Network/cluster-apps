@@ -99,20 +99,20 @@ describe('publishImpact', () => {
   const both = { ...fee, limits: limits.limits };
   it('to all, the fee alone: the following accounts keep their version until the 1st, then move; pinned ones stay', () => {
     expect(publishImpact(pro, 'all', dec10, fee)).toEqual([
-      '9 accounts on Pro keep version 2 until their next fee on Jan 1, then move to version 3: its fee and included use.',
-      'Accounts that take Pro from now get version 3 at once.',
+      '9 accounts on Pro keep the fee and included use they have until their next fee on Jan 1, then move to the new ones.',
+      'Accounts that take Pro from now get the new version at once.',
       '3 accounts pinned to an older version stay on it.',
     ]);
   });
   it('to all, the limits alone: the following accounts have them at once', () => {
     expect(publishImpact(pro, 'all', dec10, limits)[0]).toBe(
-      '9 accounts on Pro move to version 3 at once: only the limits change, so nothing waits for the fee.',
+      '9 accounts on Pro get the new limits at once: only the limits change, so nothing waits for the fee.',
     );
   });
   it('to all, both: the limits at once (an interim version), the fee on the 1st', () => {
     expect(publishImpact(pro, 'all', dec10, both)).toEqual([
-      '9 accounts on Pro get the new limits at once (version 3, at the fee they pay now) and the new fee and included use at their next fee on Jan 1 (version 4).',
-      'Accounts that take Pro from now get version 4 at once.',
+      '9 accounts on Pro get the new limits at once, at the fee they pay now, and the new fee and included use at their next fee on Jan 1.',
+      'Accounts that take Pro from now get the new version at once.',
       '3 accounts pinned to an older version stay on it.',
     ]);
   });
@@ -125,15 +125,15 @@ describe('publishImpact', () => {
   it('a plan nobody follows says so', () => {
     expect(publishImpact({ ...pro, accounts: 0, pinned: 0 }, 'all', dec10, fee)).toEqual([
       "No account follows Pro's current version.",
-      'Accounts that take Pro from now get version 3 at once.',
+      'Accounts that take Pro from now get the new version at once.',
     ]);
     expect(publishImpact({ ...pro, accounts: 1, pinned: 0 }, 'all', dec10, fee)[0]).toMatch(/^1 account on Pro/);
   });
   it('the default plan reaches the accounts on it by default, and new sign-ups', () => {
     const freeFee = { ...free, included_cents: free.included_cents + 100 };
     expect(publishImpact(free, 'all', dec10, freeFee)).toEqual([
-      '42 accounts on Free keep version 1 until their next fee on Jan 1, then move to version 2: its fee and included use.',
-      'New accounts, and accounts that take Free, from now get version 2 at once.',
+      '42 accounts on Free keep the fee and included use they have until their next fee on Jan 1, then move to the new ones.',
+      'New accounts, and accounts that take Free, from now get the new version at once.',
     ]);
     expect(publishImpact(free, 'new_accounts', dec10, freeFee)).toEqual([
       'The 42 accounts on Free now keep the version they have: they are pinned to it.',
@@ -158,10 +158,10 @@ describe('one account', () => {
     const one = { ...pro, accounts: 2, pinned: 1 };
     const fee = { ...one, fee_cents: 6000 };
     expect(publishImpact(one, 'all', dec10, fee)[0]).toBe(
-      '1 account on Pro keeps version 2 until its next fee on Jan 1, then moves to version 3: its fee and included use.',
+      '1 account on Pro keeps the fee and included use it has until its next fee on Jan 1, then moves to the new ones.',
     );
     expect(publishImpact(one, 'all', dec10, { ...fee, limits: { storage_gb: 1 } })[0]).toBe(
-      '1 account on Pro gets the new limits at once (version 3, at the fee it pays now) and the new fee and included use at its next fee on Jan 1 (version 4).',
+      '1 account on Pro gets the new limits at once, at the fee it pays now, and the new fee and included use at its next fee on Jan 1.',
     );
     expect(publishImpact(one, 'all', dec10, fee)[2]).toBe('1 account pinned to an older version stays on it.');
     expect(unpinImpact(one, dec10)).toBe(
