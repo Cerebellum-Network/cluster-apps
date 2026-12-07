@@ -134,6 +134,11 @@ export interface Prices {
   cpu_usd_per_unit: string;
   ram_usd_per_unit: string;
   gpu_usd_per_unit: string;
+  /** Storage and delivery, per MiB-month and per MiB, and per request (absent on an older service). */
+  storage_usd_per_mib_month?: string;
+  transfer_usd_per_mib?: string;
+  put_usd_per_request?: string;
+  get_usd_per_request?: string;
 }
 
 /**
