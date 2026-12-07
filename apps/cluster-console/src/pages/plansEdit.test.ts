@@ -6,11 +6,13 @@ import {
   capacityCheck,
   capacityGaps,
   capacityModels,
+  changedSince,
   changeOf,
   counted,
   dirty,
   draftOf,
   limitFor,
+  rebase,
   storageFigure,
   storageHow,
 } from './plansEdit';
@@ -163,6 +165,24 @@ describe('capacity', () => {
     expect(c.storage?.sold).toBe(1000);
     expect(Math.round(c.storage!.capacity!)).toBe(226667);
     expect(c.unlimited).toEqual(['Custom']);
+  });
+
+  it('a plan that caps some models and sets no whole-account number is not counted on the others', () => {
+    const some: AdminPlan = {
+      ...pro,
+      id: 'some',
+      name: 'Some',
+      limits: { inference: { models: { 'qwen*': { maxInFlight: 12 } } } },
+    };
+    const c = capacityCheck([pro, some], models, null, 150);
+    expect(c.unlimited).toEqual(['Some']);
+    // It adds nothing on glm, where it has no limit, and its cap on qwen.
+    expect(c.models.map((m) => m.sold)).toEqual([40, 48, 40]);
+    // A whole-account number covers every model.
+    expect(
+      capacityCheck([{ ...some, limits: { ...some.limits, inference_max_in_flight: 30 } }], models, null, 150)
+        .unlimited,
+    ).toEqual([]);
   });
 
   it('fits: what the first full thing leaves, per plan', () => {
@@ -326,5 +346,26 @@ describe('a cap resolved as the gateway does', () => {
     const c = capacityCheck([p], [{ model: 'glm-5.3', ids: ['1338/glm-5.3/v1'], capacity: 60 }], null, 150);
     expect(c.models[0].sold).toBe(30);
     expect(c.fits.pro).toEqual({ n: 6, by: 'glm-5.3' });
+  });
+});
+
+describe('an edit someone else changed under', () => {
+  it('a new version or other settings since the edit began', () => {
+    expect(changedSince(pro, pro)).toBe(false);
+    expect(changedSince(pro, { ...pro, accounts: 9 })).toBe(false);
+    expect(changedSince(pro, { ...pro, version: 2 })).toBe(true);
+    expect(changedSince(pro, { ...pro, public: false })).toBe(true);
+    expect(changedSince(pro, { ...pro, for_sale: 10 })).toBe(true);
+    expect(changedSince(pro, { ...pro, contact: 'sales@example.test' })).toBe(true);
+  });
+
+  it('keeps the manager’s fields on top of the plan as it is now', () => {
+    const d = { ...draftOf(pro), fee: '60' };
+    const theirs: AdminPlan = { ...pro, version: 2, included_cents: 2000, for_sale: 10 };
+    expect(rebase(d, pro, theirs)).toEqual({ ...draftOf(theirs), fee: '60' });
+    // Theirs is not undone: saving the rebased column changes only the fee.
+    const c = changeOf(theirs, rebase(d, pro, theirs));
+    expect(c.settings).toBeUndefined();
+    expect(c.lines).toEqual(['Pro: Monthly fee $50.00 a month → $60.00 a month']);
   });
 });

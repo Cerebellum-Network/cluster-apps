@@ -32,10 +32,12 @@ import {
   capacityCheck,
   capacityGaps,
   capacityModels,
+  changedSince,
   changeOf,
   counted,
   dirty,
   draftOf,
+  rebase,
   SELL_UP_TO,
   storageFigure,
   storageHow,
@@ -64,7 +66,18 @@ import {
 
 const newKey = () => crypto.randomUUID();
 
-const failure = (e: unknown) => (e instanceof Error ? e.message : String(e));
+/** What the Payment Service answers only its manager says when it refuses this wallet. */
+const NOT_MANAGER =
+  'It answers only the cluster’s manager on the blockchain and its operators, and this wallet is neither.';
+
+/** A failed change in words: a session to sign in again, a wallet that is not the manager's, else what the service said. */
+const failure = (e: unknown) => {
+  if (e instanceof PaymentError && e.status === 401)
+    return 'Sign in again: the wallet’s token for the Payment Service has expired.';
+  if (e instanceof PaymentError && e.status === 403)
+    return `The Payment Service refused: ${NOT_MANAGER.charAt(0).toLowerCase()}${NOT_MANAGER.slice(1)}`;
+  return e instanceof Error ? e.message : String(e);
+};
 
 /** Public plans by fee, then the private ones (deals). */
 const order = (a: AdminPlan, b: AdminPlan) =>
@@ -147,8 +160,7 @@ export function Plans() {
             v.error instanceof PaymentError && v.error.status === 403
               ? {
                   source: 'Payment Service',
-                  detail:
-                    'It answers only the cluster’s manager on the blockchain and its operators, and this wallet is neither.',
+                  detail: NOT_MANAGER,
                 }
               : v.error
           }
@@ -212,11 +224,16 @@ function Board({
   open: (d: { kind: 'unpin' | 'settings'; plan: AdminPlan }) => void;
 }) {
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
+  // Each edited column's plan as it was when the edit began: a save checks
+  // the plan has not changed since (someone else's change is not undone).
+  const [bases, setBases] = useState<Record<string, AdminPlan>>({});
   const [onlyNew, setOnlyNew] = useState<Record<string, boolean>>({});
   const [sellUpTo, setSellUpTo] = useState(`${SELL_UP_TO}`);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string[]>([]);
-  // One Idempotency-Key per change, held across retries of that same change.
+  // One Idempotency-Key per change, held across retries of that same change
+  // and dropped once it is saved: the same change made again later is a new
+  // one (the Payment Service answers a repeated key as done, changing nothing).
   const keys = useRef(new Map<string, string>());
   const keyFor = (what: string) => {
     if (!keys.current.has(what)) keys.current.set(what, newKey());
@@ -227,8 +244,10 @@ function Board({
   const columns = plans.filter((p) => !p.retired_at).sort(order);
   const retired = plans.filter((p) => p.retired_at);
   const draft = (p: AdminPlan) => drafts[p.id] ?? draftOf(p);
-  const set = (p: AdminPlan, field: Field, value: string | boolean) =>
+  const set = (p: AdminPlan, field: Field, value: string | boolean) => {
+    setBases((b) => (b[p.id] ? b : { ...b, [p.id]: p }));
     setDrafts((d) => ({ ...d, [p.id]: { ...draft(p), [field]: value } }));
+  };
   const changes = columns.map((p) => changeOf(p, draft(p)));
   const byId = Object.fromEntries(changes.map((c) => [c.plan.id, c]));
   const pending = changes.filter(dirty);
@@ -248,24 +267,51 @@ function Board({
   const save = async () => {
     setBusy(true);
     const errors: string[] = [];
-    for (const c of pending) {
+    // The plans as they are now: a column whose plan someone else changed
+    // since its edit began is not saved; its edits are kept on top of theirs
+    // for the manager to check and save again.
+    let now: AdminPlan[] | null = null;
+    try {
+      now = (await calls.list()).plans;
+    } catch (e) {
+      errors.push(`Could not check the plans before saving: ${failure(e)}`);
+    }
+    const drop = (id: string) => {
+      setDrafts((d) => {
+        const rest = { ...d };
+        delete rest[id];
+        return rest;
+      });
+      setBases((b) => {
+        const rest = { ...b };
+        delete rest[id];
+        return rest;
+      });
+    };
+    for (const c of now ? pending : []) {
+      const base = bases[c.plan.id] ?? c.plan;
+      const fresh = now!.find((p) => p.id === c.plan.id);
+      if (fresh && changedSince(base, fresh)) {
+        setDrafts((d) => ({ ...d, [c.plan.id]: rebase(draft(c.plan), base, fresh) }));
+        setBases((b) => ({ ...b, [c.plan.id]: fresh }));
+        errors.push(
+          `${c.plan.name}: changed by someone else since you began editing it. Your edits are kept on top of theirs; check them and save again.`,
+        );
+        continue;
+      }
       try {
-        if (c.settings)
-          await calls.update(c.plan.id, c.settings, keyFor(`${c.plan.id}:s:${JSON.stringify(c.settings)}`));
+        if (c.settings) {
+          const k = `${c.plan.id}:s:${JSON.stringify(c.settings)}`;
+          await calls.update(c.plan.id, c.settings, keyFor(k));
+          keys.current.delete(k);
+        }
         if (c.terms) {
           const applyTo = newOnly(c) ? 'new_accounts' : 'all';
-          await calls.publish(
-            c.plan.id,
-            c.terms,
-            applyTo,
-            keyFor(`${c.plan.id}:v:${applyTo}:${JSON.stringify(c.terms)}`),
-          );
+          const k = `${c.plan.id}:v:${applyTo}:${JSON.stringify(c.terms)}`;
+          await calls.publish(c.plan.id, c.terms, applyTo, keyFor(k));
+          keys.current.delete(k);
         }
-        setDrafts((d) => {
-          const rest = { ...d };
-          delete rest[c.plan.id];
-          return rest;
-        });
+        drop(c.plan.id);
       } catch (e) {
         errors.push(`${c.plan.name}: ${failure(e)}`);
       }
@@ -368,8 +414,8 @@ function Board({
               too; accounts that take it from now get it at once.
             </Typography>
             <Typography sx={{ ...text.caption, color: color.textTertiary, marginTop: 0.5 }}>
-              The inference gateway applies the whole account’s number once it counts requests per account (D31); until
-              then it limits per bucket and model.
+              The inference gateway applies the whole account’s number once it counts requests per account; until then
+              it limits per bucket and model.
             </Typography>
             {retired.length > 0 && (
               <Typography sx={{ ...text.caption, color: color.textSecondary, marginTop: 1 }}>
@@ -567,7 +613,7 @@ function Catalogue({
               {field('perModel', 'at most on one model', 'no cap')(p)}
               {otherModels(p).length > 0 && (
                 <Typography sx={{ ...text.caption, color: color.textTertiary, marginTop: 0.5 }}>
-                  {otherModels(p).join(' · ')}
+                  {otherModels(p).join(' · ')} · set when the plan was created, not changed here
                 </Typography>
               )}
             </Stack>
@@ -824,9 +870,15 @@ function CapacityPanel({
         )}
         {check && check.unlimited.length > 0 && (
           <Typography sx={{ ...text.caption, color: color.textSecondary }}>
-            Not counted: {check.unlimited.join(', ')} set{check.unlimited.length === 1 ? 's' : ''} no inference limit.
+            Not counted where they set no limit: {check.unlimited.join(', ')} leave
+            {check.unlimited.length === 1 ? 's' : ''} a served model with no inference limit, so add
+            {check.unlimited.length === 1 ? 's' : ''} nothing on it here.
           </Typography>
         )}
+        <Typography sx={{ ...text.caption, color: color.textSecondary }}>
+          Not counted yet: accounts with limits of their own (a deal agreed one to one) count here at their plan’s
+          limits, not their own, so a Custom deal is not free headroom.
+        </Typography>
       </Stack>
     </Panel>
   );
@@ -1169,26 +1221,33 @@ function SettingsDialog({
   onDone: () => void;
 }) {
   const key = useMemo(newKey, []);
+  // Retiring anyway is another request (force): its own key.
+  const forceKey = useMemo(newKey, []);
   const [name, setName] = useState(plan.name);
   const [retired, setRetired] = useState(!!plan.retired_at);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
+  // The service refused to retire a plan accounts are on (409 plan_in_use):
+  // the manager confirms, and it is sent again with force.
+  const [inUse, setInUse] = useState(false);
 
-  const submit = async () => {
+  const submit = async (force = false) => {
     if (!name.trim()) return setError('Name the plan.');
     setError(null);
     const ch: PlanSettings = {};
     if (name.trim() !== plan.name) ch.name = name.trim();
     if (retired !== !!plan.retired_at) ch.retired = retired;
     if (Object.keys(ch).length === 0) return onClose();
+    if (force && ch.retired) ch.force = true;
     setBusy(true);
     setFailed(null);
     try {
-      await calls.update(plan.id, ch, key);
+      await calls.update(plan.id, ch, ch.force ? forceKey : key);
       onDone();
     } catch (e) {
-      setFailed(failure(e));
+      if (!force && ch.retired && e instanceof PaymentError && e.code === 'plan_in_use') setInUse(true);
+      else setFailed(failure(e));
       setBusy(false);
     }
   };
@@ -1202,9 +1261,15 @@ function SettingsDialog({
           <Button variant="outlined" color="secondary" onClick={onClose} disabled={busy}>
             Cancel
           </Button>
-          <LoadingButton variant="contained" onClick={submit} loading={busy}>
-            Save
-          </LoadingButton>
+          {inUse ? (
+            <LoadingButton variant="contained" color="warning" onClick={() => submit(true)} loading={busy}>
+              Retire anyway
+            </LoadingButton>
+          ) : (
+            <LoadingButton variant="contained" onClick={() => submit()} loading={busy}>
+              Save
+            </LoadingButton>
+          )}
         </>
       }
     >
@@ -1225,7 +1290,10 @@ function SettingsDialog({
                 size="small"
                 checked={retired}
                 disabled={plan.default}
-                onChange={(e) => setRetired(e.target.checked)}
+                onChange={(e) => {
+                  setRetired(e.target.checked);
+                  setInUse(false);
+                }}
               />
             }
             label="Retired: takes no new accounts"
@@ -1233,9 +1301,15 @@ function SettingsDialog({
           <Typography sx={{ ...text.caption, color: color.textTertiary, marginLeft: 4 }}>
             {plan.default
               ? 'The default plan can’t be retired: every new account starts on it.'
-              : `The ${num(holders(plan), 0)} on it keep it. It leaves the Developer Console and this table.`}
+              : `${holders(plan) === 1 ? 'The account' : `The ${num(holders(plan), 0)} accounts`} on it keep${holders(plan) === 1 ? 's' : ''} it and its fee until they move. It leaves the Developer Console and this table.`}
           </Typography>
         </Box>
+        {inUse && (
+          <Alert severity="warning">
+            {num(holders(plan), 0)} account{holders(plan) === 1 ? ' is' : 's are'} on it (or move to it at their
+            period’s end) and keep it and its fee until they move. Retire anyway?
+          </Alert>
+        )}
         {failed && <Alert severity="error">{failed}</Alert>}
       </Stack>
     </DialogFrame>
