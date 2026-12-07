@@ -28,35 +28,41 @@ export class PaymentApi {
   ) {}
 
   get<T>(path: string, signal?: AbortSignal): Promise<T> {
-    return this.call<T>('GET', path, undefined, undefined, signal);
+    return this.call<T>('GET', path, { signal });
   }
 
   post<T>(path: string, body: unknown, headers?: Record<string, string>): Promise<T> {
-    return this.call<T>('POST', path, body, headers);
+    return this.call<T>('POST', path, { body, headers });
   }
 
   patch<T>(path: string, body: unknown, headers?: Record<string, string>): Promise<T> {
-    return this.call<T>('PATCH', path, body, headers);
+    return this.call<T>('PATCH', path, { body, headers });
+  }
+
+  put<T>(path: string, body: unknown, headers?: Record<string, string>): Promise<T> {
+    return this.call<T>('PUT', path, { body, headers });
+  }
+
+  delete<T>(path: string, headers?: Record<string, string>): Promise<T> {
+    return this.call<T>('DELETE', path, { headers });
   }
 
   private async call<T>(
     method: string,
     path: string,
-    body: unknown,
-    extra: Record<string, string> | undefined,
-    signal?: AbortSignal,
+    o: { body?: unknown; headers?: Record<string, string>; signal?: AbortSignal },
   ): Promise<T> {
     const headers: Record<string, string> = { Accept: 'application/json', Authorization: `Bearer ${this.token}` };
-    if (body !== undefined) headers['Content-Type'] = 'application/json';
+    if (o.body !== undefined) headers['Content-Type'] = 'application/json';
     const res = await this.fetchImpl(`${this.baseUrl}${path}`, {
       method,
-      headers: { ...headers, ...extra },
-      body: body === undefined ? undefined : JSON.stringify(body),
-      signal,
+      headers: { ...headers, ...o.headers },
+      body: o.body === undefined ? undefined : JSON.stringify(o.body),
+      signal: o.signal,
     });
     let parsed: { error?: { code?: string; message?: string } } = {};
     try {
-      parsed = (await res.json()) as typeof parsed;
+      parsed = ((await res.json()) as typeof parsed | null) ?? {};
     } catch {
       // Not JSON: the status says enough.
     }
