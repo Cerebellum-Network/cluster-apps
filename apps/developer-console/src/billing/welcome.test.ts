@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { Prices } from './api';
 import type { Plan } from './plans';
+import { includedUse } from './plans';
 import { feeAmount, filterModels, heroNote, inferenceFrom, planRows, servicePrices } from './welcome';
 import type { ModelCard } from '~/inference/model';
 
@@ -123,5 +124,29 @@ describe('model order', () => {
     expect(
       filterModels([c('a', 'unavailable'), c('b', 'available'), c('c', 'busy')], 'all', '').map((x) => x.name),
     ).toEqual(['b', 'c', 'a']);
+  });
+});
+
+describe('includedUse', () => {
+  const pay = (kind: string, reason: string, at: string, cents: number, status = 'succeeded') => ({
+    kind,
+    reason,
+    status,
+    amount_cents: cents,
+    created_at: at,
+  });
+  it('sums the month’s succeeded included credits only', () => {
+    expect(
+      includedUse(
+        [
+          pay('credit', 'included', '2026-12-01T00:00:00Z', 1000),
+          pay('credit', 'trial_card', '2026-12-02T00:00:00Z', 500),
+          pay('credit', 'included', '2026-11-01T00:00:00Z', 1000),
+          pay('credit', 'included', '2026-12-03T00:00:00Z', 700, 'failed'),
+        ],
+        '2026-12',
+      ),
+    ).toBe(10);
+    expect(includedUse(null, '2026-12')).toBe(0);
   });
 });

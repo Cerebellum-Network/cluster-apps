@@ -1,7 +1,7 @@
 // Plans (D30): the catalogue from payment-service GET /v1/plans and the
 // account's plan, in the words the console shows. Pure functions, unit-tested.
 // Shapes follow ddc-node's cluster/payment-service/openapi.yaml.
-import { money } from './format';
+import { brandName, money } from './format';
 
 /** A plan's caps; an absent key is no limit. `inference` is the inference gateway's profile. */
 export interface PlanLimits {
@@ -253,7 +253,7 @@ export function planState(
     );
   }
   if (priced && isPaid(priced) && (listed ? account.plan_paid_by_card !== false : true)) {
-    const to = card?.last4 ? ` to card ···· ${card.last4}` : '';
+    const to = card?.last4 ? `, to ${brandName(card.brand)} •••• ${card.last4}` : '';
     return out(`Next fee on ${dayLabel(nextPeriod(now))}${to}`);
   }
   return out(null);
@@ -264,6 +264,8 @@ export function planState(
 /** "Pro plan, December" (or "Pro plan, 11–30 Nov"), paid by card on a day, and what it cost. */
 export interface PlanFeeLine {
   item: string;
+  /** The plan's name. */
+  plan: string;
   sub: string;
   /** USD. */
   amount: number;
@@ -293,10 +295,27 @@ export function planFees(
     .filter((p) => p.kind === 'plan_fee' && p.status === 'succeeded' && (p.created_at ?? '').slice(0, 7) === month)
     .sort((a, b) => a.created_at.localeCompare(b.created_at))
     .map((p) => ({
+      plan: p.reason ? nameOf(p.reason) : 'plan',
       item: `${p.reason ? nameOf(p.reason) : 'Plan'} plan, ${periodLabel(p.created_at)}`,
       sub: `paid by card, ${dayLabel(p.created_at)}`,
       amount: p.amount_cents / 100,
     }));
+}
+
+/**
+ * The month's included use (a succeeded `credit` with reason `included`),
+ * as USD: what the plan put on the balance, the board's "Included with Pro".
+ */
+export function includedUse(payments: PaymentLike[] | null | undefined, month: string): number {
+  return (payments ?? [])
+    .filter(
+      (p) =>
+        p.kind === 'credit' &&
+        p.reason === 'included' &&
+        p.status === 'succeeded' &&
+        p.created_at.slice(0, 7) === month,
+    )
+    .reduce((sum, p) => sum + p.amount_cents / 100, 0);
 }
 
 /**

@@ -6,19 +6,18 @@ import { Navigate, useLocation } from 'react-router-dom';
 import { byFee, isPaid, type Plan } from '~/billing/plans';
 import { usePlans, usePrices } from '~/billing/useBilling';
 import {
-  feeAmount,
   filterModels,
   heroNote,
   inferenceFrom,
   MODEL_FILTERS,
   planRows,
-  planTagline,
   servicePrices,
   type ModelFilter,
 } from '~/billing/welcome';
 import { useModels } from '~/inference/useInference';
 import { taskLabel, type ModelCard, type StatusTone } from '~/inference/model';
 import { color, text } from '~/theme/tokens';
+import { PlanCard } from '~/components/PlanCard';
 
 import {
   DDC_CLUSTER_NAME,
@@ -95,64 +94,6 @@ const Row = ({ label, value, small }: { label: string; value: string; small?: bo
     <Box sx={{ fontWeight: small ? 400 : 500, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{value}</Box>
   </Stack>
 );
-
-/** One plan on the public page (mockup board dv_01): fee, pitch, labelled rows, and Choose. */
-function PlanCard({
-  plan,
-  rows,
-  busy,
-  onChoose,
-}: {
-  plan: Plan;
-  rows: ReturnType<typeof planRows>;
-  busy: boolean;
-  onChoose: () => void;
-}) {
-  const paid = isPaid(plan);
-  return (
-    <Stack
-      component="section"
-      gap="8px"
-      sx={{
-        ...card,
-        flex: 1,
-        minWidth: 0,
-        padding: '20px 24px',
-        ...(paid && { border: `2px solid ${color.primary}`, boxShadow: '0 14px 32px rgba(88,101,242,0.12)' }),
-      }}
-    >
-      <Stack direction="row" alignItems="baseline" justifyContent="space-between" gap="12px">
-        <Typography sx={{ fontSize: 20, fontWeight: 700 }}>{plan.name}</Typography>
-        <Box>
-          <Box component="span" sx={text.amount}>
-            {feeAmount(plan.fee_cents)}
-          </Box>
-          <Box component="span" sx={{ ...text.body, fontWeight: 500, color: color.textSecondary }}>
-            {' '}
-            a month
-          </Box>
-        </Box>
-      </Stack>
-      <Typography sx={{ ...text.secondary, fontSize: 14, margin: '-4px 0 4px' }}>{planTagline(plan)}</Typography>
-      <Stack>
-        {rows.map((r) => (
-          <Row key={r.label} {...r} />
-        ))}
-      </Stack>
-      <Box sx={{ marginTop: 'auto', paddingTop: '8px' }}>
-        <Button
-          fullWidth
-          variant={paid ? 'contained' : 'outlined'}
-          color={paid ? 'primary' : 'secondary'}
-          disabled={busy || plan.sold_out}
-          onClick={onChoose}
-        >
-          {plan.sold_out ? 'Sold out' : `Choose ${plan.name}`}
-        </Button>
-      </Box>
-    </Stack>
-  );
-}
 
 /** One service on "What you can use": what it is, its price from the chain, and where to read more. */
 function ServiceCard({
@@ -420,8 +361,17 @@ const Login = observer(() => {
                 key={p.id}
                 plan={p}
                 rows={planRows(p, plans.trials)}
-                busy={busy}
-                onChoose={() => setChosen(p)}
+                action={
+                  <Button
+                    fullWidth
+                    variant={isPaid(p) ? 'contained' : 'outlined'}
+                    color={isPaid(p) ? 'primary' : 'secondary'}
+                    disabled={busy || p.sold_out}
+                    onClick={() => setChosen(p)}
+                  >
+                    {p.sold_out ? 'Sold out' : `Choose ${p.name}`}
+                  </Button>
+                }
               />
             ))}
             {custom.map((c) => (

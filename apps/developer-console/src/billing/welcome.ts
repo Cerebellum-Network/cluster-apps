@@ -28,11 +28,11 @@ export const planTagline = (p: Pick<Plan, 'fee_cents'>): string =>
  * ones the plan sets. Sandboxes have no limit in the catalogue yet, so no row.
  * A visitor has no card, so a free plan shows the credits to try.
  */
-export function planRows(p: Plan, trials: Trials | null): PlanRow[] {
+export function planRows(p: Plan, trials: Trials | null, hasCard = false): PlanRow[] {
   const rows: PlanRow[] = [];
   if (p.included_cents > 0) rows.push({ label: 'Included use', value: `${feeAmount(p.included_cents)} a month` });
   else {
-    const t = trialLines(p, trials, false);
+    const t = trialLines(p, trials, hasCard);
     if (t.length) rows.push({ label: 'Included use', value: t.join(' · ') });
   }
   const a = atOnce(p);

@@ -9,7 +9,7 @@ import type { Payment, Prices, Statement } from '~/billing/api';
 import type { Loadable } from '~/billing/useBilling';
 import { compact as compactNum, money, monthLabel, plainSmall, runway, shortDate, usdExact } from '~/billing/format';
 import { topupNote } from '~/billing/model';
-import { planFees } from '~/billing/plans';
+import { includedUse, planFees } from '~/billing/plans';
 import { usedOf } from '~/billing/usedOf';
 import { hours, monthOf, monthSpan, usageText, type InferenceUsage, type UnitPrices } from '~/billing/usage';
 import {
@@ -161,6 +161,7 @@ function MonthBlock(props: MonthProps) {
   const topups = t ? cents(t.payments_in_cents ?? 0) : '—';
   const label = monthLabel(month);
   // The plan, paid by card: not in Charged (it never comes off the balance).
+  const included = useMemo(() => includedUse(payments, month), [payments, month]);
   const fees = useMemo(() => planFees(payments, month, nameOf), [payments, month, nameOf]);
   const status = statement ? STATUS[statement.status] : live ? STATUS.open : null;
 
@@ -252,16 +253,21 @@ function MonthBlock(props: MonthProps) {
             <Tile label="Top-ups" value={topups} note={(t && topupLine) || undefined} />
           </Box>
 
-          {fees.map((f, i) => (
-            <Typography key={i} sx={{ ...text.secondary, ...tabular, marginTop: '12px' }}>
-              {f.item} · paid by card · <b style={{ color: color.text }}>{money(f.amount)}</b>
-            </Typography>
-          ))}
-
           <Box marginTop="18px">
-            <Row head item={live ? 'Used this month' : `Used in ${label}`} used="Usage" amount="At network prices" />
+            <Row head item={live ? 'Used this month' : `Used in ${label}`} used="Usage" amount="At list price" />
+            {fees.map((f, i) => (
+              <Row key={i} group item={f.item} used={f.sub} amount={money(f.amount)} />
+            ))}
             <InferenceRows part={inference} />
             <SandboxRows part={sandboxes} />
+            {included > 0 && (
+              <Row
+                group
+                item={fees.length ? `Included with ${fees[fees.length - 1].plan}` : 'Included use'}
+                used={label}
+                amount={`−${money(included)}`}
+              />
+            )}
           </Box>
         </Box>
       </Collapse>
