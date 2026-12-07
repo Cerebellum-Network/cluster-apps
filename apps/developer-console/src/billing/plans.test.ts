@@ -14,6 +14,7 @@ import {
   restOfMonthLabel,
   startNotice,
   storageAllowance,
+  termsInForce,
   trialLines,
   type Plan,
 } from './plans';
@@ -173,6 +174,16 @@ describe('accountPlan', () => {
     expect(accountPlan({ plan: 'acme', plan_terms: acme }, [free, pro])).toBe(acme);
     expect(accountPlan({ plan: 'other', plan_terms: acme }, [free, pro])).toBeNull();
     expect(accountPlan(null, [free])).toBeNull();
+  });
+});
+
+describe('termsInForce', () => {
+  it('the account’s own terms for its plan, else the catalogue’s', () => {
+    const pinned: Plan = { ...pro, fee_cents: pro.fee_cents - 1000, included_cents: 0 };
+    expect(termsInForce({ plan: 'pro', plan_terms: pinned }, [free, pro])).toBe(pinned);
+    expect(termsInForce({ plan: 'pro' }, [free, pro])).toBe(pro);
+    expect(termsInForce({ plan: 'free', plan_terms: pinned }, [free, pro])).toBe(free);
+    expect(termsInForce(null, [free])).toBeNull();
   });
 });
 

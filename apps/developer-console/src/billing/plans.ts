@@ -333,6 +333,20 @@ export function deliveryAllowance(plan: Pick<Plan, 'name' | 'limits'> | null | u
   return limit == null ? `No monthly delivery limit on ${plan.name}` : `${limit} GB a month on ${plan.name}`;
 }
 
+/**
+ * The terms the account pays on now: its own (the version it is on, which may
+ * be older than the catalogue's, a version pinned or kept to its next period),
+ * else the catalogue's. What a move is priced against: the service charges a
+ * move up the difference from these, not from the catalogue's fee.
+ */
+export function termsInForce(
+  account: { plan: string; plan_terms?: Plan } | null | undefined,
+  plans: Plan[] | null | undefined,
+): Plan | null {
+  if (account?.plan_terms && account.plan_terms.id === account.plan) return account.plan_terms;
+  return accountPlan(account, plans);
+}
+
 /** The account's plan with its terms: the catalogue's, else the account's own (a retired or private plan). */
 export function accountPlan(
   account: { plan: string; plan_terms?: Plan } | null | undefined,

@@ -8,7 +8,7 @@ import { ApiError, newIdempotencyKey, type Account } from '~/billing/api';
 import { savePlanCheckout, type PlanMark } from '~/billing/checkout';
 import { money } from '~/billing/format';
 import {
-  accountPlan,
+  termsInForce,
   byFee,
   dayLabel,
   isPaid,
@@ -93,8 +93,9 @@ export function ChangePlanDialog({
   const pending =
     profile?.plan_ends_at && profile.next_plan ? { plan: profile.next_plan, at: profile.plan_ends_at } : null;
   const sorted = plans ? byFee(plans) : [];
-  // The catalogue's, else the account's own terms (a retired or private plan).
-  const currentPlan = accountPlan(profile, plans);
+  // The terms it pays on now (its own version, which may be older than the
+  // catalogue's): a move up is charged the difference from these.
+  const currentPlan = termsInForce(profile, plans);
   const listed = sorted.some((p) => p.id === current);
   // Paid by card: its subscription moves, no Checkout. A plan the cluster set
   // has no card, so a paid plan from it starts through Checkout.
