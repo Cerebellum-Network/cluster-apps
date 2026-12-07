@@ -1,16 +1,20 @@
 import { describe, expect, it } from 'vitest';
 
-import type { AccountLimits, Balance, Transaction } from '~/api/customer';
+import { PaymentError } from '../api/accounts';
+import type { AccountLimits, Balance, Transaction } from '../api/customer';
 
 import {
   cere,
   draftOf,
+  idempotencyFor,
   lastsFor,
   limitRows,
   ownFrom,
   parseLimit,
+  planChangeError,
   planLine,
   runwayDays,
+  TX_LABEL,
   txAmount,
   txDetails,
 } from './customerModel';
@@ -126,7 +130,7 @@ describe('transactions', () => {
   it('signs the amount by what it did to the deposit', () => {
     expect(txAmount(t({}))).toEqual({ usd: 0.051, sign: '−' });
     expect(txAmount(t({ type: 'topup', usd_micros: 80_000_000 }))).toEqual({ usd: 80, sign: '+' });
-    expect(txAmount(t({ type: 'plan_fee', usd_micros: 50_000_000 }))).toEqual({ usd: 50, sign: '' });
+    expect(txAmount(t({ type: 'plan_fee', usd_micros: 50_000_000 }))).toEqual({ usd: 50, sign: '−' });
   });
 
   it('says what each was', () => {
@@ -135,8 +139,38 @@ describe('transactions', () => {
       'Use 11:20 – 11:40 · 0.5 CERE',
     );
     expect(txDetails(t({ type: 'topup', card_last4: '4242', status: 'succeeded' }), at)).toBe('Card •••• 4242');
-    expect(txDetails(t({ type: 'plan_fee', plan: 'pro' }), at)).toBe('pro · paid by card, deposit unchanged');
+    expect(txDetails(t({ type: 'plan_fee', plan: 'pro' }), at)).toBe('pro · card · balance unchanged');
     expect(txDetails(t({ type: 'credit', reason: 'trial_signup' }), at)).toBe('Trial on sign-up');
     expect(txDetails(t({ type: 'credit', reason: 'goodwill for the outage' }), at)).toBe('goodwill for the outage');
+  });
+});
+
+describe('planChangeError', () => {
+  it('names the refusals the manager can act on', () => {
+    expect(planChangeError(new PaymentError(409, 'paid_by_card', 'x'))).toMatch(/pays its plan by card/);
+    expect(planChangeError(new PaymentError(409, 'plan_retired', 'x'))).toBe(
+      'That plan is retired and takes no new accounts.',
+    );
+    expect(planChangeError(new PaymentError(409, 'other', 'boom'))).toBe('Could not change the plan: boom');
+    expect(planChangeError(new PaymentError(403, 'not_allowed', 'x'))).toBe(
+      'Could not change the plan: This wallet is not the cluster’s manager on the blockchain.',
+    );
+  });
+});
+
+describe('idempotencyFor', () => {
+  it('keeps the key for the same request and mints one for another', () => {
+    let n = 0;
+    const mint = () => `k${++n}`;
+    const first = idempotencyFor(null, 'pro', mint);
+    expect(idempotencyFor(first, 'pro', mint)).toBe(first);
+    expect(idempotencyFor(first, 'team', mint)).toEqual({ sig: 'team', key: 'k2' });
+  });
+});
+
+describe('transaction wording', () => {
+  it('calls the included use a plan credit', () => {
+    expect(TX_LABEL.plan_credit).toBe('Plan credit');
+    expect(TX_LABEL.plan_fee).toBe('Plan fee');
   });
 });

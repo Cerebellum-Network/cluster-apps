@@ -1,4 +1,5 @@
-import type { AccountLimits, Balance, OwnLimits, PlanLimits, Transaction } from '~/api/customer';
+import { PaymentError } from '../api/accounts';
+import { explain, type AccountLimits, Balance, OwnLimits, PlanLimits, Transaction } from '../api/customer';
 
 /** The deposit in dollars: what is left of the top-ups through the Payment Service, at the price paid. */
 export const depositUsd = (b: Balance) => b.usd_micros / 1e6;
@@ -169,15 +170,15 @@ export const TX_LABEL: Record<Transaction['type'], string> = {
   topup: 'Top-up',
   charge: 'Charge',
   plan_fee: 'Plan fee',
-  plan_credit: 'Included use',
+  plan_credit: 'Plan credit',
   credit: 'Credit',
 };
 
-/** A transaction's amount, signed by what it did to the deposit; a plan fee leaves it as it is. */
+/** A transaction's amount, signed by what it cost or gave the customer: a plan fee is −$X (paid by card; the deposit does not move). */
 export function txAmount(t: Transaction): { usd: number; sign: '+' | '−' | '' } {
   const usd = t.usd_micros / 1e6;
   if (t.type === 'charge') return { usd, sign: '−' };
-  if (t.type === 'plan_fee') return { usd, sign: '' };
+  if (t.type === 'plan_fee') return { usd, sign: '−' };
   return { usd, sign: '+' };
 }
 
@@ -202,10 +203,33 @@ export function txDetails(t: Transaction, fmtTime: (iso: string) => string): str
         .filter(Boolean)
         .join(' · ');
     case 'plan_fee':
-      return `${t.plan ?? 'Plan'} · paid by card, deposit unchanged`;
+      return `${t.plan ?? 'Plan'} · card · balance unchanged`;
     case 'plan_credit':
       return 'The plan’s included use, on the deposit';
     case 'credit':
       return t.reason ? (REASON[t.reason] ?? t.reason) : 'Credit';
   }
+}
+
+/** What the manager is told when changing a plan fails. */
+export function planChangeError(e: unknown): string {
+  if (e instanceof PaymentError) {
+    if (e.code === 'paid_by_card')
+      return 'The customer pays its plan by card now: it changes the plan in the Developer Console.';
+    if (e.code === 'plan_retired') return 'That plan is retired and takes no new accounts.';
+  }
+  return `Could not change the plan: ${explain(e).message}`;
+}
+
+/**
+ * The Idempotency-Key for a change: the one minted for this very request
+ * (`sig`) when it is tried again, so a retry after a timeout is a replay; a
+ * new one for a different request. `slot` is what the last try kept.
+ */
+export function idempotencyFor(
+  slot: { sig: string; key: string } | null,
+  sig: string,
+  mint: () => string = () => crypto.randomUUID(),
+): { sig: string; key: string } {
+  return slot && slot.sig === sig ? slot : { sig, key: mint() };
 }

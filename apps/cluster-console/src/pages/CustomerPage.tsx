@@ -14,12 +14,20 @@ import {
   ToggleButton,
   ToggleButtonGroup,
 } from '@mui/material';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link as RouterLink, useParams } from 'react-router-dom';
 
 import type { AdminAccount } from '~/api/accounts';
 import { PaymentError } from '~/api/accounts';
-import { assignPlan, clearLimits, listPlans, putLimits, type AdminPlan, type CustomerAccount } from '~/api/customer';
+import {
+  assignPlan,
+  clearLimits,
+  explain,
+  listPlans,
+  putLimits,
+  type AdminPlan,
+  type CustomerAccount,
+} from '~/api/customer';
 import type { CustomerBucket, CustomersView } from '~/api/types';
 import { useFilters } from '~/components/Filters';
 import {
@@ -49,7 +57,9 @@ import {
   lastsFor,
   limitRows,
   NO_LIMIT,
+  idempotencyFor,
   ownFrom,
+  planChangeError,
   planLine,
   runwayDays,
   SHORT_RUNWAY_DAYS,
@@ -57,7 +67,7 @@ import {
   txAmount,
   txDetails,
 } from './customerModel';
-import { buildCustomers } from './customersModel';
+import { buildCustomers, decodeKey } from './customersModel';
 
 const HEX_KEY = /^[0-9a-f]{64}$/;
 
@@ -69,7 +79,7 @@ const HEX_KEY = /^[0-9a-f]{64}$/;
  * Payment Service's, read and changed with the manager's delegation token.
  */
 export function CustomerPage() {
-  const key = decodeURIComponent(useParams().key ?? '').toLowerCase();
+  const key = decodeKey(useParams().key ?? '').toLowerCase();
   const account = HEX_KEY.test(key) ? key : null;
   const f = useFilters(['hours']);
   const hours = f.values.hours === '168' ? 168 : 24;
@@ -276,16 +286,19 @@ function ChangePlan({ c, account, current }: { c: Customer; account: string; cur
   const [pick, setPick] = useState(current.plan);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  // One Idempotency-Key per request in an open dialog, kept for a retry.
+  const idem = useRef<{ sig: string; key: string } | null>(null);
 
   useEffect(() => {
     if (!open || !pay.call) return;
     const ctl = new AbortController();
+    idem.current = null;
     setPlans(null);
     setErr(null);
     setPick(current.plan);
     listPlans({ ...pay.call, signal: ctl.signal })
       .then(setPlans)
-      .catch((e: unknown) => !ctl.signal.aborted && setErr(`Could not read the plans: ${(e as Error).message}`));
+      .catch((e: unknown) => !ctl.signal.aborted && setErr(`Could not read the plans: ${explain(e).message}`));
     return () => ctl.abort();
   }, [open, pay.call, current.plan]);
 
@@ -301,15 +314,14 @@ function ChangePlan({ c, account, current }: { c: Customer; account: string; cur
     setBusy(true);
     setErr(null);
     try {
-      c.setLimits(await assignPlan(pay.call, account, pick, crypto.randomUUID()));
+      idem.current = idempotencyFor(idem.current, pick);
+      c.setLimits(await assignPlan(pay.call, account, pick, idem.current.key));
       c.reload();
       setOpen(false);
     } catch (e) {
-      setErr(
-        e instanceof PaymentError && e.code === 'paid_by_card'
-          ? 'The customer pays its plan by card now: it changes the plan in the Developer Console.'
-          : `Could not change the plan: ${(e as Error).message}`,
-      );
+      // The account is not as the page showed it (it paid by card, or the plan changed): read it again.
+      if (e instanceof PaymentError && e.status === 409) c.reload();
+      setErr(planChangeError(e));
     } finally {
       setBusy(false);
     }
@@ -392,6 +404,8 @@ function LimitsPanel({ c, account, planName }: { c: Customer; account: string; p
   const [draft, setDraft] = useState<Record<string, string>>(initial);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
+  // One Idempotency-Key per request, kept for a retry after a failure.
+  const idem = useRef<{ sig: string; key: string } | null>(null);
   useEffect(() => setDraft(initial), [initial]);
 
   const dirty = rows.some((r) => (draft[r.key] ?? '') !== initial[r.key]);
@@ -405,17 +419,19 @@ function LimitsPanel({ c, account, planName }: { c: Customer; account: string; p
     setNote(null);
     try {
       const own = 'own' in parsed ? parsed.own : null;
+      idem.current = idempotencyFor(idem.current, JSON.stringify([account, what === 'clear' ? null : own]));
       const next =
         what === 'clear' || own === null
-          ? await clearLimits(pay.call, account, crypto.randomUUID())
-          : await putLimits(pay.call, account, own, crypto.randomUUID());
+          ? await clearLimits(pay.call, account, idem.current.key)
+          : await putLimits(pay.call, account, own, idem.current.key);
+      idem.current = null;
       c.setLimits(next);
       setNote({
         tone: 'success',
         text: `${next.override ? 'Saved.' : 'Back on the plan’s limits.'} The gateways get it on their next read of the account list.`,
       });
     } catch (e) {
-      setNote({ tone: 'error', text: `Not saved: ${e instanceof Error ? e.message : String(e)}` });
+      setNote({ tone: 'error', text: `Not saved: ${explain(e).message}` });
     } finally {
       setBusy(false);
     }
@@ -546,7 +562,7 @@ function TransactionsPanel({ account }: { account: string }) {
       )}
       {tx.state === 'loading' && !tx.page ? (
         <Loading />
-      ) : (
+      ) : tx.state === 'error' && !tx.page ? null : (
         <RowsTable
           rows={rows}
           rowKey={(t) => `${t.type}:${t.at}:${t.payment_id ?? t.period_start ?? ''}`}
