@@ -188,8 +188,13 @@ const Billing = () => {
     const result = q.get('checkout');
     if (!result) return;
     if (result === 'card') setCardReturn({ before: readCardBefore() });
-    const planMark = result === 'success' ? readPlanCheckout() : null;
-    const paid = result === 'card' || planMark ? null : readCheckoutAmount();
+    // Any return from Stripe clears both marks, so one left by a Checkout
+    // given up (cancelled, or a card saved instead) never names a later
+    // payment; only a paid one is acted on (#201 review).
+    const mark = readPlanCheckout();
+    const amount = readCheckoutAmount();
+    const planMark = result === 'success' ? mark : null;
+    const paid = planMark ? null : amount;
     if (planMark) setPlanWait({ ...planMark, via: 'checkout', phase: 'waiting' });
     else if (result === 'success') startTopUp(paid != null ? toCents(paid) : 0, null);
     q.delete('checkout');

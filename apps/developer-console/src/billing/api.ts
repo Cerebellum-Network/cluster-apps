@@ -196,6 +196,18 @@ export class ApiError extends Error {
 }
 
 /**
+ * What a failed read of the account says, by its status (never the service's
+ * own text, as planChangeError): a session the service no longer takes, or a
+ * failure to try again after.
+ */
+export function accountLoadError(e: unknown): string {
+  if (e instanceof ApiError && (e.status === 401 || e.status === 403)) {
+    return 'Your session has expired. Sign in again to see your billing.';
+  }
+  return 'Your billing couldn’t be loaded right now. Try again in a minute.';
+}
+
+/**
  * A charge whose outcome is unknown: no answer (status 0) or a server error.
  * The charge may have gone through, so the user must not be told it didn't.
  */

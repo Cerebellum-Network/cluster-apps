@@ -12,8 +12,13 @@ import type { CardSummary } from './api';
  */
 const CHECKOUT_KEY = 'dc-billing:checkout-amount';
 
+/**
+ * A top-up's Checkout. It drops a plan's mark left by a Checkout abandoned
+ * before: this return is the top-up's, not that plan's fee (#201 review).
+ */
 export function saveCheckoutAmount(amount: number): void {
   try {
+    sessionStorage.removeItem(PLAN_KEY);
     sessionStorage.setItem(CHECKOUT_KEY, amount.toFixed(2));
   } catch {
     /* ignore: the success message falls back to a reload */
@@ -46,8 +51,10 @@ export interface PlanMark {
   name: string;
 }
 
+/** A plan's Checkout; it drops a top-up's amount left by an abandoned one, as saveCheckoutAmount drops this. */
 export function savePlanCheckout(plan: PlanMark): void {
   try {
+    sessionStorage.removeItem(CHECKOUT_KEY);
     sessionStorage.setItem(PLAN_KEY, JSON.stringify({ id: plan.id, name: plan.name }));
   } catch {
     /* ignore: the return then reads as a plain payment */

@@ -3,11 +3,22 @@ import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { usd, usdExact, usdBalance, money, signedMoney, monthLabel, brandName, runway } from './format';
 import { paymentStatus, topupNote, transactionRow, transactionsToCsv } from './model';
 import type { Account, Payment, Transaction } from './api';
-import { ApiError, balanceUsd, isUnconfirmed, paymentApi, toCents, type BillingAuth, type CardSummary } from './api';
+import {
+  ApiError,
+  accountLoadError,
+  balanceUsd,
+  isUnconfirmed,
+  paymentApi,
+  toCents,
+  type BillingAuth,
+  type CardSummary,
+} from './api';
 import {
   cardReturnStatus,
   cardSignature,
+  readCheckoutAmount,
   readPlanCheckout,
+  saveCheckoutAmount,
   savePlanCheckout,
   topUpProgress,
   topUpBanner,
@@ -642,5 +653,28 @@ describe('plan checkout mark', () => {
     expect(readPlanCheckout()).toBeNull();
     store.set('dc-billing:checkout-plan', '{"name":"Pro"}');
     expect(readPlanCheckout()).toBeNull();
+  });
+  it('a top-up started after a plan Checkout given up is not read as the plan’s fee, nor the other way', () => {
+    savePlanCheckout({ id: 'pro', name: 'Pro' });
+    saveCheckoutAmount(25);
+    expect(readPlanCheckout()).toBeNull();
+    expect(readCheckoutAmount()).toBe(25);
+    saveCheckoutAmount(25);
+    savePlanCheckout({ id: 'team', name: 'Team' });
+    expect(readCheckoutAmount()).toBeNull();
+    expect(readPlanCheckout()).toEqual({ id: 'team', name: 'Team' });
+  });
+});
+
+describe('accountLoadError', () => {
+  it('says what failed by its status, never the service’s text', () => {
+    const generic = 'Your billing couldn’t be loaded right now. Try again in a minute.';
+    expect(accountLoadError(new ApiError(401, 'jwt: token is expired', 'unauthorized'))).toBe(
+      'Your session has expired. Sign in again to see your billing.',
+    );
+    expect(accountLoadError(new ApiError(403, 'no', 'forbidden'))).toMatch(/Sign in again/);
+    expect(accountLoadError(new ApiError(500, 'pq: connection refused', 'internal'))).toBe(generic);
+    expect(accountLoadError(new TypeError('Failed to fetch'))).toBe(generic);
+    expect(accountLoadError('boom')).toBe(generic);
   });
 });

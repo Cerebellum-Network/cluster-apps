@@ -11,6 +11,7 @@ import { useSession } from '~/wallet/session';
 import {
   paymentApi,
   normalizeAccount,
+  accountLoadError,
   ApiError,
   type Account,
   type Payment,
@@ -130,7 +131,10 @@ interface Shared<T> {
   loadedFor: string | null;
 }
 
-function sharedLoader<T>(staleMs: number) {
+const rawError = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong.');
+
+/** `describe` turns a failed load into what the page says. */
+function sharedLoader<T>(staleMs: number, describe: (e: unknown) => string = rawError) {
   let snap: Shared<T> = { key: null, data: null, error: null, loading: false, loadedFor: null };
   let load: (() => Promise<T>) | null = null;
   let seq = 0;
@@ -151,9 +155,7 @@ function sharedLoader<T>(staleMs: number) {
         loadedAt = Date.now();
         set({ data, loading: false, loadedFor: key });
       },
-      (e: unknown) =>
-        mine === seq &&
-        set({ error: e instanceof Error ? e.message : 'Something went wrong.', loading: false, loadedFor: key }),
+      (e: unknown) => mine === seq && set({ error: describe(e), loading: false, loadedFor: key }),
     );
   };
   return {
@@ -180,7 +182,7 @@ function sharedLoader<T>(staleMs: number) {
   };
 }
 
-const profileStore = sharedLoader<Account | null>(15_000);
+const profileStore = sharedLoader<Account | null>(15_000, accountLoadError);
 const plansStore = sharedLoader<Awaited<ReturnType<PaymentApi['plans']>>>(5 * 60_000);
 
 /**
