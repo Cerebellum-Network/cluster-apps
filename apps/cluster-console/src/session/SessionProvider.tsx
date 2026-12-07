@@ -4,6 +4,7 @@ import { ApiError, ConsoleApi } from '~/api/client';
 import type { SessionInfo } from '~/api/types';
 import { config } from '~/config';
 
+import { clearDelegation } from './delegation';
 import { clearStored, loadStored, saveStored } from './storage';
 
 /**
@@ -49,6 +50,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const drop = useCallback(() => {
     tokenRef.current = null;
     clearStored();
+    clearDelegation();
     setInfo(null);
   }, []);
 

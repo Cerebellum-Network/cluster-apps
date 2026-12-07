@@ -489,6 +489,8 @@ export interface UsageByNode extends UsageAmounts {
 
 export interface UsageByBucket extends UsageAmounts {
   bucket: number;
+  /** The bucket's owner on the blockchain (hex, no 0x); null when unread, absent from an older backend. */
+  account?: string | null;
   sandboxes: number;
   last_active: string;
 }
@@ -566,6 +568,53 @@ export interface LiveNode {
 export interface LiveView {
   nodes: LiveNode[];
   unplaced: LiveSandbox[];
+  missing: SourceError[];
+  read_at: string;
+}
+
+/** GET /api/v1/customers: one bucket's sandbox use in the window (as /usage counts it). */
+export interface CustomerSandboxes {
+  sandboxes: number;
+  billed_cpu_s: number;
+  billed_ram_gib_s: number;
+}
+
+/**
+ * One bucket's inference in the window, from the gateway's meters: GPU units
+ * (one H100-second each, what DAC charges for) and tokens for token-priced
+ * models; and how close it came to its limits.
+ */
+export interface CustomerInference {
+  requests: number;
+  gpu_units: number;
+  tokens_in: number;
+  tokens_out: number;
+  /** The most requests in flight at once, all models and gateway replicas together, sampled every 30 s. */
+  peak_in_flight: number;
+  /** Requests refused with 429 at the bucket's own limit (requests at once). */
+  refused_at_limit: number;
+  /** Requests refused with 429 because the model was at its ceiling, with room left in the bucket's limit. */
+  refused_model_full: number;
+}
+
+/** One customer bucket that used the cluster's compute in the window; a service it did not use is null. */
+export interface CustomerBucket {
+  bucket: number;
+  /** The owner on the blockchain (hex, no 0x); null when unread or not on chain. */
+  account: string | null;
+  sandboxes: CustomerSandboxes | null;
+  inference: CustomerInference | null;
+  /** The last sandbox usage record; null when it ran no sandbox. */
+  last_active: string | null;
+}
+
+/** GET /api/v1/customers?hours=N. */
+export interface CustomersView {
+  hours: number;
+  since: string;
+  buckets: CustomerBucket[];
+  /** Inference the gateway metered under "other" (buckets past its series cap). */
+  unattributed: CustomerInference | null;
   missing: SourceError[];
   read_at: string;
 }

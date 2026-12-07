@@ -18,12 +18,37 @@ export interface View<T> {
  */
 export function useView<T>(path: string, params?: Params, everyMs = 30_000): View<T> {
   const { api } = useSession();
+  const key = path + JSON.stringify(params ?? {});
+  return usePoll<T>(
+    key,
+    api,
+    (signal) =>
+      api.get<T>(path, params, signal).catch((e: unknown) => {
+        if (e instanceof ApiError && e.isUnauthorized) {
+          window.dispatchEvent(new Event('cluster-console:session-expired'));
+        }
+        throw e;
+      }),
+    everyMs,
+  );
+}
+
+/**
+ * Reads `load`, and again every `everyMs` (0 = only on demand), while the tab
+ * shows. `key` names what is read: a new key drops the old data; `dep` reloads
+ * it (a new client). Keeps the last good data while a refresh runs.
+ */
+export function usePoll<T>(
+  key: string,
+  dep: unknown,
+  load: (signal: AbortSignal) => Promise<T>,
+  everyMs = 30_000,
+): View<T> {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<ApiError | Error | null>(null);
   const [loading, setLoading] = useState(true);
   const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
   const [tick, setTick] = useState(0);
-  const key = path + JSON.stringify(params ?? {});
   const keyRef = useRef(key);
 
   useEffect(() => {
@@ -33,8 +58,7 @@ export function useView<T>(path: string, params?: Params, everyMs = 30_000): Vie
     }
     const ctl = new AbortController();
     setLoading(true);
-    api
-      .get<T>(path, params, ctl.signal)
+    load(ctl.signal)
       .then((d) => {
         setData(d);
         setError(null);
@@ -42,15 +66,12 @@ export function useView<T>(path: string, params?: Params, everyMs = 30_000): Vie
       })
       .catch((e: unknown) => {
         if (ctl.signal.aborted) return;
-        if (e instanceof ApiError && e.isUnauthorized) {
-          window.dispatchEvent(new Event('cluster-console:session-expired'));
-        }
         setError(e instanceof Error ? e : new Error(String(e)));
       })
       .finally(() => !ctl.signal.aborted && setLoading(false));
     return () => ctl.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [api, key, tick]);
+  }, [dep, key, tick]);
 
   useEffect(() => {
     if (!everyMs) return;

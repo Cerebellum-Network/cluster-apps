@@ -17,7 +17,8 @@ import { NavLink, useSearchParams } from 'react-router-dom';
 import { QuickstartDialog } from './Quickstart';
 
 import { useModels } from '~/inference/useInference';
-import { useBalance } from '~/billing/useBilling';
+import { useBalance, usePlans, useProfile } from '~/billing/useBilling';
+import { planLine, startNotice } from '~/billing/plans';
 import { usd } from '~/billing/format';
 import { PageHeader, Section, ComingSoon, Pill } from '~/components';
 import { color, text } from '~/theme/tokens';
@@ -70,6 +71,9 @@ function PriceCell({ card }: { card: ModelCard }) {
 const Models = () => {
   const { cards, loading, error, reload } = useModels();
   const balance = useBalance();
+  const profile = useProfile();
+  const plans = usePlans();
+  const line = planLine(profile.data?.plan, plans.data);
   // Get started opens as a dialog here; `?quickstart=1` deep-links to it.
   const [searchParams, setSearchParams] = useSearchParams();
   const quickstartOpen = searchParams.get('quickstart') === '1';
@@ -141,17 +145,16 @@ const Models = () => {
           borderRadius="12px"
           sx={{ backgroundColor: color.primaryTint, border: `1px solid ${color.border}` }}
         >
-          <Typography variant="body2">
-            Add a card or CERE to start: you get $10 to try, then pay only for what you use.
-          </Typography>
+          <Typography variant="body2">{startNotice(plans.trials, !!profile.data?.card)}</Typography>
           <Button component={NavLink} to="/billing?add=1" sx={{ flexShrink: 0 }}>
             Add funds
           </Button>
         </Stack>
       )}
 
-      {/* Plan line (informational; paid plans attach later — #191 review: no
-          hardcoded "Free"/"Pro", no dead "See plans" link). */}
+      {/* Plan line (mockup boards 1 and 3): the account's plan and its limit,
+          the next plan up, and "See plans" (Change plan on Billing). Read from
+          the account and the catalogue; nothing shows until both are known. */}
       <Stack
         direction="row"
         alignItems="center"
@@ -160,8 +163,26 @@ const Models = () => {
         marginBottom="20px"
         padding="0 22px"
       >
-        <Typography sx={text.secondary}>Up to 8 requests at once across all models.</Typography>
-        <ComingSoon label="Higher limits coming soon" />
+        {line ? (
+          <>
+            <Typography sx={text.secondary}>{[line.now, line.next].filter(Boolean).join(' ')}</Typography>
+            <Button
+              component={NavLink}
+              to="/billing?plan=1"
+              variant="outlined"
+              color="secondary"
+              size="small"
+              sx={{ flexShrink: 0 }}
+            >
+              See plans
+            </Button>
+          </>
+        ) : (
+          <>
+            <Typography sx={text.secondary}>Up to 8 requests at once across all models.</Typography>
+            <ComingSoon label="Higher limits coming soon" />
+          </>
+        )}
       </Stack>
 
       {notice && (

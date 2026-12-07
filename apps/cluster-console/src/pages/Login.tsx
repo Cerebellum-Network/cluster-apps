@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { Box, Logo, Stack, Typography } from '@cluster-apps/ui';
 import { Button, CircularProgress } from '@mui/material';
@@ -87,6 +88,11 @@ function SignIn() {
               >
                 {s.resumed ? `Continue as ${shortKey(s.resumed)}` : 'Sign in with SSCP wallet'}
               </Button>
+              {!s.resumed && (
+                <Button variant="outlined" size="large" fullWidth onClick={s.create} disabled={s.busy || s.restoring}>
+                  Create a new wallet
+                </Button>
+              )}
               {s.resumed && !s.busy && (
                 <Button variant="text" color="secondary" size="small" onClick={s.useAnother}>
                   Use another wallet
@@ -104,6 +110,7 @@ function SignIn() {
             {s.error}
           </Typography>
         )}
+        {s.deniedKey && <DeniedKey publicKey={s.deniedKey} />}
 
         <Typography
           sx={{ ...text.caption, color: color.textTertiary, marginTop: 3, paddingTop: 2, borderTop: hairline }}
@@ -113,5 +120,36 @@ function SignIn() {
         </Typography>
       </Box>
     </Stack>
+  );
+}
+
+/**
+ * A refused wallet's full public key, so the person can send it to the cluster
+ * manager and be granted access. Nowhere else in the console shows it before
+ * sign-in succeeds.
+ */
+function DeniedKey({ publicKey }: { publicKey: string }) {
+  const [copied, setCopied] = useState(false);
+  const copy = () => {
+    navigator.clipboard
+      .writeText(publicKey)
+      .then(() => setCopied(true))
+      .catch(() => setCopied(false));
+  };
+  return (
+    <Box sx={{ marginTop: 2, padding: '12px 14px', border: hairline, borderRadius: '10px' }}>
+      <Typography sx={{ ...text.secondary, fontSize: 13 }}>
+        To get access, send this public key to the cluster manager.
+      </Typography>
+      <Typography
+        component="code"
+        sx={{ display: 'block', marginTop: 1, fontFamily: 'monospace', fontSize: 13, overflowWrap: 'anywhere' }}
+      >
+        {publicKey}
+      </Typography>
+      <Button variant="outlined" size="small" onClick={copy} sx={{ marginTop: 1.25 }}>
+        {copied ? 'Copied' : 'Copy key'}
+      </Button>
+    </Box>
   );
 }
