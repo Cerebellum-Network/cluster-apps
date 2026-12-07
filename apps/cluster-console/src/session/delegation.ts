@@ -25,12 +25,31 @@ export function loadDelegation(account: string | null | undefined, now: number =
   }
 }
 
+const listeners = new Set<() => void>();
+const changed = () => listeners.forEach((l) => l());
+
+/** Calls `l` when a delegation is saved or cleared (the token arrives after sign-in; a 401 drops it). */
+export function subscribeDelegation(l: () => void): () => void {
+  listeners.add(l);
+  return () => listeners.delete(l);
+}
+
+/** The stored delegation as it is now; a new value when it changes. */
+export function delegationSnapshot(): string | null {
+  try {
+    return window.sessionStorage.getItem(KEY);
+  } catch {
+    return null;
+  }
+}
+
 export function saveDelegation(d: Delegation) {
   try {
     window.sessionStorage.setItem(KEY, JSON.stringify(d));
   } catch {
     // Storage blocked: the emails last until reload.
   }
+  changed();
 }
 
 export function clearDelegation() {
@@ -39,4 +58,5 @@ export function clearDelegation() {
   } catch {
     // Nothing to clear.
   }
+  changed();
 }

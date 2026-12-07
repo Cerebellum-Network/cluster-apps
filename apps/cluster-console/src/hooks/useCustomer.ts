@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import {
+  explain,
+  isUnauthorized,
   listTransactions,
   readCustomer,
   readLimits,
@@ -10,20 +12,20 @@ import {
   type TransactionsPage,
 } from '~/api/customer';
 import { config } from '~/config';
-import { loadDelegation } from '~/session/delegation';
-import { useSession } from '~/session/SessionProvider';
+import { clearDelegation } from '~/session/delegation';
 
 import type { AccountsState } from './useAccounts';
+import { useDelegation } from './useDelegation';
+import { cursorsFor, readFor, retryable, type Paging } from './transactionsPaging';
 
 /** How to call the Payment Service as the manager, or why it cannot be. */
 export function usePayment(): { call: { baseUrl: string; token: string } | null; state: 'off' | 'no-token' | 'ok' } {
-  const { info } = useSession();
+  const d = useDelegation();
   return useMemo(() => {
     if (!config.paymentUrl) return { call: null, state: 'off' as const };
-    const d = loadDelegation(info?.account);
     if (!d) return { call: null, state: 'no-token' as const };
     return { call: { baseUrl: config.paymentUrl, token: d.token }, state: 'ok' as const };
-  }, [info?.account]);
+  }, [d]);
 }
 
 export interface Customer {
@@ -74,13 +76,15 @@ export function useCustomer(key: string | null): Customer {
           setLimitsError(null);
         } catch (e) {
           if (ctl.signal.aborted) return;
+          if (isUnauthorized(e)) return clearDelegation();
           setLimits(null);
-          setLimitsError(e instanceof Error ? e : new Error(String(e)));
+          setLimitsError(explain(e));
         }
       })
       .catch((e: unknown) => {
         if (ctl.signal.aborted) return;
-        setError(e instanceof Error ? e : new Error(String(e)));
+        if (isUnauthorized(e)) return clearDelegation();
+        setError(explain(e));
         setState('error');
       });
     return () => ctl.abort();
@@ -107,16 +111,18 @@ export interface Transactions {
   prev: (() => void) | null;
 }
 
-/** A customer's transactions, a page at a time; a new filter starts from the newest. */
+/** A customer's transactions, a page at a time; a new filter or customer starts from the newest. */
 export function useTransactions(key: string | null, type: 'topup' | 'charge' | null): Transactions {
   const pay = usePayment();
-  // The cursors of the pages read so far; the first page has none.
-  const [cursors, setCursors] = useState<(string | null)[]>([null]);
-  const [page, setPage] = useState<TransactionsPage | null>(null);
+  const scope = `${key ?? ''}|${type ?? ''}`;
+  const [paging, setPaging] = useState<Paging>({ scope, cursors: [null] });
+  const [read, setRead] = useState<{ scope: string; value: TransactionsPage } | null>(null);
   const [state, setState] = useState<AccountsState>('loading');
   const [error, setError] = useState<Error | null>(null);
-  useEffect(() => setCursors([null]), [key, type]);
+  const cursors = cursorsFor(paging, scope);
   const cursor = cursors[cursors.length - 1];
+  // Another customer's or type's page, or one after a failed read, is not shown.
+  const page = readFor(read, scope);
 
   useEffect(() => {
     if (pay.state !== 'ok' || !pay.call) return setState(pay.state);
@@ -125,17 +131,19 @@ export function useTransactions(key: string | null, type: 'topup' | 'charge' | n
     setState('loading');
     listTransactions({ ...pay.call, signal: ctl.signal }, key, { type: type ?? undefined, cursor })
       .then((p) => {
-        setPage(p);
+        setRead({ scope, value: p });
         setError(null);
         setState('ok');
       })
       .catch((e: unknown) => {
         if (ctl.signal.aborted) return;
-        setError(e instanceof Error ? e : new Error(String(e)));
+        if (isUnauthorized(e)) return clearDelegation();
+        setRead(null);
+        setError(explain(e));
         setState('error');
       });
     return () => ctl.abort();
-  }, [pay, key, type, cursor]);
+  }, [pay, key, type, scope, cursor]);
 
   const nextCursor = page?.next_cursor ?? null;
   return {
@@ -143,8 +151,8 @@ export function useTransactions(key: string | null, type: 'topup' | 'charge' | n
     state,
     error,
     index: cursors.length - 1,
-    next: nextCursor && state === 'ok' ? () => setCursors((cs) => [...cs, nextCursor]) : null,
-    prev: cursors.length > 1 ? () => setCursors((cs) => cs.slice(0, -1)) : null,
+    next: nextCursor && state === 'ok' ? () => setPaging({ scope, cursors: [...cursors, nextCursor] }) : null,
+    prev: cursors.length > 1 ? () => setPaging({ scope, cursors: cursors.slice(0, -1) }) : null,
   };
 }
 
@@ -156,16 +164,19 @@ const DEPOSIT_READS_AT_ONCE = 5;
 /**
  * The deposits of `keys` (the registered accounts on the page shown), read
  * one account at a time, a few at once, and kept while the page changes.
+ * `refresh` forgets them all; one that failed to read is read again the next
+ * time its page is shown.
  */
-export function useDeposits(keys: string[]): Map<string, Deposit> {
+export function useDeposits(keys: string[]): { deposits: Map<string, Deposit>; refresh: () => void } {
   const pay = usePayment();
   const [deposits, setDeposits] = useState<Map<string, Deposit>>(new Map());
+  const [tick, setTick] = useState(0);
   const joined = keys.join(',');
 
   useEffect(() => {
     if (pay.state !== 'ok' || !pay.call || !joined) return;
     const call = pay.call;
-    const todo = joined.split(',').filter((k) => !deposits.has(k));
+    const todo = joined.split(',').filter((k) => retryable(deposits.get(k)));
     if (!todo.length) return;
     const ctl = new AbortController();
     let i = 0;
@@ -178,7 +189,8 @@ export function useDeposits(keys: string[]): Map<string, Deposit> {
           d = { balance: a?.balance ?? null };
         } catch (e) {
           if (ctl.signal.aborted) return;
-          d = { error: e instanceof Error ? e : new Error(String(e)) };
+          if (isUnauthorized(e)) return clearDelegation();
+          d = { error: explain(e) };
         }
         setDeposits((m) => new Map(m).set(k, d));
       }
@@ -187,7 +199,11 @@ export function useDeposits(keys: string[]): Map<string, Deposit> {
     return () => ctl.abort();
     // `deposits` is read only to skip what is known; a new read must not restart the loop.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pay, joined]);
+  }, [pay, joined, tick]);
 
-  return deposits;
+  const refresh = useCallback(() => {
+    setDeposits(new Map());
+    setTick((t) => t + 1);
+  }, []);
+  return { deposits, refresh };
 }

@@ -1,7 +1,16 @@
 import { describe, expect, it } from 'vitest';
 
 import { PaymentError } from './accounts';
-import { assignPlan, clearLimits, listPlans, listTransactions, putLimits, readCustomer } from './customer';
+import {
+  assignPlan,
+  clearLimits,
+  explain,
+  isUnauthorized,
+  listPlans,
+  listTransactions,
+  putLimits,
+  readCustomer,
+} from './customer';
 
 interface Seen {
   url: string;
@@ -40,6 +49,22 @@ describe('the Payment Service for one customer', () => {
     await expect(readCustomer(fake(403, { error: { code: 'not_allowed', message: 'no' } }).c, KEY)).rejects.toEqual(
       new PaymentError(403, 'not_allowed', 'no'),
     );
+  });
+
+  it('throws a 404 that is not `not_registered`: a wrong URL is not an unregistered customer', async () => {
+    await expect(readCustomer(fake(404, { error: { code: 'not_found', message: 'no route' } }).c, KEY)).rejects.toEqual(
+      new PaymentError(404, 'not_found', 'no route'),
+    );
+    await expect(readCustomer(fake(404, null).c, KEY)).rejects.toMatchObject({ status: 404, code: 'http_404' });
+  });
+
+  it('explains a 401 and a 403', () => {
+    expect(isUnauthorized(new PaymentError(401, 'unauthorized', 'x'))).toBe(true);
+    expect(isUnauthorized(new PaymentError(403, 'not_allowed', 'x'))).toBe(false);
+    expect(explain(new PaymentError(403, 'not_allowed', 'x')).message).toBe(
+      'This wallet is not the cluster’s manager on the blockchain.',
+    );
+    expect(explain(new PaymentError(500, 'boom', 'down')).message).toBe('down');
   });
 
   it('sets and clears the account’s own limits with an idempotency key', async () => {

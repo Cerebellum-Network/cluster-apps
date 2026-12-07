@@ -1,6 +1,6 @@
 import { Box, Stack, Typography } from '@cluster-apps/ui';
 import { Download, Search } from '@mui/icons-material';
-import { Button, InputAdornment, MenuItem, TextField, ToggleButton, ToggleButtonGroup } from '@mui/material';
+import { Alert, Button, InputAdornment, MenuItem, TextField, ToggleButton, ToggleButtonGroup } from '@mui/material';
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
@@ -75,8 +75,9 @@ export function Customers() {
         acc.state === 'ok' ? acc.accounts : null,
         reg.state === 'ok' ? reg.items : null,
         prices,
+        acc.covered,
       ),
-    [buckets, acc.state, acc.accounts, reg.state, reg.items, prices],
+    [buckets, acc.state, acc.accounts, acc.covered, reg.state, reg.items, prices],
   );
 
   const [q, setQ] = useState('');
@@ -95,7 +96,9 @@ export function Customers() {
   );
   const pg = pageOf(shown, page, PAGE_SIZE);
   const navigate = useNavigate();
-  const deposits = useDeposits(useMemo(() => pg.rows.flatMap((r) => (r.registered ? [r.key] : [])), [pg.rows]));
+  const { deposits, refresh: refreshDeposits } = useDeposits(
+    useMemo(() => pg.rows.flatMap((r) => (r.registered ? [r.key] : [])), [pg.rows]),
+  );
   const sortBy = (key: SortKey) => ({
     active: sort.key === key,
     dir: sort.dir,
@@ -122,7 +125,10 @@ export function Customers() {
         title="Customers"
         subtitle="Who uses the cluster’s compute, and how much, across its services."
         updatedAt={v.updatedAt}
-        onRefresh={v.refresh}
+        onRefresh={() => {
+          v.refresh();
+          refreshDeposits();
+        }}
         refreshing={v.loading}
         actions={
           <ToggleButtonGroup
@@ -141,8 +147,14 @@ export function Customers() {
       {!d && !v.error && <Loading />}
       {d && (
         <Stack spacing={2}>
-          {d.missing.length > 0 && (
-            <CouldNotRead error={d.missing[0]} what={`${plural(d.missing.length, 'source')} of this page`} />
+          {d.missing.map((m) => (
+            <CouldNotRead key={`${m.source}:${m.detail}`} error={m} what="part of this page" />
+          ))}
+          {d.missing.length > 0 && all.some((r) => r.account === null) && (
+            <Alert severity="warning">
+              Some buckets are listed as “Bucket N”: their owners could not be read, so one customer may show as several
+              rows.
+            </Alert>
           )}
           <Figures columns={4}>
             <Figure
@@ -191,7 +203,9 @@ export function Customers() {
               onOpen={(r) => navigate(`/customers/${encodeURIComponent(r.key)}${hours === 168 ? '?hours=168' : ''}`)}
               empty={
                 all.length === 0
-                  ? 'No customer used the cluster’s compute in this period.'
+                  ? d.missing.length > 0
+                    ? 'Usage could not be read.'
+                    : 'No customer used the cluster’s compute in this period.'
                   : 'No customer matches the search and filters.'
               }
               columns={[

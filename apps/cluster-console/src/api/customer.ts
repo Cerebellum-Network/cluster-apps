@@ -143,12 +143,26 @@ async function request<T>(
   return body as T;
 }
 
+/** The service's answer for an account it does not know: 404 with this code. Any other 404 is a wrong URL or a service without the route. */
+export const isNotRegistered = (e: unknown): boolean =>
+  e instanceof PaymentError && e.status === 404 && e.code === 'not_registered';
+
+/** The token is not accepted any more (expired, or revoked): ask the wallet again. */
+export const isUnauthorized = (e: unknown): boolean => e instanceof PaymentError && e.status === 401;
+
+/** An error as the person reads it: the manager's wallet is not the cluster's manager on the blockchain. */
+export function explain(e: unknown): Error {
+  if (e instanceof PaymentError && e.status === 403 && e.code === 'not_allowed')
+    return new Error('This wallet is not the cluster’s manager on the blockchain.');
+  return e instanceof Error ? e : new Error(String(e));
+}
+
 /** One customer; null when the account is not registered. */
 export async function readCustomer(c: Call, account: string): Promise<CustomerAccount | null> {
   try {
     return await request<CustomerAccount>(c, 'GET', path(account));
   } catch (e) {
-    if (e instanceof PaymentError && e.status === 404) return null;
+    if (isNotRegistered(e)) return null;
     throw e;
   }
 }

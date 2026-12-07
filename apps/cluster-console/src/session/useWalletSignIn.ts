@@ -39,7 +39,7 @@ async function delegate(cw: ConnectedWallet, account: string) {
     const d = await cw.requestDelegation({ capabilities: ['ddc-read'], appId: config.appId, ttl: DELEGATION_TTL });
     saveDelegation({ token: d.token, account, expiresAt: d.expiresAt });
   } catch {
-    // No token: the console works, Customers shows keys and says why.
+    // No token: the console works; Customers shows keys and says "no token".
   }
 }
 
@@ -67,8 +67,9 @@ export function useWalletSignIn() {
       try {
         const s = await signIn(session.api, account, cw.signer, () => setPhase('checking'));
         pending.current = null;
-        await delegate(cw, account);
+        // In, first; the Payment Service token follows and never holds sign-in up.
         session.adopt(s);
+        void delegate(cw, account);
       } catch (e) {
         if (needsClick(e)) {
           setPhase('needs-click');

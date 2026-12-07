@@ -7,11 +7,14 @@ import { usd } from '../format';
 
 import {
   buildCustomers,
+  CSV_BOM,
   customersCsv,
+  decodeKey,
   matches,
   nextSort,
   ownerKeys,
   pageOf,
+  searchMatches,
   sortCustomers,
   spendOf,
   type CustomerFilter,
@@ -140,7 +143,9 @@ describe('buildCustomers', () => {
       [A, acct(A, 'ann@example.test', 'Ann')],
       [B, acct(B, null, 'Bob')],
     ]);
-    const by = Object.fromEntries(buildCustomers(buckets, accounts, null, PRICES).map((r) => [r.key, r]));
+    const by = Object.fromEntries(
+      buildCustomers(buckets, accounts, null, PRICES, new Set([A, B, C])).map((r) => [r.key, r]),
+    );
     expect(by[A]).toMatchObject({ label: 'ann@example.test', detail: 'Ann', unregistered: false });
     expect(by[B]).toMatchObject({ label: 'Bob', detail: 'bbbbbb…bbbb', unregistered: false });
     expect(by[C]).toMatchObject({ label: 'cccccc…cccc', detail: null, unregistered: true });
@@ -229,7 +234,9 @@ describe('customersCsv', () => {
       null,
       PRICES,
     );
-    const lines = customersCsv(rows).trimEnd().split('\r\n');
+    const csv = customersCsv(rows);
+    expect(csv.startsWith(CSV_BOM)).toBe(true);
+    const lines = csv.slice(CSV_BOM.length).trimEnd().split('\r\n');
     expect(lines).toHaveLength(3);
     expect(lines[0].split(',')).toHaveLength(21);
     expect(lines[0].startsWith('customer,email,name,account,registered,plan,buckets,spend_usd')).toBe(true);
@@ -238,6 +245,95 @@ describe('customersCsv', () => {
       `ann@example.test,ann@example.test,"'=Ann, ""the"" one",0x${A},yes,free,1 2,77.1,1.5,75.6,10,1000,100,1.5,6,3,1,1,2,0.5,2026-12-03T10:00:00Z`,
     );
     expect(lines[2]).toBe('Bucket 4,,,,,,4,37.8,0,37.8,,,,,,,,1,1,0.25,2026-12-03T10:00:00Z');
+  });
+});
+
+describe('customersCsv defusing and tiny spend', () => {
+  const body = (rows: ReturnType<typeof buildCustomers>) => customersCsv(rows).slice(CSV_BOM.length).split('\r\n')[1];
+
+  it('defuses a leading tab or CR as well as = + - @', () => {
+    for (const bad of ['\tcmd', '\rcmd', '=1+1', '+1', '-1', '@sum']) {
+      const rows = buildCustomers([], null, [acct(D, null, bad)], PRICES);
+      expect(body(rows)).toContain(bad.startsWith('\r') ? `"'${bad}"` : `'${bad}`);
+    }
+  });
+
+  it('does not export a tiny spend as 0', () => {
+    const p = unitPrices({
+      cluster_id: 'c',
+      read_at: '',
+      cpu_usd_per_unit: '0',
+      ram_usd_per_unit: '0',
+      gpu_usd_per_unit: '0.0000001',
+    });
+    const rows = buildCustomers([inf(1, A, 1)], null, null, p);
+    expect(body(rows).split(',')[7]).toBe('0.0000001');
+  });
+});
+
+describe('unregistered', () => {
+  const bs = [sbx(1, A, 1), sbx(2, C, 1)];
+  const reg = (covered: string[]) =>
+    Object.fromEntries(
+      buildCustomers(bs, new Map([[A, acct(A, 'a@x.test', null)]]), null, PRICES, new Set(covered)).map((r) => [
+        r.key,
+        r.unregistered,
+      ]),
+    );
+
+  it('needs an answer covering that key', () => {
+    expect(reg([A, C])).toEqual({ [A]: false, [C]: true });
+  });
+
+  it('leaves an owner the answer was not asked about (a new one on a poll) unmarked', () => {
+    expect(reg([A])).toEqual({ [A]: false, [C]: false });
+    expect(reg([])).toEqual({ [A]: false, [C]: false });
+  });
+
+  it('is not decided by the capped list of registered accounts alone', () => {
+    const rows = buildCustomers(bs, null, [acct(A, null, null)], PRICES, new Set([C]));
+    expect(rows.find((r) => r.key === C)?.unregistered).toBe(false);
+  });
+});
+
+describe('searchMatches', () => {
+  const rows = buildCustomers(
+    [sbx(12, A, 1), sbx(7, B, 1), sbx(1234, C, 1)],
+    new Map([
+      [A, acct(A, 'ann@example.test', 'Ann')],
+      [B, acct(B, 'bob@example.test', 'Bob')],
+    ]),
+    null,
+    PRICES,
+  );
+  const hits = (q: string) => rows.filter((r) => searchMatches(r, q)).map((r) => r.key);
+
+  it('matches all digits to a bucket id exactly, never to a stretch of a key or id', () => {
+    expect(hits('12')).toEqual([A]);
+    expect(hits('1')).toEqual([]);
+    expect(hits('1234')).toEqual([C]);
+  });
+
+  it('matches hex, with or without 0x, to the start of a key', () => {
+    expect(hits('aaaa')).toEqual([A]);
+    expect(hits('0xBBB')).toEqual([B]);
+    expect(hits(`0x${C}`)).toEqual([C]);
+    expect(hits('abab')).toEqual([]);
+    expect(hits('0x')).toEqual([]);
+  });
+
+  it('keeps substrings of email, name and plan', () => {
+    expect(hits('example')).toEqual([A, B]);
+    expect(hits('ann')).toEqual([A]);
+    expect(hits('FREE')).toEqual([A, B]);
+    expect(hits('')).toEqual([A, B, C]);
+  });
+});
+
+describe('decodeKey', () => {
+  it('decodes, and keeps what it cannot', () => {
+    expect(decodeKey('bucket%3A4')).toBe('bucket:4');
+    expect(decodeKey('100%')).toBe('100%');
   });
 });
 

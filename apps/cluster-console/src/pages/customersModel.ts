@@ -87,18 +87,21 @@ function names(owner: string | null, a: AdminAccount | undefined, bucket: number
  * Every customer: the buckets grouped by owner, and every registered account
  * that used nothing in the period. `accounts` is the Payment Service's answer
  * for the owners and `registered` its account list; null when it was not read
- * (no delegation, not configured, or failed).
+ * (no delegation, not configured, or failed). `covered` is the owner keys that
+ * answer was asked about: an owner is called unregistered only when it is in
+ * there and in neither (a new owner on a poll waits for its read; the list is
+ * capped, so its silence says nothing).
  */
 export function buildCustomers(
   buckets: CustomerBucket[],
   accounts: Map<string, AdminAccount> | null,
   registered: AdminAccount[] | null,
   prices: UnitPrices | null,
+  covered: ReadonlySet<string> | null = null,
 ): CustomerRow[] {
   const known = new Map<string, AdminAccount>();
   for (const a of registered ?? []) known.set(norm(a.account), a);
   for (const [k, a] of accounts ?? []) known.set(norm(k), a);
-  const read = accounts !== null || registered !== null;
 
   const rows = new Map<string, CustomerRow>();
   for (const b of buckets) {
@@ -112,7 +115,7 @@ export function buildCustomers(
         account: owner,
         ...names(owner, a, b.bucket),
         registered: a ?? null,
-        unregistered: !!owner && read && !a,
+        unregistered: !!owner && !a && accounts !== null && !!covered?.has(owner),
         buckets: [],
         inference: null,
         sandboxes: null,
@@ -230,31 +233,39 @@ export function sortCustomers(rows: CustomerRow[], sort: Sort): CustomerRow[] {
 export type Activity = 'all' | 'active' | 'idle';
 
 export interface CustomerFilter {
-  /** Email, name, account key (with or without 0x), bucket id or plan; case ignored. */
+  /** See `searchMatches`: email, name or plan, an account key's start, or a bucket id. */
   q: string;
   activity: Activity;
   /** Only customers that used this service; null for any. */
   service: Service | null;
 }
 
+const DIGITS = /^\d+$/;
+const HEX = /^[0-9a-f]+$/;
+
+/**
+ * Whether a customer matches a search, case ignored:
+ *  - all digits: a bucket id, exactly (not a stretch of someone's key);
+ *  - hex, with or without 0x: the start of the account key;
+ *  - and always: a substring of the email, name or plan.
+ */
+export function searchMatches(r: CustomerRow, search: string): boolean {
+  const q = search.trim().toLowerCase();
+  if (!q) return true;
+  if (DIGITS.test(q)) {
+    if (r.buckets.some((b) => `${b.bucket}` === q)) return true;
+  } else {
+    const hex = q.replace(/^0x/, '');
+    if (hex && HEX.test(hex) && r.account?.startsWith(hex)) return true;
+  }
+  return [r.registered?.email, r.registered?.name, r.registered?.plan].some((t) => t?.toLowerCase().includes(q));
+}
+
 export function matches(r: CustomerRow, f: CustomerFilter): boolean {
   if (f.activity === 'active' && !isActive(r)) return false;
   if (f.activity === 'idle' && isActive(r)) return false;
   if (f.service && r[f.service] === null) return false;
-  const q = f.q.trim().toLowerCase();
-  if (!q) return true;
-  const hay = [
-    r.label,
-    r.detail ?? '',
-    r.registered?.email ?? '',
-    r.registered?.name ?? '',
-    r.registered?.plan ?? '',
-    r.account ?? '',
-    ...r.buckets.map((b) => `${b.bucket}`),
-  ]
-    .join('\n')
-    .toLowerCase();
-  return hay.includes(q.replace(/^0x/, ''));
+  return searchMatches(r, f.q);
 }
 
 export interface Page<T> {
@@ -291,12 +302,21 @@ export const ownerKeys = (buckets: CustomerBucket[]): string[] =>
 function csvField(v: string | number | null | undefined): string {
   if (v === null || v === undefined) return '';
   let s = typeof v === 'number' ? (Number.isFinite(v) ? `${v}` : '') : v;
-  // A spreadsheet runs a cell that starts with = + - @ as a formula.
-  if (typeof v === 'string' && /^[=+\-@]/.test(s)) s = `'${s}`;
+  // A spreadsheet runs a cell that starts with = + - @ as a formula, and a leading tab or CR can hide one.
+  if (typeof v === 'string' && /^[=+\-@\t\r]/.test(s)) s = `'${s}`;
   return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
 const round = (n: number, places: number) => Math.round(n * 10 ** places) / 10 ** places;
+
+/** Dollars to 12 places with no trailing zeros, so a tiny spend is not exported as 0. */
+const dollars = (n: number): string => {
+  const t = n.toFixed(12);
+  return t.includes('.') ? t.replace(/\.?0+$/, '') : t;
+};
+
+/** Marks the file UTF-8 for Excel, which would read accented names as Windows-1252. */
+export const CSV_BOM = '\uFEFF';
 
 /**
  * The customers as CSV, in the order given (the search, filters and sort
@@ -339,9 +359,9 @@ export function customersCsv(rows: CustomerRow[]): string {
       r.registered ? 'yes' : r.unregistered ? 'no' : null,
       r.registered?.plan,
       [...new Set(r.buckets.map((b) => b.bucket))].join(' '),
-      r.spend ? round(r.spend.total, 6) : null,
-      r.spend ? round(r.spend.inference, 6) : null,
-      r.spend ? round(r.spend.sandboxes, 6) : null,
+      r.spend ? dollars(r.spend.total) : null,
+      r.spend ? dollars(r.spend.inference) : null,
+      r.spend ? dollars(r.spend.sandboxes) : null,
       i ? round(i.requests, 0) : null,
       i ? round(i.tokensIn, 0) : null,
       i ? round(i.tokensOut, 0) : null,
@@ -357,5 +377,14 @@ export function customersCsv(rows: CustomerRow[]): string {
       .map(csvField)
       .join(',');
   });
-  return [head.join(','), ...lines].join('\r\n') + '\r\n';
+  return CSV_BOM + [head.join(','), ...lines].join('\r\n') + '\r\n';
+}
+
+/** A key from the URL, decoded; one with a malformed % is used as it is. */
+export function decodeKey(raw: string): string {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
 }
