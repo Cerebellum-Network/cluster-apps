@@ -52,8 +52,18 @@ describe('planRows', () => {
   it('states the trial credits on a free plan', () => {
     expect(planRows(free, { signup_cents: 0, card_cents: 1000 })[0]).toEqual({
       label: 'Included use',
-      value: '$10 to try',
+      value: '$10 once',
     });
+  });
+  it('states a signup credit alone once', () => {
+    expect(planRows(free, { signup_cents: 500, card_cents: 0 })[0].value).toBe('$5 once');
+  });
+  it('states the signup credit and the total with a card, using full_cents', () => {
+    const value = (t: { signup_cents: number; card_cents: number; full_cents?: number }) => planRows(free, t)[0].value;
+    expect(value({ signup_cents: 500, card_cents: 2000, full_cents: 2200 })).toBe('$5 to start, $22 with a card');
+  });
+  it('adds signup and card when full_cents is absent', () => {
+    expect(planRows(free, { signup_cents: 500, card_cents: 2000 })[0].value).toBe('$5 to start, $25 with a card');
   });
 });
 

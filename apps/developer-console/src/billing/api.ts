@@ -319,15 +319,21 @@ export function paymentApi(auth: BillingAuth | null, base = config.paymentUrl) {
     /** The account, or null when it is not registered yet. */
     account,
     /** Registers the account (an upsert: safe to repeat) and records the terms version shown. */
-    register: (a: string, termsVersion: string, email?: string | null) =>
-      call<Account>(
+    register: (a: string, termsVersion: string, email?: string | null, turnstileToken?: string | null) => {
+      const init = json({ terms_version: termsVersion, ...(email ? { email } : {}) }, newIdempotencyKey());
+      return call<Account>(
         `${acct(a)}/register`,
         {
           method: 'POST',
-          ...json({ terms_version: termsVersion, ...(email ? { email } : {}) }, newIdempotencyKey()),
+          ...init,
+          headers: {
+            ...(init.headers as Record<string, string>),
+            ...(turnstileToken ? { 'X-Turnstile-Token': turnstileToken } : {}),
+          },
         },
         auth,
-      ),
+      );
+    },
     /**
      * The active on-chain deposit in USD, or null for an account not registered
      * yet. A registered account whose balance the service could not read is an

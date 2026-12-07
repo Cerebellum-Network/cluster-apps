@@ -58,6 +58,8 @@ export function customBlurb(cluster: string): string {
 export interface Trials {
   signup_cents: number;
   card_cents: number;
+  /** What a new account can have in all, once it has added a card (absent before payment-service reports it). */
+  full_cents?: number;
 }
 
 /**

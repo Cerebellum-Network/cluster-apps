@@ -20,6 +20,11 @@
  */
 const env = import.meta.env;
 
+const runtimeSiteKey = (): string =>
+  (typeof window !== 'undefined' &&
+    (window as { __RUNTIME_CONFIG__?: { turnstileSiteKey?: string } }).__RUNTIME_CONFIG__?.turnstileSiteKey) ||
+  '';
+
 type BillingRuntime = {
   paymentUrl?: string;
   termsVersion?: string;
@@ -48,6 +53,8 @@ export const billingConfig = {
   paymentUrl: pick('paymentUrl', env.VITE_PAYMENT_URL),
   /** Recorded on registration; without it the console cannot register an account. */
   termsVersion: pick('termsVersion', env.VITE_TERMS_VERSION),
+  /** Cloudflare Turnstile site key (runtime config.js `turnstileSiteKey`); empty = no challenge. */
+  turnstileSiteKey: runtimeSiteKey().trim(),
 };
 
 /** Whether the endpoints and the terms version are configured (always true under `npm run dev`). */

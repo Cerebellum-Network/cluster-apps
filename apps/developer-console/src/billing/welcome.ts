@@ -39,9 +39,13 @@ export function planRows(p: Plan, trials: Trials | null, hasCard = false): PlanR
   const rows: PlanRow[] = [];
   if (p.included_cents > 0) rows.push({ label: 'Included use', value: `${feeAmount(p.included_cents)} a month` });
   else if (!isPaid(p) && !hasCard && trials) {
-    // One card, one credit; the cluster's signup credit, if it gives one, counts when it gives no card credit.
-    const cents = trials.card_cents > 0 ? trials.card_cents : trials.signup_cents;
-    if (cents > 0) rows.push({ label: 'Included use', value: `${feeAmount(cents)} to try` });
+    const { signup_cents: signup, card_cents: card } = trials;
+    if (signup > 0 && card > 0) {
+      const full = trials.full_cents ?? signup + card;
+      rows.push({ label: 'Included use', value: `${feeAmount(signup)} to start, ${feeAmount(full)} with a card` });
+    } else if (signup > 0 || card > 0) {
+      rows.push({ label: 'Included use', value: `${feeAmount(Math.max(signup, card))} once` });
+    }
   }
   const a = atOnce(p);
   if (a) {

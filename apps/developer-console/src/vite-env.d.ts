@@ -37,6 +37,8 @@ interface RuntimeConfig {
   walletOrigin?: string;
   network?: string;
   walletTransport?: 'iframe' | 'popup';
+  /** Cloudflare Turnstile site key for registration (src/billing/turnstile.ts); empty = off. */
+  turnstileSiteKey?: string;
   /** Storage slice (src/storage/storageConfig.ts). */
   storage?: {
     blockchainIndexUrl?: string;
