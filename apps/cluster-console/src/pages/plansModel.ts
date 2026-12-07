@@ -73,9 +73,24 @@ const accounts = (n: number) => `${intFmt.format(n)} ${n === 1 ? 'account' : 'ac
 /** A verb agreeing with a count: verb(1, 'keep') is 'keeps'. */
 const verb = (n: number, v: string) => (n === 1 ? (v === 'have' ? 'has' : `${v}s`) : v);
 
-/** Who a published version reaches, and when, in the words of the confirm step. */
-export function publishImpact(p: AdminPlan, applyTo: ApplyTo, now: Date): string[] {
-  const next = p.version + 1;
+/** What a new version changes for an account: what it pays, what it may use, or both. */
+export function changeKind(from: PlanTerms, to: PlanTerms): { fee: boolean; limits: boolean } {
+  const paid = new Set(['Monthly fee', 'Included use a month']);
+  const d = termsDiff(from, to);
+  return { fee: d.some((x) => paid.has(x.what)), limits: d.some((x) => !paid.has(x.what)) };
+}
+
+/**
+ * Who a published version reaches, and when, in the words of the confirm step.
+ * To all, the accounts following the plan get new limits at once (a limit is
+ * not paid for) and a new fee or included use at their next fee; a change of
+ * both publishes an interim version first (the new limits at the fee they pay
+ * now), so the new terms are the version after it.
+ */
+export function publishImpact(p: AdminPlan, applyTo: ApplyTo, now: Date, to: PlanTerms): string[] {
+  const kind = changeKind(p, to);
+  const both = applyTo === 'all' && kind.fee && kind.limits;
+  const next = p.version + (both ? 2 : 1);
   const on = dayLabel(nextPeriod(now));
   const n = holders(p);
   const following = n - p.pinned;
@@ -90,12 +105,22 @@ export function publishImpact(p: AdminPlan, applyTo: ApplyTo, now: Date): string
       `${takers} from now get version ${next}.`,
     ];
   }
+  const its = following === 1 ? 'its' : 'their';
+  const who = `${accounts(following)} on ${p.name}`;
   const out =
     following === 0
       ? [`No account follows ${p.name}'s current version.`]
-      : [
-          `${accounts(following)} on ${p.name} ${verb(following, 'keep')} version ${p.version} until ${following === 1 ? 'its' : 'their'} next fee on ${on}, then ${verb(following, 'move')} to version ${next}: its limits, fee and included use.`,
-        ];
+      : both
+        ? [
+            `${who} ${verb(following, 'get')} the new limits at once (version ${p.version + 1}, at the fee ${following === 1 ? 'it pays' : 'they pay'} now) and the new fee and included use at ${its} next fee on ${on} (version ${next}).`,
+          ]
+        : kind.fee
+          ? [
+              `${who} ${verb(following, 'keep')} version ${p.version} until ${its} next fee on ${on}, then ${verb(following, 'move')} to version ${next}: its fee and included use.`,
+            ]
+          : [
+              `${who} ${verb(following, 'move')} to version ${next} at once: only the limits change, so nothing waits for the fee.`,
+            ];
   out.push(`${takers} from now get version ${next} at once.`);
   if (p.pinned > 0) out.push(`${accounts(p.pinned)} pinned to an older version ${verb(p.pinned, 'stay')} on it.`);
   return out;
