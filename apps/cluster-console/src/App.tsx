@@ -5,6 +5,7 @@ import { developerConsoleTheme } from '@cluster-apps/developer-console/src/theme
 import { color } from '@cluster-apps/developer-console/src/theme/tokens';
 
 import { Shell } from '~/components/Shell';
+import { CustomerPage } from '~/pages/CustomerPage';
 import { Customers } from '~/pages/Customers';
 import { Delivery } from '~/pages/Delivery';
 import { Egress } from '~/pages/Egress';
@@ -13,6 +14,7 @@ import { Login } from '~/pages/Login';
 import { ModelSettings } from '~/pages/ModelSettings';
 import { Nodes } from '~/pages/Nodes';
 import { Overview } from '~/pages/Overview';
+import { Plans } from '~/pages/Plans';
 import { Revenue } from '~/pages/Revenue';
 import { SandboxList } from '~/pages/SandboxList';
 import { SandboxesService } from '~/pages/SandboxesService';
@@ -52,7 +54,9 @@ const router = createBrowserRouter([
           { index: true, element: <Overview /> },
           { path: 'nodes', element: <Nodes /> },
           { path: 'customers', element: <Customers /> },
+          { path: 'customers/:key', element: <CustomerPage /> },
           { path: 'revenue', element: <Revenue /> },
+          { path: 'plans', element: <Plans /> },
           { path: 'storage', element: <Storage /> },
           { path: 'delivery', element: <Delivery /> },
           { path: 'inference', element: <Inference /> },

@@ -34,6 +34,30 @@ export function usdBalance(v: number | string | null | undefined): string {
   return sign + '$' + Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 6 });
 }
 
+/**
+ * The one formatter for billing amounts, in dollars. Whole cents read like any
+ * amount ("$5.00"); an amount with sub-cent precision keeps up to six decimals,
+ * trailing zeros trimmed but never fewer than two ("$4.999686", "$0.000313").
+ * Below one micro-dollar a nonzero amount reads "< $0.000001".
+ */
+export function usdExact(v: number | string | null | undefined): string {
+  if (v === null || v === undefined || v === '') return '—';
+  const n = typeof v === 'string' ? Number(v) : v;
+  if (!Number.isFinite(n)) return '—';
+  const micros = Math.round(Math.abs(n) * 1e6);
+  if (micros === 0) return n === 0 ? '$0.00' : n > 0 ? '< $0.000001' : '−< $0.000001';
+  const sign = n < 0 ? '−' : '';
+  const whole = Math.floor(micros / 1e6);
+  const frac = String(micros % 1e6)
+    .padStart(6, '0')
+    .replace(/0+$/, '')
+    .padEnd(2, '0');
+  return `${sign}$${whole.toLocaleString('en-US')}.${frac}`;
+}
+
+/** Micro-dollars → dollars. */
+export const microsToUsd = (micros: number): number => micros / 1e6;
+
 /** "+$20.00" for credits, "−$0.81" for debits. */
 export function signedUsd(v: number): string {
   return v > 0 ? '+' + usd(v) : usd(v);

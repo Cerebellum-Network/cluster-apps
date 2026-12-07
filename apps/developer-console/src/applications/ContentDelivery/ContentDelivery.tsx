@@ -17,6 +17,8 @@ import { useAccount } from '~/hooks';
 import { storageConfig } from '~/storage/storageConfig';
 import { mono, text } from '~/theme/tokens';
 import { PageHeader, Section, ComingSoon } from '~/components';
+import { usePlans, useProfile } from '~/billing/useBilling';
+import { accountPlan, deliveryAllowance } from '~/billing/plans';
 
 /**
  * Content Delivery (mockup): per-bucket read access (public / private), the
@@ -40,6 +42,9 @@ const AccessCard = styled(Box, { shouldForwardProp: (p) => p !== 'selected' })<{
 );
 
 const ContentDelivery = () => {
+  const profile = useProfile();
+  const plans = usePlans();
+  const served = deliveryAllowance(accountPlan(profile.data, plans.data));
   const account = useAccount();
   const { showMessage } = useMessages();
   const [isSaving, setSaving] = useState(false);
@@ -164,11 +169,15 @@ const ContentDelivery = () => {
         )}
       </Section>
 
-      {/* Data served — needs the bills feed, so the section holds its place with a
-          Coming soon badge rather than a developer note. */}
-      <Section title="Data served" actions={<ComingSoon />}>
-        <Typography sx={text.secondary}>
-          Data served per day, against your plan’s monthly allowance, will show here once your plan is active.
+      {/* The plan's monthly delivery allowance (mockup board 8). Data served
+          against it needs a per-account delivery source; the per-day chart
+          comes with it. */}
+      <Section title="Data served" actions={<ComingSoon label="Per-day chart coming soon" />}>
+        <Typography sx={text.body}>
+          {served ??
+            (profile.loading || plans.loading
+              ? 'Loading…'
+              : 'Your plan’s allowance shows here once plans are available.')}
         </Typography>
       </Section>
     </Stack>

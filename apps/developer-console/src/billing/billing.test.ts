@@ -1,26 +1,51 @@
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 
-import { usd, usdBalance, money, signedMoney, monthLabel, brandName, runway } from './format';
+import { usd, usdExact, usdBalance, money, signedMoney, monthLabel, brandName, runway } from './format';
+import { paymentStatus, topupNote, transactionRow, transactionsToCsv } from './model';
+import type { Account, Payment, Transaction } from './api';
 import {
-  kpis,
-  services,
-  burnPerDay,
-  billSections,
-  balanceBox,
-  monthFunding,
-  paymentStatus,
-  paymentsToCsv,
-} from './model';
-import type { Bills, Rates, Payment } from './api';
-import { ApiError, isUnconfirmed, paymentApi, toCents, type BillingAuth, type CardSummary } from './api';
-import { cardReturnStatus, cardSignature } from './checkout';
+  ApiError,
+  accountLoadError,
+  balanceUsd,
+  isUnconfirmed,
+  paymentApi,
+  toCents,
+  type BillingAuth,
+  type CardSummary,
+} from './api';
+import {
+  cardReturnStatus,
+  cardSignature,
+  readCheckoutAmount,
+  readPlanCheckout,
+  saveCheckoutAmount,
+  savePlanCheckout,
+  topUpProgress,
+  topUpBanner,
+  topUpAdding,
+} from './checkout';
 import { shouldRegister } from './register';
+import { resourceState } from './resourceState';
 
 /**
  * These pin the billing port's pure layer (format + model), copied byte-for-byte
  * from the billing-console prototype. If a refactor here drifts from the
  * prototype's output, these break — the port's contract, not an exhaustive suite.
  */
+const pay = (over: Partial<Payment>): Payment => ({
+  id: 'p',
+  account: 'abc',
+  kind: 'topup_card',
+  amount_cents: 1000,
+  currency: 'usd',
+  status: 'succeeded',
+  funding_status: 'finalized',
+  checkout_url: null,
+  failure: null,
+  created_at: '2026-11-05T00:00:00Z',
+  ...over,
+});
+
 describe('format', () => {
   it('usd: cents, sub-cent 3-sig-fig, zero, negative', () => {
     expect(usd('12.5')).toBe('$12.50');
@@ -67,166 +92,6 @@ describe('format', () => {
   });
 });
 
-const emptyBills: Bills = {
-  account: 'abc',
-  as_of: '2026-11-13T00:00:00Z',
-  current_month: { month: '2026-11', month_to_date_usd: '0', forecast_usd: null, days_covered: 0, days_in_month: 30 },
-  months: [],
-  days: [],
-  rates: null,
-};
-
-const bills: Bills = {
-  account: 'abc',
-  as_of: '2026-11-13T00:00:00Z',
-  current_month: {
-    month: '2026-11',
-    month_to_date_usd: '12.00',
-    forecast_usd: '30.00',
-    days_covered: 12,
-    days_in_month: 30,
-  },
-  months: [
-    {
-      month: '2026-11',
-      status: 'estimated',
-      eras: 12,
-      lines: { compute_usd: '6', storage_usd: '3', transfer_usd: '2', put_usd: '0.5', get_usd: '0.5' },
-      usage: {
-        stored_byte_months: '0',
-        transferred_bytes: '0',
-        put_requests: '0',
-        get_requests: '0',
-        cpu_units: '0',
-        ram_units: '0',
-        gpu_units: '0',
-      },
-      total_usd: '12.00',
-    },
-    {
-      month: '2026-10',
-      status: 'settled',
-      eras: 31,
-      lines: { compute_usd: '20', storage_usd: '5', transfer_usd: '4', put_usd: '0.5', get_usd: '0.5' },
-      usage: {
-        stored_byte_months: '0',
-        transferred_bytes: '0',
-        put_requests: '0',
-        get_requests: '0',
-        cpu_units: '0',
-        ram_units: '0',
-        gpu_units: '0',
-      },
-      total_usd: '30.00',
-    },
-  ],
-  days: [],
-  rates: null,
-};
-
-describe('model', () => {
-  it('kpis on an empty account', () => {
-    const rows = kpis(emptyBills, 0);
-    expect(rows.map((r) => r.label)).toEqual(['Month to date', 'Forecast', 'Last month', 'Balance']);
-    expect(rows[0].value).toBe('$0.00');
-  });
-
-  it('kpis with usage + a prior month', () => {
-    const rows = kpis(bills, 100);
-    expect(rows[0].value).toBe('$12.00');
-    expect(rows[2].value).toBe('$30.00'); // last month total
-    expect(rows[1].value).toBe('$30.00'); // forecast
-  });
-
-  it('burnPerDay = month-to-date / days covered', () => {
-    expect(burnPerDay(bills)).toBeCloseTo(1, 6);
-  });
-
-  it('services: largest first, sums to the month', () => {
-    const s = services(bills)!;
-    expect(s.rows[0].name).toBe('Compute');
-    expect(s.rows.map((r) => r.name)).toEqual(['Compute', 'Storage', 'Data transfer', 'Requests']);
-  });
-
-  it('billSections: four sections with per-line amounts', () => {
-    const secs = billSections(bills.months[1], null); // October, settled
-    expect(secs.map((s) => s.title)).toEqual(['Compute', 'Storage', 'Data transfer', 'Requests']);
-    expect(secs[0].amount).toBe('$20.00'); // compute_usd
-    expect(secs[0].rows.map((r) => r.item)).toEqual(['GPU', 'CPU', 'RAM']);
-    expect(secs[3].rows.map((r) => r.item)).toEqual(['Writes', 'Reads']);
-  });
-
-  it('billSections: on-chain rates drive the per-unit rate column', () => {
-    const rates: Rates = {
-      cluster_id: '0x1',
-      read_at: '2026-11-13T00:00:00Z',
-      cpu_usd_per_unit: '0.000005',
-      ram_usd_per_unit: '1E-7',
-      gpu_usd_per_unit: '0.00001',
-      storage_usd_per_mib_month: '9.765625E-9',
-      transfer_usd_per_mib: '4.8828125E-9',
-      put_usd_per_request: '1E-7',
-      get_usd_per_request: '5E-8',
-    };
-    const secs = billSections(bills.months[1], rates);
-    // With a chain price, the rate reads "<price> / <unit>" rather than "—".
-    expect(secs[3].rows[0].rate).toContain('/ M'); // writes priced per million requests
-  });
-});
-
-const pay = (over: Partial<Payment>): Payment => ({
-  id: 'p',
-  account: 'abc',
-  kind: 'topup_card',
-  amount_cents: 1000,
-  currency: 'usd',
-  status: 'succeeded',
-  funding_status: 'finalized',
-  checkout_url: null,
-  failure: null,
-  created_at: '2026-11-05T00:00:00Z',
-  ...over,
-});
-
-// newest first, as the endpoint returns them
-const payments: Payment[] = [
-  pay({ id: '5', kind: 'topup_auto', amount_cents: 500, created_at: '2026-11-20T00:00:00Z' }),
-  pay({ id: '4', kind: 'credit', amount_cents: 300, created_at: '2026-11-18T00:00:00Z' }),
-  pay({
-    id: '3',
-    status: 'failed',
-    failure: 'insufficient_funds',
-    amount_cents: 9900,
-    created_at: '2026-11-10T00:00:00Z',
-  }),
-  pay({ id: '2', kind: 'plan_fee', amount_cents: 2000, created_at: '2026-11-06T00:00:00Z' }),
-  pay({ id: '1', kind: 'topup_checkout', amount_cents: 1000, created_at: '2026-11-05T00:00:00Z' }),
-  pay({ id: '0', amount_cents: 700, created_at: '2026-10-31T23:59:59Z' }),
-];
-
-describe('balanceBox / monthFunding (payments + the bill → balance box)', () => {
-  it('top-ups are the paid top-ups and credits of the month; usage is the bill', () => {
-    // 5.00 auto + 3.00 credit + 10.00 checkout; not the declined 99.00, the plan fee or October's 7.00
-    expect(balanceBox(payments, '2026-11', 12)).toEqual({ topups: 18, usage: -12 });
-    expect(balanceBox(payments, '2026-10', 0)).toEqual({ topups: 7, usage: 0 });
-  });
-
-  it('a month with usage and no top-ups still shows its usage', () => {
-    expect(balanceBox(payments, '2026-09', 4.5)).toEqual({ topups: 0, usage: -4.5 });
-  });
-
-  it('null while payments load, and for a month with nothing in or out', () => {
-    expect(balanceBox(null, '2026-11', 12)).toBeNull();
-    expect(balanceBox(payments, '2026-09', 0)).toBeNull();
-  });
-
-  it('monthFunding counts only card top-ups, never credits', () => {
-    expect(monthFunding(payments, '2026-11', 2)).toEqual({ card: 2, fromBalance: 0 }); // card covers it
-    expect(monthFunding(payments, '2026-11', 20)).toEqual({ card: 15, fromBalance: 5 }); // 10 + 5 by card, credit excluded
-    expect(monthFunding(null, '2026-11', 20)).toEqual({ card: 0, fromBalance: 20 });
-  });
-});
-
 describe('payment rows', () => {
   it('a paid top-up is "added" only once its deposit is finalized', () => {
     expect(paymentStatus(pay({ funding_status: null })).label).toBe('Adding to balance');
@@ -243,11 +108,166 @@ describe('payment rows', () => {
     expect(paymentStatus(pay({ status: 'checkout_open' })).label).toBe('Awaiting payment');
     expect(paymentStatus(pay({ status: 'created', funding_status: null })).label).toBe('Not completed');
   });
+});
 
-  it('CSV: one row per payment, amounts in dollars, quoted when needed', () => {
-    const csv = paymentsToCsv([pay({ id: 'x', failure: 'a, b' })]).split('\n');
-    expect(csv[0]).toBe('Date,Type,Amount (USD),Status,Payment status,Deposit status,Failure,Payment ID');
-    expect(csv[1]).toBe('2026-11-05T00:00:00Z,Top-up,10.00,Added,succeeded,finalized,"a, b",x');
+describe('transactions (board dv_13_bill)', () => {
+  const topup: Transaction = {
+    type: 'topup',
+    at: '2026-12-01T09:12:00Z',
+    usd_cents: 1000,
+    payment_id: 'p1',
+    card_last4: '4242',
+    status: 'succeeded',
+  };
+  const charge: Transaction = {
+    type: 'charge',
+    at: '2026-12-02T11:40:00Z',
+    period_start: '2026-12-02T11:20:00Z',
+    usd_cents: 42,
+    direct_planck: '0',
+  };
+
+  it('a top-up: money in, the card, UTC time', () => {
+    expect(transactionRow(topup)).toEqual({
+      key: 'p1',
+      when: 'Dec 1, 09:12',
+      label: 'Top-up',
+      tone: 'success',
+      amount: '+$10.00',
+      credit: true,
+      details: 'Card •••• 4242',
+    });
+    expect(transactionRow({ ...topup, card_last4: undefined, status: 'refunded' }).details).toBe(
+      'Card top-up · refunded',
+    );
+  });
+
+  it('a charge: money out, empty details; one only on direct CERE is shown in CERE', () => {
+    expect(transactionRow(charge)).toMatchObject({
+      when: 'Dec 2, 11:40',
+      label: 'Charge',
+      amount: '−$0.42',
+      credit: false,
+      details: '',
+    });
+    const cere = transactionRow({ ...charge, usd_cents: 0, direct_planck: '125000000000' });
+    expect(cere.amount).toBe('−12.5 CERE');
+    expect(cere.details).toBe('');
+    expect(transactionRow({ ...charge, direct_planck: '10000000000' }).details).toBe('and 1 CERE');
+  });
+
+  it('a sub-cent charge uses usd_micros and is never hidden by cents rounding to 0', () => {
+    const r = transactionRow({ ...charge, usd_cents: 0, usd_micros: 314, direct_planck: undefined });
+    expect(r.amount).toBe('−$0.000314');
+    expect(transactionRow({ ...topup, usd_micros: 5_000_000 }).amount).toBe('+$5.00');
+    expect(transactionRow({ ...charge, usd_micros: undefined }).amount).toBe('−$0.42');
+  });
+
+  const fee: Transaction = {
+    type: 'plan_fee',
+    at: '2026-12-01T00:00:00Z',
+    usd_cents: 5000,
+    usd_micros: 50_000_000,
+    payment_id: 'f1',
+    card_last4: '4242',
+    status: 'succeeded',
+    plan: 'pro',
+  };
+  const included: Transaction = {
+    type: 'plan_credit',
+    at: '2026-12-01T00:00:05Z',
+    usd_cents: 2000,
+    usd_micros: 20_000_000,
+    payment_id: 'c1',
+    status: 'succeeded',
+  };
+
+  it('a plan fee: paid by card, never from the balance; a plan credit: money in', () => {
+    expect(transactionRow(fee, 0, (id) => (id === 'pro' ? 'Pro' : id))).toEqual({
+      key: 'f1',
+      when: 'Dec 1, 00:00',
+      label: 'Plan fee',
+      tone: 'neutral',
+      amount: '−$50.00',
+      credit: false,
+      details: 'Pro plan · paid by card •••• 4242, not from your balance',
+    });
+    expect(transactionRow({ ...fee, card_last4: undefined, plan: 'team' }).details).toBe(
+      'Team plan · paid by card, not from your balance',
+    );
+    expect(transactionRow(included)).toEqual({
+      key: 'c1',
+      when: 'Dec 1, 00:00',
+      label: 'Plan credit',
+      tone: 'success',
+      amount: '+$20.00',
+      credit: true,
+      details: 'Included use, added to your balance',
+    });
+  });
+
+  const trial: Transaction = {
+    type: 'credit',
+    at: '2026-12-01T00:00:09Z',
+    usd_cents: 500,
+    usd_micros: 5_000_000,
+    payment_id: 't1',
+    status: 'succeeded',
+    reason: 'trial_signup',
+  };
+
+  it("a credit (a trial, the cluster's): money in, never a charge", () => {
+    expect(transactionRow(trial)).toEqual({
+      key: 't1',
+      when: 'Dec 1, 00:00',
+      label: 'Credit',
+      tone: 'success',
+      amount: '+$5.00',
+      credit: true,
+      details: 'Sign-up credit, added to your balance',
+    });
+    expect(transactionRow({ ...trial, reason: 'trial_card' }).details).toBe(
+      'Credit for adding a card, added to your balance',
+    );
+    expect(transactionRow({ ...trial, reason: 'goodwill' }).details).toBe(
+      'Credit from the cluster, added to your balance',
+    );
+  });
+
+  it('CSV: a plan fee is negative and names its plan, a plan credit and a credit are positive', () => {
+    const csv = transactionsToCsv([fee, included, trial]).split('\n');
+    expect(csv[1]).toBe('2026-12-01T00:00:00Z,Plan fee,-50.00,,4242,succeeded,f1,pro');
+    expect(csv[2]).toBe('2026-12-01T00:00:05Z,Plan credit,20.00,,,succeeded,c1,');
+    expect(csv[3]).toBe('2026-12-01T00:00:09Z,Credit,5.00,,,succeeded,t1,');
+  });
+
+  it('CSV: signed dollars, a charge negative, quoted when needed', () => {
+    const csv = transactionsToCsv([topup, { ...charge, direct_planck: '10000000000' }]).split('\n');
+    expect(csv[0]).toBe('Date (UTC),Type,Amount (USD),CERE deposited directly,Card,Status,Payment ID,Plan');
+    expect(csv[1]).toBe('2026-12-01T09:12:00Z,Top-up,10.00,,4242,succeeded,p1,');
+    expect(csv[2]).toBe('2026-12-02T11:40:00Z,Charge,-0.42,-1,,,,');
+    expect(transactionsToCsv([{ ...charge, usd_cents: 0, usd_micros: 314 }]).split('\n')[1]).toContain(
+      'Charge,-0.000314',
+    );
+  });
+});
+
+describe('usdExact', () => {
+  it('whole cents and sub-cent precision', () => {
+    expect(usdExact(5)).toBe('$5.00');
+    expect(usdExact(1234.5)).toBe('$1,234.50');
+    expect(usdExact(4.999686)).toBe('$4.999686');
+    expect(usdExact(0.000313)).toBe('$0.000313');
+    expect(usdExact(0.0015)).toBe('$0.0015');
+    expect(usdExact(0)).toBe('$0.00');
+    expect(usdExact(-0.42)).toBe('−$0.42');
+    expect(usdExact(1e-9)).toBe('< $0.000001');
+    expect(usdExact(null)).toBe('—');
+  });
+  it('balance uses usd_micros, falls back to cents', () => {
+    const acc = (balance: object) => ({ balance }) as Account;
+    expect(usdExact(balanceUsd(acc({ usd_cents: 499, usd_micros: 4_999_686 })))).toBe('$4.999686');
+    expect(usdExact(balanceUsd(acc({ usd_cents: 499 })))).toBe('$4.99');
   });
 });
 
@@ -329,6 +349,52 @@ describe('payment-service client', () => {
     });
   });
 
+  it('statements: the months as served; none before registration; null when the route is missing', async () => {
+    const dec = {
+      month: '2026-12',
+      status: 'open',
+      totals: { payments_in_cents: 1000, charges_usd_cents: 480 },
+      estimate: { month_total_cents: 900, runway_days: 41 },
+      csv_url: null,
+    };
+    respond([200, { statements: [dec] }]);
+    expect(await paymentApi(auth(), BASE).statements(ACCT)).toEqual([dec]);
+    expect(seen[0].url).toBe(`${BASE}/v1/accounts/${ACCT}/statements`);
+    respond([404, { error: { code: 'not_registered', message: 'account is not registered' } }]);
+    expect(await paymentApi(auth(), BASE).statements(ACCT)).toEqual([]);
+    respond([404, { error: { code: 'not_found', message: 'Not Found' } }]);
+    expect(await paymentApi(auth(), BASE).statements(ACCT)).toBeNull();
+    respond([503, { error: { code: 'unavailable', message: 'down' } }]);
+    await expect(paymentApi(auth(), BASE).statements(ACCT)).rejects.toMatchObject({ status: 503 });
+  });
+
+  it('transactions: a page by type and cursor; none before registration; null when the route is missing', async () => {
+    const page = { transactions: [{ type: 'charge', at: '2026-12-02T11:40:00Z', usd_cents: 42 }], next_cursor: 'c2' };
+    respond([200, page]);
+    expect(await paymentApi(auth(), BASE).transactions(ACCT, 'charge', 'c1')).toEqual(page);
+    expect(seen[0].url).toBe(`${BASE}/v1/accounts/${ACCT}/transactions?type=charge&cursor=c1`);
+    respond([200, page]);
+    await paymentApi(auth(), BASE).transactions(ACCT);
+    expect(seen[0].url).toBe(`${BASE}/v1/accounts/${ACCT}/transactions`);
+    respond([404, { error: { code: 'not_registered', message: 'account is not registered' } }]);
+    expect(await paymentApi(auth(), BASE).transactions(ACCT)).toEqual({ transactions: [], next_cursor: null });
+    respond([404, { error: { code: 'not_found', message: 'Not Found' } }]);
+    expect(await paymentApi(auth(), BASE).transactions(ACCT)).toBeNull();
+  });
+
+  it('allTransactions follows the cursor to the last page, up to the cap', async () => {
+    const t = (n: number) => ({ type: 'charge', at: `2026-12-0${n}T00:00:00Z`, usd_cents: n });
+    respond(
+      [200, { transactions: [t(3), t(2)], next_cursor: 'c2' }],
+      [200, { transactions: [t(1)], next_cursor: null }],
+    );
+    expect((await paymentApi(auth(), BASE).allTransactions(ACCT, 'charge')).map((x) => x.usd_cents)).toEqual([3, 2, 1]);
+    expect(seen.map((x) => x.url)).toEqual([
+      `${BASE}/v1/accounts/${ACCT}/transactions?type=charge`,
+      `${BASE}/v1/accounts/${ACCT}/transactions?type=charge&cursor=c2`,
+    ]);
+  });
+
   it('not_registered is a null account and a null balance; any other 404 is an error', async () => {
     respond([404, { error: { code: 'not_registered', message: 'account is not registered' } }]);
     expect(await paymentApi(auth(), BASE).account(ACCT)).toBeNull();
@@ -343,6 +409,41 @@ describe('payment-service client', () => {
     expect(await paymentApi(auth(), BASE).balance(ACCT)).toBe(25.5);
     respond([200, { account: ACCT, attention: [] }]);
     await expect(paymentApi(auth(), BASE).balance(ACCT)).rejects.toMatchObject({ code: 'unavailable' });
+  });
+
+  it('balance is exact usd_micros when present, else whole cents', async () => {
+    const balance = { cere_planck: '1', usd_cents: 928, usd_micros: 9_278_811, direct_planck: '0' };
+    respond([200, { account: ACCT, balance, attention: [] }]);
+    expect(await paymentApi(auth(), BASE).balance(ACCT)).toBe(9.278811);
+    expect(balanceUsd({ balance } as Account)).toBe(9.278811);
+    expect(balanceUsd({} as Account)).toBeNull();
+  });
+
+  it('prices are public: no token sent; a missing route is null, a 503 an error', async () => {
+    const prices = {
+      cluster_id: '0xc1',
+      read_at: '2026-12-02T12:00:00Z',
+      cpu_usd_per_unit: '0.000005',
+      ram_usd_per_unit: '0.0000001',
+      gpu_usd_per_unit: '0.00001',
+    };
+    respond([200, prices]);
+    expect(await paymentApi(auth(), BASE).prices()).toEqual(prices);
+    expect(seen[0]).toMatchObject({ url: `${BASE}/v1/prices`, auth: null });
+    respond([404, { message: 'Not Found' }]);
+    expect(await paymentApi(auth(), BASE).prices()).toBeNull();
+    respond([503, { error: { code: 'unavailable', message: 'prices are not readable from the chain yet' } }]);
+    await expect(paymentApi(auth(), BASE).prices()).rejects.toMatchObject({ status: 503 });
+  });
+
+  it('plans: public and "Talk to us" plans, no token; an older service without custom has none', async () => {
+    const custom = [{ id: 'custom', name: 'Custom', contact: 'team@example.com' }];
+    const trials = { signup_cents: 100, card_cents: 2000 };
+    respond([200, { plans: [], custom, trials }]);
+    expect(await paymentApi(auth(), BASE).plans()).toEqual({ plans: [], custom, trials });
+    expect(seen[0]).toMatchObject({ url: `${BASE}/v1/plans`, auth: null });
+    respond([200, { plans: [] }]);
+    expect(await paymentApi(auth(), BASE).plans()).toMatchObject({ custom: [] });
   });
 
   it('pages payments by the opaque cursor until it is null, and stops at the cap', async () => {
@@ -461,5 +562,119 @@ describe('top-up failures', () => {
     expect(isUnconfirmed(new ApiError(402, 'card declined', 'card_declined'))).toBe(false);
     expect(isUnconfirmed(new ApiError(400, 'amount too large'))).toBe(false);
     expect(isUnconfirmed(new ApiError(409, 'idempotency conflict'))).toBe(false);
+  });
+});
+
+describe('topupNote', () => {
+  it('names the month’s one top-up, or counts several, and ignores the rest', () => {
+    const dec = (over: Partial<Payment>) => pay({ created_at: '2026-12-01T09:12:00Z', ...over });
+    expect(topupNote([dec({})], '2026-12')).toBe('Card top-up, Dec 1');
+    expect(topupNote([dec({ kind: 'topup_auto' })], '2026-12')).toBe('Auto top-up, Dec 1');
+    expect(topupNote([dec({}), dec({ kind: 'topup_checkout', created_at: '2026-12-09T00:00:00Z' })], '2026-12')).toBe(
+      '2 top-ups, last Dec 9',
+    );
+    expect(
+      topupNote(
+        [
+          dec({ status: 'failed' }),
+          dec({ kind: 'plan_fee' }),
+          dec({ kind: 'credit' }),
+          dec({ created_at: '2026-11-30T23:00:00Z' }),
+        ],
+        '2026-12',
+      ),
+    ).toBeNull();
+    expect(topupNote(null, '2026-12')).toBeNull();
+  });
+});
+
+describe('top-up landing', () => {
+  const t = (over = {}) => ({ cents: 500, base: 0, phase: 'adding' as const, ...over });
+  it('takes the first balance read as the base', () => {
+    expect(topUpProgress(t({ base: null }), 1200)).toEqual(t({ base: 1200 }));
+  });
+  it('stays adding until the balance rises by the amount', () => {
+    expect(topUpProgress(t(), 0).phase).toBe('adding');
+    expect(topUpProgress(t(), 499).phase).toBe('adding');
+    expect(topUpProgress(t(), 500).phase).toBe('added');
+    expect(topUpProgress(t({ base: 300 }), 700).phase).toBe('adding');
+    expect(topUpProgress(t({ base: 300 }), 800).phase).toBe('added');
+  });
+  it('counts any rise when the amount is unknown, and still lands after a slow notice', () => {
+    expect(topUpProgress(t({ cents: 0 }), 1).phase).toBe('added');
+    expect(topUpProgress(t({ phase: 'slow' }), 500).phase).toBe('added');
+  });
+  it('words the states plainly', () => {
+    expect(topUpAdding(500)).toBe('Adding $5.00…');
+    expect(topUpBanner(t())).toBe('$5.00 paid — adding to your balance…');
+    expect(topUpBanner(t({ phase: 'added' }))).toBe('$5.00 added.');
+    expect(topUpBanner(t({ phase: 'slow' }))).toBe('Still adding $5.00 — refresh in a few minutes.');
+  });
+});
+
+describe('resourceState', () => {
+  it('first load of a key is loading and unsettled', () => {
+    expect(resourceState(true, true, null, 'a|')).toEqual({ settled: false, loading: true });
+    expect(resourceState(true, true, 'a|x', 'a|')).toEqual({ settled: false, loading: true });
+  });
+  it('a background refetch keeps the previous value: settled, not loading', () => {
+    expect(resourceState(true, true, 'a|', 'a|')).toEqual({ settled: true, loading: false });
+  });
+  it('idle after load is settled; no account is never settled', () => {
+    expect(resourceState(false, true, 'a|', 'a|')).toEqual({ settled: true, loading: false });
+    expect(resourceState(false, false, 'null|', 'null|').settled).toBe(false);
+  });
+});
+
+describe('plan checkout mark', () => {
+  // A plain node environment has no sessionStorage: a small one for this test.
+  const store = new Map<string, string>();
+  const g = globalThis as { sessionStorage?: unknown };
+  const before = g.sessionStorage;
+  beforeEach(() => {
+    store.clear();
+    g.sessionStorage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+      removeItem: (k: string) => void store.delete(k),
+    };
+  });
+  afterEach(() => {
+    g.sessionStorage = before;
+  });
+
+  it('keeps the plan’s id and name, and is read once', () => {
+    savePlanCheckout({ id: 'pro', name: 'Pro' });
+    expect(readPlanCheckout()).toEqual({ id: 'pro', name: 'Pro' });
+    expect(readPlanCheckout()).toBeNull();
+  });
+  it('an old or broken mark reads as none', () => {
+    store.set('dc-billing:checkout-plan', 'Pro');
+    expect(readPlanCheckout()).toBeNull();
+    store.set('dc-billing:checkout-plan', '{"name":"Pro"}');
+    expect(readPlanCheckout()).toBeNull();
+  });
+  it('a top-up started after a plan Checkout given up is not read as the plan’s fee, nor the other way', () => {
+    savePlanCheckout({ id: 'pro', name: 'Pro' });
+    saveCheckoutAmount(25);
+    expect(readPlanCheckout()).toBeNull();
+    expect(readCheckoutAmount()).toBe(25);
+    saveCheckoutAmount(25);
+    savePlanCheckout({ id: 'team', name: 'Team' });
+    expect(readCheckoutAmount()).toBeNull();
+    expect(readPlanCheckout()).toEqual({ id: 'team', name: 'Team' });
+  });
+});
+
+describe('accountLoadError', () => {
+  it('says what failed by its status, never the service’s text', () => {
+    const generic = 'Your billing couldn’t be loaded right now. Try again in a minute.';
+    expect(accountLoadError(new ApiError(401, 'jwt: token is expired', 'unauthorized'))).toBe(
+      'Your session has expired. Sign in again to see your billing.',
+    );
+    expect(accountLoadError(new ApiError(403, 'no', 'forbidden'))).toMatch(/Sign in again/);
+    expect(accountLoadError(new ApiError(500, 'pq: connection refused', 'internal'))).toBe(generic);
+    expect(accountLoadError(new TypeError('Failed to fetch'))).toBe(generic);
+    expect(accountLoadError('boom')).toBe(generic);
   });
 });

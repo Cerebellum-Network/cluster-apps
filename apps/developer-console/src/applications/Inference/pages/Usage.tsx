@@ -3,6 +3,7 @@ import { Alert, Box, Button, MenuItem, Stack, TextField, Typography } from '@clu
 import { ToggleButton, ToggleButtonGroup } from '@mui/material';
 import { observer } from 'mobx-react-lite';
 
+import { usePlans } from '~/billing/useBilling';
 import { PageHeader } from '~/components';
 import { useAccount } from '~/hooks';
 import { nameOf } from '~/inference/metricsApi';
@@ -56,6 +57,7 @@ const Usage = () => {
 
   // A model's kind for the Kind filter, from the catalogue's model.json `task`.
   const { cards } = useModels();
+  const contact = usePlans().custom?.[0]?.contact;
   const kindOf = useMemo(() => {
     const kinds = new Map<string, string>();
     for (const c of cards) {
@@ -183,6 +185,7 @@ const Usage = () => {
         gatewayKey={key.key}
         onAuthError={onAuthError}
         kindOf={kindOf}
+        contact={contact}
       />
     );
   }

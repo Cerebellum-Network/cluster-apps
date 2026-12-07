@@ -16,24 +16,31 @@ One button, **Sign in with SSCP wallet** (`@cef-ai/wallet-react`, appId `cluster
    a resumed one runs one passkey step-up in its own frame. If the wallet answers `gesture-required` or `popup-blocked`,
    one **Continue** button signs from a fresh click.
 3. The backend checks the signature, reads the account's roles from the blockchain and returns a session. An account
-   with no role gets "This wallet has no role in this cluster".
+   with no role gets "This wallet has no role in this cluster", with the wallet's whole account key to copy
+   and send to whoever can make it a manager.
+4. With a Payment Service configured, the wallet is then asked for a delegation token (app id `cluster-console`,
+   8 h) for the Payment Service's `/v1/admin/*` routes. It never blocks signing in: without it Customers names
+   customers by account key and says why.
 
 The signature is what proves the person holds the wallet's key; it moves no money and sends no transaction. The
-session is a bearer in `sessionStorage` (this tab only, never in a URL). A manager granted by the backend's devnet-only
+session is a bearer in `sessionStorage` (this tab only, never in a URL), and so is the delegation token; signed-in
+pages never load the wallet, so the token is not re-minted and the emails go when it expires. A manager granted by the backend's devnet-only
 `EXTRA_MANAGERS` is shown as **Manager · set by backend config** under the account.
 
 ## Menu and screens
 
-The menu has only screens with data: Overview, Nodes, Customers, Revenue; then **Services**: Storage, Delivery,
-Inference, Sandboxes; and **Data sources** in the footer. Screens with no source yet (Requests, Plans, Team, Rules,
-Agents) are listed on Data sources with what each needs; their old links go there.
+The menu has only screens with data: Overview, Nodes, Customers, Plans, Revenue; then **Services**: Storage, Delivery,
+Inference, Sandboxes; and **Data sources** in the footer. Screens with no source yet (Requests, Team, Rules, Agents)
+are listed on Data sources with what each needs; their old links go there.
 
 | Screen | What it answers | Source (via the console backend) |
 | --- | --- | --- |
 | Overview | what needs the manager now; one figure per area (nodes, storage, delivery, inference, sandboxes, DAC eras); sandbox use over 24 h, billed and measured; top customers | `/summary`, `/nodes`, `/chain`, `/fleet`, `/storage`, `/delivery`, `/inference`, `/live`, `/usage`, `/dac` |
 | Nodes | every node in one list with the same columns: status, availability over 7 days, uptime, version, CPU, memory, disk or GPU memory, work DAC verified in 24 h; compute identities on chain in one line | `/fleet`, `/nodes`, `/chain`, `/dac` |
-| Customers | customer buckets by billed vCPU-hours on sandboxes | `/usage` |
+| Customers | figures for the period on top, then every customer and what it used of the cluster's compute in 24 h or 7 days, whatever the service: inference (requests, tokens in and out, GPU units) and sandboxes (vCPU-hours and GiB-hours billed), and both priced in dollars at the cluster's unit prices (an estimate; the balance is charged by the Payment Service). A customer is a bucket's owner on the blockchain with its buckets summed, named by the email it registered with in the Developer Console, else its name, else its short key; "not registered" for a key the Payment Service does not know. Registered accounts with no use are in the same table. Search (email, name, key with or without 0x, bucket, plan), filter by activity and by service; every column but Deposit sorts from its header, both ways, customers with nothing in it last; 25 rows a page; **CSV** saves the customers shown (search, filters and sort, every page) in the browser. **Refused** is the inference requests refused with 429, at the customer's limit (a warning) or with the model full, with the highest bucket peak of requests at once under it. Deposit is read for the rows on the page shown (five accounts at once): dollars left of the top-ups, CERE put on directly, and how long it lasts at the period's spend (called out under 14 days); it does not sort, as only the page shown is read. A row opens the customer's page. Storage and delivery per customer and sandbox quotas are not read yet | `/customers`; the Payment Service's `GET /v1/admin/accounts` (M19) and `GET /v1/admin/accounts/:account` with the delegation token, and its public `GET /v1/prices` |
+| Customer (`/customers/:key`) | one customer: plan and how it is paid, and **Change plan** (any plan not retired, from now, with no card subscription, audited; an account paying its plan by card changes it in the Developer Console), deposit (dollars, CERE put on directly, how long it lasts), spend at network prices and use in 24 h or 7 days (with the inference peak at once and requests refused at the limit). Limits for the whole account: what the plan gives, the customer's own, and what applies, for inference at once (all models, each capped model), storage and delivery; the manager sets the customer's own (a number, or "no limit" to lift the plan's) or puts it back on the plan's, each change idempotent and audited by the Payment Service. Use per bucket, with each bucket's peak at once and refusals. Transactions of the last 12 months (all, top-ups, charges), a page at a time. Sandboxes at once and storage used per customer are not read yet | the Payment Service's `GET /v1/admin/accounts/:account`, `GET`/`PUT`/`DELETE /v1/admin/accounts/:account/limits`, `GET /v1/admin/plans`, `PUT /v1/admin/accounts/:account/plan`, `GET /v1/admin/accounts/:account/transactions`; `/customers` for the buckets |
 | Revenue | every DAC era by status; verified usage per era; sandbox vCPU-hours billed per era, for the request and for burst; whether sandbox usage is counted; days | `/dac`, `/usage` |
+| Plans | the plan catalogue (M15, canvas e0): a column per plan, edited in place, saved together. Rows: monthly fee, included use, inference (requests at once on each model), storage quota, delivery a month, shown in the Developer Console, sell up to (with "fits N more" from the capacity check; Free is best effort, not counted), customers on it (and those on older terms, with Move). A blank field leaves the line out of the plan. The unsaved-changes bar lists every change and who it reaches: a change reaches the accounts on a plan at their next fee on the 1st; "only accounts that take it from now" is offered, and preselected when the change costs more or gives less. Against the cluster's capacity: per model, the paying plans' accounts × their limit against the model's capacity (RM ceiling), and storage quotas against the storage capacity in user bytes (`/capacity`: the backend's setting, else the disk × the erasure coding on chain; the caption says which; without `/capacity`, the disk ÷ 3 copies), with a sell-up-to mark (150% by default, not saved); over it is a warning, never a block. Add plan, and a plan's name or retirement, are dialogs. Every change carries its own Idempotency-Key, held across retries. The catalogue is the Payment Service's, read and changed straight from the page with the manager's delegation token from sign-in, so each change is the manager's own and the backend stays read-only; with no `paymentUrl`, or no token (sign in again), the page says so | Payment Service: `GET`/`POST /v1/admin/plans`, `PATCH /v1/admin/plans/:id`, `POST /v1/admin/plans/:id/versions`, `POST /v1/admin/plans/:id/unpin` (its `CONSOLE_ORIGINS` must list this console's origin); backend: `/capacity`, `/inference`, `/storage` |
 | Storage | disk used and stored over 30 days, fill projection, a row per storage node with its disk against the machine | `/storage`, `/fleet` |
 | Delivery | served per day from cache and from storage, a row per node | `/delivery`, `/fleet` |
 | Inference | requests at once against capacity, daily peak, refusals, GPU units; the GPU pool (GPUs holding a model against free, per card; a grid of models by hosts showing which GPUs hold which model and which are free); a row per model; a row per host with its provider, GPU cards, status and use per GPU. A host that does not report which GPUs a model holds is shown "Not reported", never as free | `/inference`, `/inference/history`, `/fleet`, `/nodes`, `/dac` |
@@ -68,7 +75,9 @@ allows `https://localhost:5173` (certificates from `mkcert localhost`). Set `VIT
 popup instead.
 
 Runtime config (`/config.js`, mounted by the `cef-cluster-console` Helm chart): `consoleBackendUrl`, `walletOrigin`,
-`walletTransport`, `network`. Image: `cerebellumnetwork/cluster-console` (`.github/workflows/docker-build.yml` with `app: cluster-console`).
+`walletTransport`, `network`, `paymentUrl` (the Payment Service; unset in a build means no emails, never devnet's;
+`npm start` falls back to devnet; its origin must be in `csp.conf`'s `connect-src`, which already allows
+`*.ddcdragon.com`, and in the service's `PAYMENT_SERVICE_CONSOLE_ORIGINS`). Image: `cerebellumnetwork/cluster-console` (`.github/workflows/docker-build.yml` with `app: cluster-console`).
 
 ```bash
 npm run check-types -w apps/cluster-console
