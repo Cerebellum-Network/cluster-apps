@@ -11,6 +11,14 @@ const pick = (key: keyof RuntimeConfig, fromEnv: string | undefined, fallback: s
   (runtime[key] as string | undefined) || fromEnv || fallback;
 const transport = (v: string): 'iframe' | 'popup' | undefined => (v === 'iframe' || v === 'popup' ? v : undefined);
 
+/**
+ * The Payment Service, where the accounts' emails and names are. Local
+ * `npm start` falls back to devnet; a build without it stays unset (no
+ * silent devnet fallback: a testnet console must not show devnet's
+ * accounts), and Customers then names buckets by account key only.
+ */
+const paymentUrl = (runtime.paymentUrl as string | undefined) || env.VITE_PAYMENT_URL;
+
 export const config = {
   /** This cluster's console backend (one per cluster). */
   consoleBackendUrl: trim(
@@ -25,6 +33,7 @@ export const config = {
    */
   walletTransport: transport(pick('walletTransport', env.VITE_WALLET_TRANSPORT, '')),
   network: pick('network', env.VITE_NETWORK, 'devnet'),
+  paymentUrl: paymentUrl ? trim(paymentUrl) : env.DEV ? 'https://payment-service.compute.dev.ddcdragon.com' : undefined,
   /** The console's own wallet app id, never the developer console's. */
   appId: 'cluster-console',
   appName: 'Cluster Console',

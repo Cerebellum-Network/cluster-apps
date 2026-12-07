@@ -170,3 +170,15 @@ export function gibTime(gibSeconds: number | null | undefined): string {
   if (gibSeconds < 3600) return `${nf(1).format(gibSeconds / 60)} GiB-min`;
   return gibHours(gibSeconds);
 }
+
+/**
+ * Dollars: `$12.40`; under a cent with two significant figures (`$0.0015`),
+ * since a day of a small customer's use is often that; `$12.3K` past 10,000.
+ */
+export function usd(n: number | null | undefined): string {
+  if (n === null || n === undefined || Number.isNaN(n)) return '—';
+  if (n === 0) return '$0.00';
+  if (n < 0.01) return `$${n.toLocaleString('en-US', { maximumSignificantDigits: 2 })}`;
+  if (n >= 10_000) return `$${compact(n)}`;
+  return `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}

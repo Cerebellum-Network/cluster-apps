@@ -4,6 +4,8 @@ import { useWalletConnect, type ConnectedWallet } from '@cef-ai/wallet-react';
 import { failureOf, needsClick, normalizeKey as normalize, signIn } from '~/api/signIn';
 import { config } from '~/config';
 
+import { clearDelegation, saveDelegation } from './delegation';
+
 import { describeError, useSession } from './SessionProvider';
 
 /**
@@ -23,6 +25,25 @@ export type SignInPhase = 'idle' | 'wallet' | 'signing' | 'checking' | 'needs-cl
  * "Continue as …": the same click signs (the wallet may ask for the passkey).
  * Mounted on the sign-in page only, so no other page loads the wallet.
  */
+/**
+ * The delegation token Customers reads the accounts' emails with, from the
+ * Payment Service. Asked for only after the backend accepted the wallet, and
+ * never in the way of signing in: without it Customers names buckets by key.
+ */
+async function delegate(cw: ConnectedWallet, account: string) {
+  clearDelegation();
+  if (!config.paymentUrl) return;
+  try {
+    const d = await cw.requestDelegation({ capabilities: ['ddc-read'], appId: config.appId, ttl: DELEGATION_TTL });
+    saveDelegation({ token: d.token, account, expiresAt: d.expiresAt });
+  } catch {
+    // No token: the console works; Customers shows keys and says "no token".
+  }
+}
+
+/** As long as the backend session (its SESSION_TTL default): signed-in pages cannot re-mint it. */
+const DELEGATION_TTL = '8h';
+
 export function useWalletSignIn() {
   const session = useSession();
   const w = useWalletConnect({
@@ -42,10 +63,13 @@ export function useWalletSignIn() {
     async (cw: ConnectedWallet) => {
       pending.current = cw;
       setPhase('signing');
+      const account = normalize(cw.publicKeyHex);
       try {
-        const s = await signIn(session.api, normalize(cw.publicKeyHex), cw.signer, () => setPhase('checking'));
+        const s = await signIn(session.api, account, cw.signer, () => setPhase('checking'));
         pending.current = null;
+        // In, first; the Payment Service token follows and never holds sign-in up.
         session.adopt(s);
+        void delegate(cw, account);
       } catch (e) {
         if (needsClick(e)) {
           setPhase('needs-click');
