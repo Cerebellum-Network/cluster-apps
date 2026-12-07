@@ -187,6 +187,14 @@ export function extraFromOverrides(overrides: Overrides | null, defs: FieldDef[]
   let out: Overrides = overrides ? structuredCloneJson(overrides) : {};
   for (const f of defs) out = deletePath(out, f.path);
   out = deletePath(out, ENV_PATH);
+  out = deletePath(out, FRAMEWORK_PATH);
+  return out;
+}
+
+/** `overrides` without the argument blocks of `engines`, in every stage: what is left of another engine's settings is nothing. */
+export function withoutEngineBlocks(overrides: Overrides, engines: readonly string[]): Overrides {
+  let out = overrides;
+  for (const stage of STAGES) for (const e of engines) out = deletePath(out, [stage, e]);
   return out;
 }
 
@@ -259,6 +267,9 @@ export const DEFAULT_FRAMEWORK = 'vllm';
 /** Where the per-model engine environment lives: `{NAME: value}`, edited in its own editor. */
 export const ENV_PATH = ['inference', 'env'];
 
+/** Which engine runs the model, when its package carries more than one: set by the Engine selector, not by a field or the Advanced JSON. */
+export const FRAMEWORK_PATH = ['framework'];
+
 export type Advanced = { ok: true; value: Overrides } | { ok: false; error: string };
 
 /**
@@ -284,6 +295,9 @@ export function parseAdvanced(
   }
   if (!isObject(v)) return { ok: false, error: 'Must be a JSON object, like {"inference": {"instances": 2}}' };
   for (const k of Object.keys(v)) {
+    if (k === 'framework') {
+      return { ok: false, error: '"framework" is set by the Engine selector above. Remove it here.' };
+    }
     if (!TOP_KEYS.includes(k)) {
       const hint = isObject(v[k]) ? ` Engine arguments go inside a stage: {"inference": {"${engineName}": {…}}}.` : '';
       return { ok: false, error: `Unknown key "${k}". Accepted: ${TOP_KEYS.join(', ')}.${hint}` };
@@ -328,8 +342,11 @@ export function buildOverrides(
   extra: Overrides,
   defs: FieldDef[] = FIELDS,
   env: Record<string, string> = {},
+  /** The engine to run (`overrides.framework`); none: the package's own. */
+  framework?: string | null,
 ): Overrides {
   let out: Overrides = {};
+  if (framework) out = setPath(out, FRAMEWORK_PATH, framework);
   if (Object.keys(env).length > 0) out = setPath(out, ENV_PATH, env);
   for (const f of defs) {
     const raw = values[f.id] ?? '';
@@ -347,6 +364,37 @@ export interface Change {
   to: unknown;
 }
 
+/**
+ * What the Engine selector offers and what the settings follow.
+ * `running` is the engine the model runs on; `selected` the one picked here, null while the
+ * running one stands. `framework` is the one the settings panel is for: `selected ?? running`.
+ * The selector shows only for a model whose package carries more than one engine.
+ */
+export interface EngineChoice {
+  available: string[];
+  running: string | undefined;
+  framework: string | undefined;
+  /** Another engine than the running one is picked: nothing of the running engine's settings carries over. */
+  switching: boolean;
+  show: boolean;
+}
+
+export function engineChoice(
+  s: { engine?: { framework: string } | null; framework?: string | null; available_engines?: string[] | null },
+  selected: string | null,
+): EngineChoice {
+  const available = s.available_engines ?? [];
+  const running = s.engine?.framework ?? s.framework ?? undefined;
+  const picked = selected !== null && selected !== running ? selected : null;
+  return {
+    available,
+    running,
+    framework: picked ?? running,
+    switching: picked !== null,
+    show: available.length > 1,
+  };
+}
+
 /** Leaf values of an object by dotted path (arrays are leaves). */
 export function flatten(obj: unknown, prefix = ''): Record<string, unknown> {
   if (!isObject(obj)) return {};
@@ -360,6 +408,7 @@ export function flatten(obj: unknown, prefix = ''): Record<string, unknown> {
 }
 
 export function labelOf(path: string, defs: FieldDef[] = FIELDS): string {
+  if (path === FRAMEWORK_PATH.join('.')) return 'Engine';
   const f = defs.find((x) => x.path.join('.') === path);
   const env = ENV_PATH.join('.') + '.';
   return f ? f.label : path.startsWith(env) ? `Environment ${path.slice(env.length)}` : path;

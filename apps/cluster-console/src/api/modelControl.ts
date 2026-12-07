@@ -94,6 +94,10 @@ export interface EngineReport {
   engine_config_resolved?: EngineArgs;
   /** The per-model environment applied to the engine process. */
   engine_env?: Record<string, string>;
+  /** The engine the model runs on (the package's own, or the one `overrides.framework` chose). */
+  framework?: string | null;
+  /** The engines the package carries arguments for: the values `overrides.framework` takes. Empty when not reported. */
+  available_engines?: string[];
 }
 
 /** One argument of an engine, from the node's schema. */
