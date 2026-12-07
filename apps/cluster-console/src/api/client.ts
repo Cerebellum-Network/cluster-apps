@@ -1,3 +1,4 @@
+import { cloudName } from './cloudName';
 import type { Challenge, PublicOperator, SessionInfo, SourceError } from './types';
 
 /** An error answer from the console backend, in its `{error, code}` envelope. */
@@ -126,6 +127,8 @@ export class ConsoleApi {
   async operators(): Promise<PublicOperator[]> {
     const body = await this.get<PublicOperator[] | { operators?: PublicOperator[] }>('/operators');
     const list = Array.isArray(body) ? body : (body.operators ?? []);
-    return list.filter((o) => o && typeof o.id === 'string' && typeof o.url === 'string');
+    return list
+      .filter((o) => o && typeof o.id === 'string' && typeof o.url === 'string')
+      .map((o) => ({ ...o, name: cloudName(o.name ?? o.id) }));
   }
 }

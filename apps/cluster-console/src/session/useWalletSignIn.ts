@@ -4,6 +4,7 @@ import { useWalletConnect, type ConnectedWallet } from '@cef-ai/wallet-react';
 import { failureOf, needsClick, normalizeKey as normalize, signOnce, type OperatorTarget } from '~/api/signIn';
 import { config } from '~/config';
 
+import { completeSignIn } from './completeSignIn';
 import { clearDelegation, saveDelegation } from './delegation';
 import { operatorSessions } from './operatorSessionsStore';
 import { describeError, useSession } from './SessionProvider';
@@ -87,8 +88,7 @@ export function useWalletSignIn() {
           setPhase('checking'),
         );
         pending.current = null;
-        operatorSessions.record(done.operators);
-        session.adopt(done.session);
+        completeSignIn(() => session.adopt(done.session), operatorSessions, done.operators);
         // In, first; the Payment Service token follows and never holds sign-in up (the wallet closes after it).
         void delegate(cw, account).finally(() => void closeWallet());
       } catch (e) {

@@ -1,3 +1,4 @@
+import { cloudName } from '~/api/cloudName';
 import type { ProviderMembership, SessionInfo } from '~/api/types';
 
 export type Area = 'manager' | 'provider';
@@ -34,7 +35,11 @@ export function normalizeSession(info: SessionInfo): SessionInfo {
     ...info,
     providers: info.providers.map((p) => {
       const old = p as ProviderMembership & { id?: string };
-      return { ...p, account: p.account ?? old.id ?? '', operators: p.operators ?? [] };
+      return {
+        ...p,
+        account: p.account ?? old.id ?? '',
+        operators: (p.operators ?? []).map((o) => ({ ...o, name: cloudName(o.name ?? o.id) })),
+      };
     }),
   };
 }
