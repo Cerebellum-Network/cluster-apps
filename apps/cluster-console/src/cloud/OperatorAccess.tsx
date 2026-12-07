@@ -54,7 +54,7 @@ export function CopyKey({ publicKey }: { publicKey: string }) {
   );
 }
 
-/** "Sign in to Cere · Nebius": one compact button, or why the operator refused the wallet. */
+/** "Sign in to Nebius": one compact button, or why the operator refused the wallet. */
 export function OperatorSignIn({ op, access }: { op: Operator; access: OperatorAccess }) {
   const s = access.state(op.id);
   const failed = access.failure(op);

@@ -125,6 +125,14 @@ describe('session from the backend', () => {
     expect(normalizeSession(old).providers?.[0].account).toBe('cere');
     expect(normalizeSession({ roles: [] } as unknown as SessionInfo).providers).toBeUndefined();
   });
+
+  it('shows an operator by its cloud, without the provider prefix', () => {
+    const named = {
+      roles: [],
+      providers: [{ account: 'cere', name: 'Cere', operators: [{ id: 'cere-verda', name: 'Cere · Verda', url: 'u' }] }],
+    } as unknown as SessionInfo;
+    expect(normalizeSession(named).providers?.[0].operators[0].name).toBe('Verda');
+  });
 });
 
 describe('remembered role', () => {
