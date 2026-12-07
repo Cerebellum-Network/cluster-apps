@@ -345,11 +345,11 @@ function Board({
                 </Box>
               </Typography>
               {pending
-                .filter((c) => c.terms)
+                .flatMap((c) => (c.terms ? [{ ...c, terms: c.terms }] : []))
                 .map((c) => (
                   <Box key={c.plan.id} sx={{ marginTop: 0.5 }}>
                     <Typography sx={{ ...text.secondary }}>
-                      {publishImpact(c.plan, newOnly(c) ? 'new_accounts' : 'all', now).join(' ')}
+                      {publishImpact(c.plan, newOnly(c) ? 'new_accounts' : 'all', now, c.terms).join(' ')}
                     </Typography>
                     {holders(c.plan) > 0 && (
                       <FormControlLabel
@@ -410,8 +410,8 @@ function Board({
           <Box sx={{ padding: '12px 22px 16px', borderTop: hairline }}>
             <Typography sx={{ ...text.caption, color: color.textSecondary }}>
               Leave a field empty to keep it out of the plan; the Developer Console hides that line. Every plan pays per
-              use at the cluster’s prices. A change reaches the accounts on a plan at their next fee, on the 1st, limits
-              too; accounts that take it from now get it at once.
+              use at the cluster’s prices. A new fee or included use reaches the accounts on a plan at their next fee,
+              on the 1st; new limits reach them at once. Accounts that take it from now get it all at once.
             </Typography>
             <Typography sx={{ ...text.caption, color: color.textTertiary, marginTop: 0.5 }}>
               The inference gateway applies the whole account’s number once it counts requests per account; until then
