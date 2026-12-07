@@ -119,6 +119,31 @@ export function changeOf(p: AdminPlan, d: Draft): PlanChange {
 
 export const dirty = (c: PlanChange) => !!c.terms || !!c.settings;
 
+/**
+ * The plan was changed by someone else since the manager began editing its
+ * column (`base`, the plan then): a new version, or settings that differ.
+ * Saving then would publish the old values of the fields the manager did not
+ * touch and undo that change.
+ */
+export function changedSince(base: AdminPlan, fresh: AdminPlan): boolean {
+  return (
+    fresh.version !== base.version ||
+    fresh.name !== base.name ||
+    fresh.public !== base.public ||
+    fresh.for_sale !== base.for_sale ||
+    (fresh.contact ?? null) !== (base.contact ?? null) ||
+    (fresh.retired_at ?? null) !== (base.retired_at ?? null)
+  );
+}
+
+/** The manager's edits (the fields that differ from `base`) on top of the plan as it is now. */
+export function rebase(d: Draft, base: AdminPlan, fresh: AdminPlan): Draft {
+  const was = draftOf(base);
+  const out = draftOf(fresh);
+  for (const f of Object.keys(d) as Field[]) if (d[f] !== was[f]) (out as Record<Field, string | boolean>)[f] = d[f];
+  return out;
+}
+
 // ------------------------------------------------------------ capacity
 
 /** What the plans sell is checked against this share of capacity by default (nothing is reserved). */
@@ -314,7 +339,10 @@ export interface CapacityCheck {
   models: Load[];
   /** Storage quotas against the storage capacity (user bytes), in GB. */
   storage: Load | null;
-  /** Counted plans that set no inference limit, so cannot be counted. */
+  /**
+   * Counted plans that leave a model with no limit (no whole-account number
+   * and no cap that reaches it), so cannot be counted on it: it adds 0 there.
+   */
   unlimited: string[];
   /** Per counted plan: how many more accounts fit, and what stops them first. */
   fits: Record<string, { n: number; by: string } | null>;
@@ -355,7 +383,11 @@ export function capacityCheck(
             storageBytes / 1e9,
           ),
     unlimited: paying
-      .filter((p) => p.limits.inference_max_in_flight === undefined && !p.limits.inference?.models)
+      .filter(
+        (p) =>
+          (p.limits.inference_max_in_flight === undefined && !p.limits.inference?.models) ||
+          models.some((m) => limitFor(p.limits, m.model, m.ids) === undefined),
+      )
       .map((p) => p.name),
     fits: {},
   };

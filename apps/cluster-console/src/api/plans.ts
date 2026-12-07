@@ -68,6 +68,11 @@ export interface PlanSettings {
   /** null: no "Talk to us". */
   contact?: string | null;
   retired?: boolean;
+  /**
+   * With retired: retire it though accounts are on it (or move to it); they
+   * keep it and its fee until they move. Without, that is 409 plan_in_use.
+   */
+  force?: boolean;
 }
 
 /** Every change carries an Idempotency-Key: one per change, held across retries. */
