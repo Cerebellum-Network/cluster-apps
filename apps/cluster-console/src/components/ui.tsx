@@ -11,6 +11,7 @@ import {
   TableCell,
   TableHead,
   TableRow,
+  TableSortLabel,
   Tooltip,
 } from '@mui/material';
 import {
@@ -25,6 +26,7 @@ import { color, mono, text } from '@cluster-apps/developer-console/src/theme/tok
 
 import type { SourceError } from '~/api/types';
 import { ApiError } from '~/api/client';
+import { PaymentError } from '~/api/payment';
 import { time } from '~/format';
 
 export { color, mono, text };
@@ -206,6 +208,7 @@ export function PageHeader({
 export function asSourceError(e: SourceError | ApiError | Error | string): SourceError {
   if (typeof e === 'string') return { source: '', detail: e };
   if (e instanceof ApiError) return e.source ?? { source: 'console backend', detail: e.message };
+  if (e instanceof PaymentError) return { source: 'Payment Service', status: e.status, detail: e.message };
   if (e instanceof Error) return { source: 'console backend', detail: e.message };
   return e;
 }
@@ -218,6 +221,7 @@ function sourceName(s: string): string {
     'egress-proxy': 'the egress proxy',
     blockchain: 'the blockchain',
     'console backend': 'the console backend',
+    'Payment Service': 'the Payment Service',
   };
   if (head.startsWith('DAC')) return 'DAC';
   return names[head] ?? head;
@@ -431,6 +435,10 @@ export interface Column<T> {
   sticky?: boolean;
   /** Hides the column on a narrow window, where the panel is too narrow for every column. */
   wideOnly?: boolean;
+  /** A header that sorts the table: its state, and what a click does. */
+  sort?: { active: boolean; dir: 'asc' | 'desc'; onSort: () => void };
+  /** A header's hover note. */
+  title?: string;
 }
 
 /**
@@ -503,12 +511,24 @@ export function RowsTable<T>({
                 key={i}
                 align={c.align}
                 width={c.width}
+                title={c.title}
+                sortDirection={c.sort?.active ? c.sort.dir : false}
                 sx={{
                   ...(c.sticky ? { position: 'sticky', left: 0, zIndex: 1, backgroundColor: color.inset } : {}),
                   ...(c.wideOnly ? NARROW_HIDDEN : {}),
                 }}
               >
-                {c.label}
+                {c.sort ? (
+                  <TableSortLabel
+                    active={c.sort.active}
+                    direction={c.sort.active ? c.sort.dir : 'desc'}
+                    onClick={c.sort.onSort}
+                  >
+                    {c.label}
+                  </TableSortLabel>
+                ) : (
+                  c.label
+                )}
               </TableCell>
             ))}
           </TableRow>
