@@ -4,13 +4,15 @@ import { Close, LockOutlined } from '@mui/icons-material';
 import { useEffect, useRef, useState } from 'react';
 
 import { PlanCard } from '~/components/PlanCard';
-import { DDC_CLUSTER_NAME } from '~/constants';
+import { DDC_CLUSTER_NAME, DISCORD_LINK } from '~/constants';
 import { ApiError, newIdempotencyKey, type Account } from '~/billing/api';
 import { savePlanCheckout, type PlanMark } from '~/billing/checkout';
 import { money } from '~/billing/format';
 import {
   termsInForce,
   byFee,
+  customBlurb,
+  customOffers,
   dayLabel,
   feeText,
   isPaid,
@@ -18,6 +20,7 @@ import {
   planChangeError,
   restOfMonth,
   restOfMonthLabel,
+  talkToUsHref,
   type CustomPlan,
   type Plan,
   type Trials,
@@ -217,7 +220,7 @@ export function ChangePlanDialog({
     />
   );
 
-  const agreed = custom ?? [];
+  const agreed = customOffers(custom);
   const customCard = (c: CustomPlan) => (
     <Stack
       key={c.id}
@@ -241,7 +244,7 @@ export function ChangePlanDialog({
         More than Pro, with limits set for you.
       </Typography>
       <Typography sx={{ fontSize: 15, lineHeight: '22px', color: color.textSecondary, flex: 1 }}>
-        {`Higher limits on inference, sandboxes, storage and delivery, agreed with the ${DDC_CLUSTER_NAME} team at ${c.contact}.`}
+        {customBlurb(c, DDC_CLUSTER_NAME)}
       </Typography>
       <Box sx={{ paddingTop: '8px' }}>
         {c.id === current ? (
@@ -249,7 +252,7 @@ export function ChangePlanDialog({
             Your plan
           </Button>
         ) : (
-          <Button variant="outlined" color="secondary" fullWidth href={`mailto:${c.contact}`}>
+          <Button variant="outlined" color="secondary" fullWidth href={talkToUsHref(c, DISCORD_LINK)}>
             Talk to us
           </Button>
         )}

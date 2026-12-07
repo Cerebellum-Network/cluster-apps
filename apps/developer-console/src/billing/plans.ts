@@ -37,8 +37,27 @@ export interface Plan {
 export interface CustomPlan {
   id: string;
   name: string;
-  /** The cluster team's e-mail address. */
-  contact: string;
+  /** The cluster team's e-mail address; null when the cluster has set none. */
+  contact: string | null;
+}
+
+/** The Custom plan the cluster always offers (its seeded id), when /v1/plans lists none. */
+export const DEFAULT_CUSTOM: CustomPlan = { id: 'custom', name: 'Custom', contact: null };
+
+/** The Custom cards to show: the cluster's, or the default one; never none. */
+export function customOffers(custom: CustomPlan[] | null | undefined): CustomPlan[] {
+  return custom && custom.length > 0 ? custom : [DEFAULT_CUSTOM];
+}
+
+/** Where "Talk to us" goes: the cluster's address, else `fallback` (Discord). */
+export function talkToUsHref(c: Pick<CustomPlan, 'contact'>, fallback: string): string {
+  return c.contact ? `mailto:${c.contact}` : fallback;
+}
+
+/** The Custom card's text; the address sentence only when the cluster has one. */
+export function customBlurb(c: Pick<CustomPlan, 'contact'>, cluster: string): string {
+  const base = 'Higher limits on inference, sandboxes, storage and delivery, agreed with the';
+  return c.contact ? `${base} ${cluster} team at ${c.contact}.` : `${base} ${cluster} team.`;
 }
 
 /** The credits to try the cluster gives (GET /v1/plans `trials`); 0 is none. */

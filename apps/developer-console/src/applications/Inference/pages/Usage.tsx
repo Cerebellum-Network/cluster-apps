@@ -57,7 +57,7 @@ const Usage = () => {
 
   // A model's kind for the Kind filter, from the catalogue's model.json `task`.
   const { cards } = useModels();
-  const contact = usePlans().custom?.[0]?.contact;
+  const contact = usePlans().custom?.[0]?.contact ?? undefined;
   const kindOf = useMemo(() => {
     const kinds = new Map<string, string>();
     for (const c of cards) {
