@@ -3,7 +3,8 @@ import { observer } from 'mobx-react-lite';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 
-import { byFee, customBlurb, customOffers, isPaid, talkToUsHref, type Plan } from '~/billing/plans';
+import { TalkToUsButton } from '~/components/TalkToUsButton';
+import { byFee, customBlurb, customOffers, isPaid, type Plan } from '~/billing/plans';
 import { usePlans, usePrices } from '~/billing/useBilling';
 import {
   filterModels,
@@ -443,12 +444,10 @@ const Login = observer(() => {
                   More than Pro, with limits set for you.
                 </Typography>
                 <Typography sx={{ fontSize: 15, lineHeight: '22px', color: color.textSecondary }}>
-                  {customBlurb(c, DDC_CLUSTER_NAME)}
+                  {customBlurb(DDC_CLUSTER_NAME)}
                 </Typography>
                 <Box sx={{ marginTop: 'auto', paddingTop: '8px' }}>
-                  <Button fullWidth variant="outlined" color="secondary" href={talkToUsHref(c, DISCORD_LINK)}>
-                    Talk to us
-                  </Button>
+                  <TalkToUsButton />
                 </Box>
               </Stack>
             ))}

@@ -49,15 +49,9 @@ export function customOffers(custom: CustomPlan[] | null | undefined): CustomPla
   return custom && custom.length > 0 ? custom : [DEFAULT_CUSTOM];
 }
 
-/** Where "Talk to us" goes: the cluster's address, else `fallback` (Discord). */
-export function talkToUsHref(c: Pick<CustomPlan, 'contact'>, fallback: string): string {
-  return c.contact ? `mailto:${c.contact}` : fallback;
-}
-
-/** The Custom card's text; the address sentence only when the cluster has one. */
-export function customBlurb(c: Pick<CustomPlan, 'contact'>, cluster: string): string {
-  const base = 'Higher limits on inference, sandboxes, storage and delivery, agreed with the';
-  return c.contact ? `${base} ${cluster} team at ${c.contact}.` : `${base} ${cluster} team.`;
+/** The Custom card's text. */
+export function customBlurb(cluster: string): string {
+  return `Higher limits on inference, sandboxes, storage and delivery, agreed with the ${cluster} team.`;
 }
 
 /** The credits to try the cluster gives (GET /v1/plans `trials`); 0 is none. */

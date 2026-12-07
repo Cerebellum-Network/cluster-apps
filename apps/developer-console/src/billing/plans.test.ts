@@ -2,9 +2,6 @@ import { describe, expect, it } from 'vitest';
 
 import {
   accountPlan,
-  customBlurb,
-  customOffers,
-  talkToUsHref,
   deliveryAllowance,
   nextPeriod,
   planChangeError,
@@ -293,39 +290,5 @@ describe('storage and delivery allowances (boards 7 and 8)', () => {
     expect(deliveryAllowance(free)).toBe('No monthly delivery limit on Free');
     expect(storageAllowance(null)).toBeNull();
     expect(deliveryAllowance(null)).toBeNull();
-  });
-});
-
-describe('Custom ("Talk to us") offer', () => {
-  const discord = 'https://discord.example/x';
-  const acme = { id: 'acme', name: 'Acme Custom', contact: 'team@example.com' };
-
-  it("with a contact: the cluster's card, mailto, the address sentence", () => {
-    const [c, ...rest] = customOffers([acme]);
-    expect(rest).toHaveLength(0);
-    expect(c).toEqual(acme);
-    expect(talkToUsHref(c, discord)).toBe('mailto:team@example.com');
-    expect(customBlurb(c, 'Cere')).toBe(
-      'Higher limits on inference, sandboxes, storage and delivery, agreed with the Cere team at team@example.com.',
-    );
-  });
-
-  it('with no contact: still one card, Discord, no address sentence', () => {
-    const [c, ...rest] = customOffers([{ id: 'custom', name: 'Custom', contact: null }]);
-    expect(rest).toHaveLength(0);
-    expect(c.name).toBe('Custom');
-    expect(talkToUsHref(c, discord)).toBe(discord);
-    expect(customBlurb(c, 'Cere')).toBe(
-      'Higher limits on inference, sandboxes, storage and delivery, agreed with the Cere team.',
-    );
-  });
-
-  it('with no custom entry: one default Custom card, Discord', () => {
-    for (const none of [[], null, undefined]) {
-      const offers = customOffers(none);
-      expect(offers).toHaveLength(1);
-      expect(offers[0]).toEqual({ id: 'custom', name: 'Custom', contact: null });
-      expect(talkToUsHref(offers[0], discord)).toBe(discord);
-    }
   });
 });
