@@ -14,6 +14,9 @@
  *                      top-ups, card
  *   - termsVersion     the billing terms version payment-service records when
  *                      the console registers an account (POST …/register)
+ *
+ * The Custom plan's "Talk to us" address is not here: the cluster manager sets
+ * it on the Cluster Console's Plans page and GET /v1/plans carries it.
  */
 const env = import.meta.env;
 
@@ -22,7 +25,7 @@ type BillingRuntime = {
   termsVersion?: string;
 };
 
-const DEV_FALLBACK: Record<keyof BillingRuntime, string> = {
+const DEV_FALLBACK: Record<keyof BillingRuntime, string | undefined> = {
   paymentUrl: 'https://payments.compute.dev.ddcdragon.com',
   termsVersion: 'dev',
 };
