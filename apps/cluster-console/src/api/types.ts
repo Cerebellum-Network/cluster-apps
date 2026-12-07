@@ -516,6 +516,8 @@ export interface UsageByNode extends UsageAmounts {
 
 export interface UsageByBucket extends UsageAmounts {
   bucket: number;
+  /** The bucket's owner on the blockchain (hex, no 0x); null when unread, absent from an older backend. */
+  account?: string | null;
   sandboxes: number;
   last_active: string;
 }

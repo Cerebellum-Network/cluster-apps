@@ -25,6 +25,7 @@ import { color, mono, text } from '@cluster-apps/developer-console/src/theme/tok
 
 import type { SourceError } from '~/api/types';
 import { ApiError } from '~/api/client';
+import { PaymentError } from '~/api/payment';
 import { time } from '~/format';
 
 export { color, mono, text };
@@ -206,6 +207,7 @@ export function PageHeader({
 export function asSourceError(e: SourceError | ApiError | Error | string): SourceError {
   if (typeof e === 'string') return { source: '', detail: e };
   if (e instanceof ApiError) return e.source ?? { source: 'console backend', detail: e.message };
+  if (e instanceof PaymentError) return { source: 'Payment Service', status: e.status, detail: e.message };
   if (e instanceof Error) return { source: 'console backend', detail: e.message };
   return e;
 }
@@ -218,6 +220,7 @@ function sourceName(s: string): string {
     'egress-proxy': 'the egress proxy',
     blockchain: 'the blockchain',
     'console backend': 'the console backend',
+    'Payment Service': 'the Payment Service',
   };
   if (head.startsWith('DAC')) return 'DAC';
   return names[head] ?? head;

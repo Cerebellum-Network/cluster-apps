@@ -5,6 +5,7 @@ interface ImportMetaEnv {
   readonly VITE_WALLET_ORIGIN?: string;
   readonly VITE_WALLET_TRANSPORT?: string;
   readonly VITE_NETWORK?: string;
+  readonly VITE_PAYMENT_URL?: string;
 }
 
 interface ImportMeta {
@@ -17,6 +18,7 @@ interface RuntimeConfig {
   walletOrigin?: string;
   walletTransport?: 'iframe' | 'popup';
   network?: string;
+  paymentUrl?: string;
 }
 
 interface Window {
