@@ -176,7 +176,7 @@ export function slowestP95(nodes: readonly DeliveryNode[]): { ms: number; node: 
  * Whether a model a node reports is an instance on that node. A resource agent
  * lists its whole catalogue as `pending` models with no GPUs next to the ones it
  * runs; those are catalogue entries, not instances. An instance is loading,
- * ready or in error, or holds GPUs.
+ * ready, unloading, degraded or in error, or holds GPUs.
  */
 export function isInstance(m: Pick<InferenceModel, 'status' | 'device_ids'>): boolean {
   // Nodes list their whole bucket catalogue as `pending`, sometimes with the
@@ -185,7 +185,7 @@ export function isInstance(m: Pick<InferenceModel, 'status' | 'device_ids'>): bo
   return INSTANCE_STATES.has(m.status) || (Array.isArray(m.device_ids) && m.device_ids.length > 0);
 }
 
-const INSTANCE_STATES = new Set(['loading', 'ready', 'unloading', 'error']);
+const INSTANCE_STATES = new Set(['loading', 'ready', 'unloading', 'degraded', 'error']);
 
 /** Requests in flight and requests at once, over the models that have capacity. */
 export function nowLoad(models: readonly ModelView[]): { inFlight: number; capacity: number; serving: number } {

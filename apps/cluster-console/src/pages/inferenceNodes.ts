@@ -1,5 +1,8 @@
 import type { InferenceNodeMetrics } from '~/api/metricsTypes';
+import type { ModelLoad } from '~/api/modelControl';
 import type { NodeView } from '~/api/types';
+
+import { phaseWords } from '~/modelControl/progress';
 
 import { cardsLine, gpuIds, metricsFor, poolHosts, type PoolHost } from './gpuPool';
 import { isInstance, sumKnown } from './serviceMath';
@@ -17,6 +20,8 @@ export interface Instance {
   bucket: string;
   version: string;
   status: string;
+  /** Where it is in its load, while it loads or after it failed, when the node reports it. */
+  load?: ModelLoad;
   /** The GPU ids it holds; null when the node does not say. */
   gpuIds: string[] | null;
   /** True when the node has the same name twice (another bucket or version), so the line adds both. */
@@ -46,6 +51,8 @@ export interface NodeRow {
   cards: string;
   /** A host with an inference runtime and no GPU: it passes requests on to a remote API. */
   remote: boolean;
+  /** The resource manager reports this host, so its key is a node id model control can address. */
+  managed: boolean;
   /** Up or down; null when neither the metrics nor the resource manager say. */
   up: boolean | null;
   version: string | null;
@@ -76,6 +83,7 @@ function instances(n: NodeView, host: PoolHost): Instance[] {
       bucket: m.bucket,
       version: m.version,
       status: m.status,
+      load: m.load,
       // A host that cannot say what each GPU holds does not say it per model either.
       gpuIds: host.known || ids ? ids : null,
       ambiguous: (names.get(m.name) ?? 0) > 1,
@@ -100,6 +108,7 @@ export function nodeRows(nodes: readonly NodeView[], metrics: readonly Inference
       provider: h.provider,
       cards: cardsLine(h),
       remote: h.gpus.length === 0,
+      managed: true,
       up: nodeUp(h.healthy, m),
       version: m?.version ?? null,
       lastSeen: m?.last_seen ?? n.last_seen,
@@ -128,6 +137,7 @@ export function nodeRows(nodes: readonly NodeView[], metrics: readonly Inference
       provider: null,
       cards: '',
       remote: false,
+      managed: false,
       up: m.up,
       version: m.version,
       lastSeen: m.last_seen,
@@ -149,12 +159,17 @@ export function nodeRows(nodes: readonly NodeView[], metrics: readonly Inference
 const HOLDING = new Set(['loading', 'ready', 'unloading']);
 const holdsMemory = (status: string) => HOLDING.has(status);
 
+/** An instance's state in words: the load phase while it loads (when reported), else its status. */
+export function instanceState(i: Pick<Instance, 'status' | 'load'>): string {
+  return phaseWords(i.load) ?? stateWords(i.status);
+}
+
 /** A model instance as name, state and GPUs: "GPUs not reported" when the node does not say, none for a remote host or a model not placed yet. */
 export function instanceLine(i: Instance, gpuHost: boolean): { name: string; state: string; gpus: string | null } {
   const name = i.ambiguous ? `${i.name} ${i.version}` : i.name;
-  if (!gpuHost) return { name, state: stateWords(i.status), gpus: null };
+  if (!gpuHost) return { name, state: instanceState(i), gpus: null };
   const gpus = i.gpuIds ? `GPU ${gpuIds(i.gpuIds)}` : holdsMemory(i.status) ? 'GPUs not reported' : null;
-  return { name, state: stateWords(i.status), gpus };
+  return { name, state: instanceState(i), gpus };
 }
 
 /** "GPU 0" for the id the runtime gives the GPU. */
@@ -171,4 +186,19 @@ export function vramTotals(gpus: readonly GpuRow[]): { used: number; total: numb
 export function meanUtilisation(gpus: readonly GpuRow[]): number | null {
   const known = gpus.map((g) => g.utilization).filter((u): u is number => u !== null);
   return known.length === 0 ? null : known.reduce((a, b) => a + b, 0) / known.length;
+}
+
+/**
+ * Whether a row gets model-control buttons, and whether they are disabled:
+ * only a GPU host the resource manager reports has them (a remote API host has
+ * no GPUs to place a model on, a metrics-only row has no node id); anything
+ * but a node known to be up is offline.
+ */
+export function modelControls(r: Pick<NodeRow, 'managed' | 'remote' | 'up'>): { show: boolean; offline: boolean } {
+  return { show: r.managed && !r.remote, offline: r.up !== true };
+}
+
+/** The row `?node=` points at, or null when no row has that key (the page then expands nothing). */
+export function rowToOpen(rows: readonly Pick<NodeRow, 'key'>[], node: string | null): string | null {
+  return node !== null && rows.some((r) => r.key === node) ? node : null;
 }

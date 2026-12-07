@@ -3,7 +3,16 @@ import { describe, expect, it } from 'vitest';
 import type { InferenceNodeMetrics } from '~/api/metricsTypes';
 import type { ModelOnNode, NodeView } from '~/api/types';
 
-import { instanceLine, meanUtilisation, nodeRows, nodeUp, stateWords, vramTotals } from './inferenceNodes';
+import {
+  instanceLine,
+  meanUtilisation,
+  modelControls,
+  nodeRows,
+  nodeUp,
+  rowToOpen,
+  stateWords,
+  vramTotals,
+} from './inferenceNodes';
 import { isInstance, joinModels, mergeNodes } from './serviceMath';
 
 const dev = (device_id: string, used = 0) => ({
@@ -126,6 +135,38 @@ describe('instanceLine', () => {
     expect(instanceLine({ ...glm, gpuIds: null }, true).gpus).toBe('GPUs not reported');
     expect(instanceLine({ ...glm, gpuIds: null, status: 'pending' }, true).gpus).toBeNull();
   });
+  it('says the load phase while the node reports one, and the status when it does not', () => {
+    const dl = {
+      ...glm,
+      status: 'loading',
+      load: { phase: 'downloading' as const, started_at: '2026-12-01T10:00:00Z', download: { done: 4, total: 10 } },
+    };
+    expect(instanceLine(dl, true).state).toBe('Downloading weights 40%');
+    expect(instanceLine({ ...dl, load: { phase: 'loading', started_at: '2026-12-01T10:00:00Z' } }, false).state).toBe(
+      'Loading',
+    );
+    expect(instanceLine({ ...dl, load: undefined }, true).state).toBe('Loading');
+    expect(instanceLine({ ...dl, status: 'ready', load: undefined }, true).state).toBe('Ready');
+  });
+  it('reads the phase from the node report', () => {
+    const n = node('p', {
+      devices: [dev('0', 1)],
+      models: [
+        {
+          name: 'm',
+          version: 'v1',
+          bucket: '1',
+          status: 'loading',
+          ceiling: null,
+          in_flight: null,
+          queue: null,
+          device_ids: ['0'],
+          load: { phase: 'downloading', started_at: '2026-12-01T10:00:00Z', download: { done: 1, total: 2 } },
+        },
+      ],
+    });
+    expect(instanceLine(nodeRows([n], [])[0].instances[0], true).state).toBe('Downloading weights 50%');
+  });
   it('adds the version when a name appears twice', () => {
     const two = node('t', {
       devices: [dev('0')],
@@ -204,5 +245,39 @@ describe('a real report: the catalogue next to the loaded models', () => {
     expect(isInstance(mod('x', ['0'], 'pending'))).toBe(false);
     expect(isInstance(mod('x', null, 'loading'))).toBe(true);
     expect(isInstance(mod('x', null, 'error'))).toBe(true);
+  });
+});
+
+describe('modelControls', () => {
+  it('shows for a managed GPU host and is offline unless the node is up', () => {
+    expect(modelControls({ managed: true, remote: false, up: true })).toEqual({ show: true, offline: false });
+    expect(modelControls({ managed: true, remote: false, up: false })).toEqual({ show: true, offline: true });
+    expect(modelControls({ managed: true, remote: false, up: null })).toEqual({ show: true, offline: true });
+  });
+
+  it('never shows for a remote API host or a row without a node id', () => {
+    expect(modelControls({ managed: true, remote: true, up: true }).show).toBe(false);
+    expect(modelControls({ managed: false, remote: false, up: true }).show).toBe(false);
+  });
+
+  it('marks rows from the node report as managed and metrics-only rows as not', () => {
+    const rows = nodeRows(
+      [node('a', { devices: [dev('0')], models: [] }), node('z', { devices: [], models: [] })],
+      [{ node: 'only-metrics', version: null, up: true, last_seen: null, gpus: [] }],
+    );
+    expect(rows.map((r) => [r.key, modelControls(r).show])).toEqual([
+      ['a', true],
+      ['only-metrics', false],
+      ['z', false],
+    ]);
+  });
+});
+
+describe('rowToOpen', () => {
+  const rows = [{ key: 'a' }, { key: 'b' }];
+  it('returns the node when a row has that key, else null', () => {
+    expect(rowToOpen(rows, 'b')).toBe('b');
+    expect(rowToOpen(rows, 'gone')).toBeNull();
+    expect(rowToOpen(rows, null)).toBeNull();
   });
 });

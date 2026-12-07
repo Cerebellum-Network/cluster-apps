@@ -11,6 +11,7 @@ import { Delivery } from '~/pages/Delivery';
 import { Egress } from '~/pages/Egress';
 import { Inference } from '~/pages/Inference';
 import { Login } from '~/pages/Login';
+import { ModelSettings } from '~/pages/ModelSettings';
 import { Nodes } from '~/pages/Nodes';
 import { Overview } from '~/pages/Overview';
 import { Plans } from '~/pages/Plans';
@@ -59,6 +60,7 @@ const router = createBrowserRouter([
           { path: 'storage', element: <Storage /> },
           { path: 'delivery', element: <Delivery /> },
           { path: 'inference', element: <Inference /> },
+          { path: 'inference/nodes/:nodeId/models/:bucket/:name/:version', element: <ModelSettings /> },
           {
             // A service: live nodes and usage on top, then its lists.
             path: 'sandboxes',

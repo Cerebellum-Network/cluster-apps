@@ -4,6 +4,8 @@
  * the wire's snake_case.
  */
 
+import type { LoadProgress } from './modelControl';
+
 /** A source that did not answer: the console shows it as missing, with why. */
 export interface SourceError {
   source: string;
@@ -127,7 +129,7 @@ export interface SandboxRuntime {
   disk_free_gib: number | null;
 }
 
-export interface InferenceModel {
+export interface InferenceModel extends LoadProgress {
   name: string;
   version: string;
   bucket: string;
@@ -151,6 +153,8 @@ export interface NodeView {
   id: string;
   host: string;
   healthy: boolean;
+  /** `offline` once the node's reports stopped (resource manager's freshness window); an older backend omits it. */
+  status?: 'online' | 'offline';
   last_seen: string;
   modules: string[];
   runtimes: string[];
