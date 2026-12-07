@@ -9,6 +9,7 @@ import {
   fieldsFromOverrides,
   formatDevices,
   engineChoice,
+  withoutEngineEnv,
   engineFields,
   parseAdvanced,
   planReload,
@@ -397,5 +398,19 @@ describe('choosing the engine', () => {
     const plan = planReload({ currentDevices: ['0'], currentOverrides: current, devices: ['0'], overrides: next });
     expect(choice.switching).toBe(false);
     expect(plan.empty).toBe(true);
+  });
+});
+
+describe('environment on an engine switch', () => {
+  const env = { VLLM_X: '1', SGLANG_A: '1', SGL_B: '1', NCCL_Y: '2', CUDA_Z: '3' };
+
+  it('drops the previous engine\u2019s variables and keeps the rest', () => {
+    expect(withoutEngineEnv(env, 'vllm')).toEqual({ SGLANG_A: '1', SGL_B: '1', NCCL_Y: '2', CUDA_Z: '3' });
+    expect(withoutEngineEnv(env, 'sglang')).toEqual({ VLLM_X: '1', NCCL_Y: '2', CUDA_Z: '3' });
+  });
+
+  it('keeps everything for an engine it does not know', () => {
+    expect(withoutEngineEnv(env, 'other')).toEqual(env);
+    expect(withoutEngineEnv(env, undefined)).toEqual(env);
   });
 });

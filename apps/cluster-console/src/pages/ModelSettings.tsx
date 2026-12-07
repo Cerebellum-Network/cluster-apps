@@ -38,6 +38,7 @@ import {
   type FieldDef,
   type FieldValues,
   withoutEngineBlocks,
+  withoutEngineEnv,
 } from '~/modelControl/overrides';
 import { EngineSelect } from '~/modelControl/EngineSelect';
 import { SettingsForm } from '~/modelControl/SettingsForm';
@@ -142,7 +143,7 @@ function Editor({
   const [devices, setDevices] = useState<string[]>(initialDevices);
   // Only the fields the user edited; every other field reads empty and keeps what runs.
   const [fieldEdits, setFieldEdits] = useState<FieldValues>({});
-  // Another engine starts from nothing of the running one's: its argument blocks and environment are not carried over.
+  // Another engine starts from nothing of the running one's: its argument blocks and its own environment variables (not NCCL_*, CUDA_*, ...) are not carried over.
   const initialAdvanced = () => {
     const e = extraFromOverrides(s.overrides, defs);
     const kept = switching ? withoutEngineBlocks(e, choice.available) : e;
@@ -150,7 +151,7 @@ function Editor({
   };
   const [advanced, setAdvanced] = useState(initialAdvanced);
   const runningEnv = useMemo(() => (s.overrides_reported ? envOf(s.overrides) : {}), [s]);
-  const initialEnv = () => (switching ? [] : envRowsFrom(runningEnv));
+  const initialEnv = () => envRowsFrom(switching ? withoutEngineEnv(runningEnv, choice.running) : runningEnv);
   const [envRows, setEnvRows] = useState<EnvRow[]>(initialEnv);
   const envId = useRef(1000);
   const [confirm, setConfirm] = useState(false);

@@ -191,6 +191,18 @@ export function extraFromOverrides(overrides: Overrides | null, defs: FieldDef[]
   return out;
 }
 
+/** The environment-variable prefixes each engine owns; everything else (`NCCL_*`, `CUDA_*`, ...) is not the engine's. */
+export const ENGINE_ENV_PREFIXES: Record<string, readonly string[]> = {
+  vllm: ['VLLM_'],
+  sglang: ['SGLANG_', 'SGL_'],
+};
+
+/** `env` without the variables owned by `engine`, the one being switched away from. */
+export function withoutEngineEnv(env: Record<string, string>, engine: string | undefined): Record<string, string> {
+  const prefixes = (engine && ENGINE_ENV_PREFIXES[engine]) || [];
+  return Object.fromEntries(Object.entries(env).filter(([name]) => !prefixes.some((p) => name.startsWith(p))));
+}
+
 /** `overrides` without the argument blocks of `engines`, in every stage: what is left of another engine's settings is nothing. */
 export function withoutEngineBlocks(overrides: Overrides, engines: readonly string[]): Overrides {
   let out = overrides;
