@@ -1,16 +1,15 @@
-import { useMemo, useRef, type MouseEvent, type ReactNode } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { useMemo, useRef } from 'react';
+import { useLocation } from 'react-router-dom';
 import { Box, Stack, Typography } from '@cluster-apps/ui';
 import { ToggleButton, ToggleButtonGroup } from '@mui/material';
 
 import type { FleetView, InferenceHistory } from '~/api/metricsTypes';
 import type { DACView, InferenceView, ModelOnNode, NodesView } from '~/api/types';
-import { QuotaBar, SERIES, TimeChart } from '~/components/charts';
+import { SERIES, TimeChart } from '~/components/charts';
 import { useFilters } from '~/components/Filters';
 import {
   color,
   CouldNotRead,
-  Facts,
   Figure,
   Figures,
   hairline,
@@ -23,28 +22,16 @@ import {
   RowsTable,
   Status,
   text,
-  UpStatus,
 } from '~/components/ui';
-import { ago, bytes, compact, num, percent, plural, shortKey } from '~/format';
+import { compact, num, percent, plural, shortKey } from '~/format';
 import { useView } from '~/hooks/useView';
-import { InstanceActions } from '~/modelControl/InstanceActions';
-import { LoadModelButton } from '~/modelControl/LoadModelButton';
-import { nodeFromSearch, settingsUrl } from '~/modelControl/location';
+import { nodeFromSearch } from '~/modelControl/location';
 
+import { useDownRows } from './DownRows';
+import { NodeDetail, nodeColumns } from './NodesTable';
 import { capacityByCard, poolCapacity, poolHosts, type CardCapacity } from './gpuPool';
-import {
-  gpuName,
-  instanceLine,
-  instanceState,
-  meanUtilisation,
-  modelControls,
-  nodeRows,
-  rowToOpen,
-  stateWords,
-  vramTotals,
-  type GpuRow,
-  type NodeRow,
-} from './inferenceNodes';
+import { GROUP } from './nodeOrder';
+import { nodeGroup, nodeRows, rowToOpen, stateWords, type NodeRow } from './inferenceNodes';
 import { aligned, joinModels, lastKnown, missingLine, nowLoad, peakOf, sumKnown, type ModelRow } from './serviceMath';
 
 const DEFAULT_DAYS = 7;
@@ -82,6 +69,13 @@ export function Inference() {
   const nodes = useMemo(
     () => (nv.data || fv.data ? nodeRows(nv.data?.items ?? [], fv.data?.inference ?? []) : null),
     [nv.data, fv.data],
+  );
+
+  const down = useDownRows(
+    nodes ?? [],
+    (r) => nodeGroup(r) === GROUP.down,
+    (r) => r.key,
+    openNode,
   );
 
   // A load, reload or unload changed what the nodes report: read it again, and the usage figures that follow it.
@@ -200,7 +194,7 @@ export function Inference() {
           <Panel
             flush
             title="Inference nodes"
-            subtitle="Each host with its GPU cards, the models it runs and the GPUs they hold. A loaded model holds its GPUs even when idle. Open a node for its GPUs."
+            subtitle="Each node with its GPU cards, the model instances on it and what they use. A loaded model holds its GPUs even when idle. Expand a node for its GPU cards and instances."
           >
             {nv.error && fv.error && !nodes?.length ? (
               <Box sx={{ padding: '16px 22px' }}>
@@ -209,26 +203,19 @@ export function Inference() {
             ) : !nodes ? (
               <Loading />
             ) : (
-              <RowsTable
-                rows={nodes}
-                rowKey={(r) => r.key}
-                empty="No node reports an inference module."
-                columns={[
-                  { label: 'Node', render: (r) => <NodeName r={r} /> },
-                  { label: 'Provider', render: (r) => r.provider ?? <Quiet>Not reported</Quiet> },
-                  {
-                    label: 'GPU cards',
-                    render: (r) =>
-                      r.cards || (r.remote ? <Quiet>No GPU · remote API</Quiet> : <Quiet>No GPU reported</Quiet>),
-                  },
-                  { label: 'Status', render: (r) => <UpStatus up={r.up} /> },
-                  { label: 'Model instances', width: 260, render: (r, open) => <Instances r={r} open={open} /> },
-                  { label: 'GPU utilisation', render: (r) => <Utilisation r={r} /> },
-                  { label: 'VRAM', width: 300, render: (r) => <Vram gpus={r.gpus} /> },
-                ]}
-                openKey={rowToOpen(nodes, openNode)}
-                detail={(r) => <NodeDetail r={r} onChanged={refreshNodes} />}
-              />
+              <>
+                <RowsTable
+                  rows={down.rows}
+                  rowKey={(r) => r.key}
+                  rowHeight={64}
+                  tight
+                  empty="No node reports an inference module."
+                  columns={nodeColumns<NodeRow>({ node: (r) => r })}
+                  openKey={rowToOpen(down.rows, openNode)}
+                  detail={(r) => <NodeDetail r={r} onChanged={refreshNodes} />}
+                />
+                {down.toggle}
+              </>
             )}
           </Panel>
 
@@ -395,8 +382,6 @@ function useHeld<T>(data: T | null): T | null {
   return data ?? last.current;
 }
 
-const Quiet = ({ children }: { children: ReactNode }) => <Typography sx={text.caption}>{children}</Typography>;
-
 /** GPUs holding a model against free, across the pool, then per card. */
 function PoolFigure({
   pool,
@@ -437,200 +422,4 @@ function cardHolding(c: CardCapacity): string {
   if (known === 0) return 'not reported';
   const line = `${num(c.holding, 0)} of ${num(known, 0)}`;
   return c.unknown > 0 ? `${line} (+${num(c.unknown, 0)} not reported)` : line;
-}
-
-function NodeName({ r }: { r: NodeRow }) {
-  return (
-    <Box>
-      <Typography sx={{ fontSize: 13, fontWeight: 600, whiteSpace: 'nowrap' }}>{r.name}</Typography>
-      {r.sub && <Mono title={r.sub}>{shortKey(r.sub, 8, 6)}</Mono>}
-    </Box>
-  );
-}
-
-/**
- * Each model on the node with its state and the GPUs it holds. An open row
- * lists them in its detail (with Settings and Unload), so this cell then steps aside.
- */
-function Instances({ r, open }: { r: NodeRow; open: boolean }) {
-  const controls = modelControls(r).show;
-  if (open && controls) return null;
-  if (r.instances.length === 0) return <Quiet>No model</Quiet>;
-  return (
-    <Stack spacing={0.5}>
-      {r.instances.map((i) => {
-        const line = instanceLine(i, !r.remote);
-        return (
-          <Box key={i.key}>
-            {controls ? (
-              <Typography
-                component={Link}
-                to={settingsUrl(r.key, i)}
-                onClick={(e: MouseEvent) => e.stopPropagation()}
-                sx={{
-                  fontSize: 13,
-                  fontWeight: 600,
-                  color: color.primary,
-                  textDecoration: 'none',
-                  '&:hover': { textDecoration: 'underline' },
-                }}
-              >
-                {line.name}
-              </Typography>
-            ) : (
-              <Typography component="span" sx={{ fontSize: 13, fontWeight: 600 }}>
-                {line.name}
-              </Typography>
-            )}
-            <Typography component="span" sx={text.caption}>
-              {' '}
-              · {line.state}
-              {line.gpus ? ` · ${line.gpus}` : ''}
-            </Typography>
-          </Box>
-        );
-      })}
-    </Stack>
-  );
-}
-
-function Utilisation({ r }: { r: NodeRow }) {
-  if (r.gpus.length === 0) return r.remote ? <>—</> : <Quiet>No reading</Quiet>;
-  const mean = meanUtilisation(r.gpus);
-  if (mean === null) return <Quiet>No reading</Quiet>;
-  return (
-    <Box>
-      {percent(mean, 1)}
-      {r.gpus.length > 1 && <Typography sx={text.caption}>mean of {r.gpus.length} GPUs</Typography>}
-    </Box>
-  );
-}
-
-function Vram({ gpus }: { gpus: GpuRow[] }) {
-  if (gpus.length === 0) return <>—</>;
-  const v = vramTotals(gpus);
-  if (!v) return <Quiet>No reading</Quiet>;
-  return <QuotaBar total={v.total} quota={null} used={v.used} format={bytes} noQuota totalLabel="of GPU memory" />;
-}
-
-/** An opened node: one card per GPU, then when it was last read. */
-function NodeDetail({ r, onChanged }: { r: NodeRow; onChanged: () => void }) {
-  return (
-    <Stack spacing={1.5}>
-      <ModelControl r={r} onChanged={onChanged} />
-      {r.gpus.length > 0 ? (
-        <Box
-          sx={{
-            display: 'grid',
-            gap: 1.5,
-            gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))',
-          }}
-        >
-          {r.gpus.map((g) => (
-            <GpuCard key={g.id} g={g} />
-          ))}
-        </Box>
-      ) : (
-        <Typography sx={text.secondary}>
-          {r.remote ? 'No GPU: this node passes requests on to a remote API.' : 'This node reports no GPU.'}
-        </Typography>
-      )}
-      <Facts
-        items={[
-          ['Last reading', ago(r.lastSeen)],
-          ['Version', r.version ?? '—'],
-        ]}
-      />
-    </Stack>
-  );
-}
-
-/** The node's model instances with Settings and Unload each, and Load a model; not for a host with no GPU. */
-function ModelControl({ r, onChanged }: { r: NodeRow; onChanged: () => void }) {
-  const { show, offline } = modelControls(r);
-  if (!show) return null;
-  return (
-    <Box>
-      <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ paddingBottom: '6px' }}>
-        <Typography sx={text.label}>Model instances</Typography>
-        <LoadModelButton nodeId={r.key} offline={offline} onLoaded={onChanged} />
-      </Stack>
-      {r.instances.length === 0 ? (
-        <Typography sx={text.secondary}>No model on this node.</Typography>
-      ) : (
-        r.instances.map((i) => {
-          const line = instanceLine(i, true);
-          return (
-            <Stack
-              key={i.key}
-              direction="row"
-              justifyContent="space-between"
-              alignItems="center"
-              sx={{ padding: '6px 0', borderTop: `1px solid ${color.grid}` }}
-            >
-              <Box minWidth={0}>
-                <Typography component="span" sx={{ fontSize: 13, fontWeight: 600 }}>
-                  {line.name}
-                </Typography>
-                <Typography component="span" sx={text.caption}>
-                  {' '}
-                  · {line.state}
-                  {line.gpus ? ` · ${line.gpus}` : ''}
-                </Typography>
-              </Box>
-              <InstanceActions
-                nodeId={r.key}
-                model={{ bucket: i.bucket, name: i.name, version: i.version, status: i.status }}
-                deviceIds={i.gpuIds}
-                offline={offline}
-                onChanged={onChanged}
-              />
-            </Stack>
-          );
-        })
-      )}
-    </Box>
-  );
-}
-
-function GpuCard({ g }: { g: GpuRow }) {
-  const holders =
-    g.holders === null
-      ? null
-      : g.holders.map((h) => `${h.ambiguous ? `${h.name} ${h.version}` : h.name} · ${instanceState(h)}`);
-  return (
-    <Box sx={{ border: hairline, borderRadius: '10px', padding: '10px 12px', backgroundColor: color.surface }}>
-      <Stack direction="row" justifyContent="space-between" alignItems="baseline">
-        <Typography sx={{ fontSize: 13, fontWeight: 600 }}>{gpuName(g.id)}</Typography>
-        <Typography sx={text.caption}>{g.card ?? 'Card not reported'}</Typography>
-      </Stack>
-      <Box sx={{ margin: '8px 0' }}>
-        {g.usedBytes !== null && g.totalBytes !== null ? (
-          <QuotaBar
-            total={g.totalBytes}
-            quota={null}
-            used={g.usedBytes}
-            format={bytes}
-            noQuota
-            totalLabel="of GPU memory"
-          />
-        ) : (
-          <Quiet>No memory reading</Quiet>
-        )}
-      </Box>
-      <Typography sx={{ fontSize: 13 }}>
-        {holders === null ? (
-          <Quiet>Not reported what it holds</Quiet>
-        ) : holders.length === 0 ? (
-          'Free'
-        ) : (
-          holders.join(', ')
-        )}
-      </Typography>
-      <Typography sx={text.caption}>
-        {g.utilization !== null ? `${percent(g.utilization, 1)} utilised` : 'No utilisation reading'}
-      </Typography>
-      {g.uuid && <Mono title={g.uuid}>{g.uuid}</Mono>}
-    </Box>
-  );
 }

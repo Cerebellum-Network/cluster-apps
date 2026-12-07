@@ -5,7 +5,7 @@ import { ConsoleApi } from './client';
 const ok = () => new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } });
 
 describe('ConsoleApi', () => {
-  it('sends the session token on GET and POST', async () => {
+  it('sends the session token on every method, including POST', async () => {
     const seen: Record<string, string | undefined> = {};
     const fetchImpl = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
       const h = (init?.headers ?? {}) as Record<string, string>;
@@ -15,7 +15,8 @@ describe('ConsoleApi', () => {
     const api = new ConsoleApi('https://cb', () => 'tok', fetchImpl);
     await api.get('/x');
     await api.post('/x', {});
-    expect(seen).toEqual({ GET: 'Bearer tok', POST: 'Bearer tok' });
+    await api.del('/x');
+    expect(seen).toEqual({ GET: 'Bearer tok', POST: 'Bearer tok', DELETE: 'Bearer tok' });
   });
 
   it('sends no Authorization header before sign-in', async () => {

@@ -1,10 +1,15 @@
-import { useState } from 'react';
+import { useState, type ComponentProps } from 'react';
 import { Box, Stack, Typography } from '@cluster-apps/ui';
 import { Button, TextField } from '@mui/material';
 import { KeyboardArrowDown, KeyboardArrowRight } from '@mui/icons-material';
 
 import { color, hairline, mono, text } from '~/components/ui';
 
+import type { EngineSchema } from '~/api/modelControl';
+
+import { AdvancedEditor } from './AdvancedEditor';
+import { EnvEditor } from './EnvEditor';
+import { EMPTY_SCHEMA, RESOLVED_WORDS, type ArgIssue, type Resolved } from './engineSchema';
 import { FIELDS, type FieldDef, type FieldValues } from './overrides';
 
 const ENUM_LABEL: Record<string, string> = { true: 'On', false: 'Off' };
@@ -20,22 +25,31 @@ export function readable(def: FieldDef, value: string, fallback?: string): strin
   return def.unit ? `${v} ${def.unit}` : v;
 }
 
+const DEFAULT_CHOICE = '__default';
+
 function FieldInput({
   def,
   value,
   onChange,
   disabled,
   error,
+  touched,
+  keeps,
 }: {
   def: FieldDef;
   value: string;
   onChange: (v: string) => void;
   disabled?: boolean;
   error?: string;
+  /** The field was edited: an empty value is then the default, not "no change". */
+  touched?: boolean;
+  /** Untouched, the field keeps a running value that is not the default. */
+  keeps?: boolean;
 }) {
+  const placeholder = keeps ? 'Unchanged' : 'Default';
   const common = {
     size: 'small' as const,
-    value,
+    value: touched && def.kind !== 'int' && def.kind !== 'float' && value === '' && keeps ? DEFAULT_CHOICE : value,
     disabled,
     error: !!error,
     helperText: error || undefined,
@@ -44,8 +58,16 @@ function FieldInput({
   };
   if (def.kind === 'enum' || def.kind === 'bool') {
     return (
-      <TextField {...common} select SelectProps={{ native: true }} onChange={(e) => onChange(e.target.value)}>
-        <option value="">Default</option>
+      <TextField
+        {...common}
+        select
+        SelectProps={{ native: true }}
+        onChange={(e) => onChange(e.target.value === DEFAULT_CHOICE ? '' : e.target.value)}
+      >
+        <option value="" hidden={!!touched && !!keeps}>
+          {placeholder}
+        </option>
+        {keeps && <option value={DEFAULT_CHOICE}>Default</option>}
         {optionsOf(def).map((o) => (
           <option key={o} value={o}>
             {ENUM_LABEL[o] ?? o}
@@ -57,7 +79,7 @@ function FieldInput({
   return (
     <TextField
       {...common}
-      placeholder={def.placeholder ?? 'Default'}
+      placeholder={keeps ? placeholder : (def.placeholder ?? placeholder)}
       inputMode={def.kind === 'int' ? 'numeric' : 'decimal'}
       onChange={(e) => onChange(e.target.value)}
     />
@@ -68,26 +90,29 @@ function Row({
   def,
   value,
   running,
-  base,
+  edited,
   onChange,
   onReset,
   disabled,
   error,
   showRunning,
+  resolved,
 }: {
   def: FieldDef;
   value: string;
   /** The running value, or undefined when it is not known. */
   running: string | undefined;
-  /** The field text of what runs now (not the display fallback): an edit is a difference from it. */
-  base: string | undefined;
+  /** The field was edited: it has a value of its own, shown; an untouched one shows empty and keeps what runs. */
+  edited: boolean;
   onChange: (v: string) => void;
   onReset: () => void;
   disabled?: boolean;
   error?: string;
   showRunning: boolean;
+  /** What the engine runs with where no override is set: shown as the value, with "default" beside it. */
+  resolved?: Resolved;
 }) {
-  const edited = showRunning && base !== undefined && value !== base;
+  const keeps = showRunning && running !== undefined && running !== '';
   return (
     <Box
       sx={{
@@ -114,14 +139,37 @@ function Row({
       </Box>
       {showRunning && (
         <Typography sx={{ fontSize: 13, lineHeight: '40px', color: color.textSecondary }}>
-          {running === undefined ? 'Not reported' : readable(def, running)}
+          {running === undefined ? (
+            resolved === undefined ? (
+              'Not reported'
+            ) : (
+              readable(def, resolved.text)
+            )
+          ) : running === '' && resolved !== undefined ? (
+            <>
+              {readable(def, resolved.text)}
+              <Box component="span" sx={{ ...text.caption, marginLeft: '6px' }}>
+                {RESOLVED_WORDS[resolved.from]}
+              </Box>
+            </>
+          ) : (
+            readable(def, running)
+          )}
         </Typography>
       )}
       <Stack direction="row" spacing={1} alignItems="flex-start">
         <Box flex={1} minWidth={0}>
-          <FieldInput def={def} value={value} onChange={onChange} disabled={disabled} error={error} />
+          <FieldInput
+            def={def}
+            value={value}
+            onChange={onChange}
+            disabled={disabled}
+            error={error}
+            touched={edited}
+            keeps={keeps}
+          />
         </Box>
-        {edited && (
+        {showRunning && edited && (
           <Button size="small" variant="text" onClick={onReset} disabled={disabled} sx={{ minWidth: 0, height: 40 }}>
             Reset
           </Button>
@@ -133,15 +181,14 @@ function Row({
 
 /**
  * The settings fields and the Advanced JSON. Capacity-type fields show for
- * every runtime; the engine fields (vLLM arguments) show only when the model is
- * known to be vLLM, else they sit under Advanced with a note.
+ * every runtime; the engine rows come from the engine schema's roles and show
+ * only when the model's framework and those roles are known.
  */
 export function SettingsForm({
   values,
   onValues,
   running,
   engine,
-  framework,
   errors,
   advanced,
   onAdvanced,
@@ -149,16 +196,19 @@ export function SettingsForm({
   runningAdvanced,
   disabled,
   showRunning = true,
-  runningText,
+  resolvedText,
+  schema = EMPTY_SCHEMA,
+  framework,
+  argIssues = [],
+  env,
 }: {
+  /** The fields that were edited, by id; the others are not in it. (The load dialog has no running value: it keeps every field.) */
   values: FieldValues;
   onValues: (v: FieldValues) => void;
   /** The field texts of what runs now; null when the node does not report them. */
   running: FieldValues | null;
   /** The engine rows (`engineFields`); none when the engine or its roles are unknown. */
   engine: FieldDef[];
-  /** The engine's name, for the section header and where its arguments go in the JSON. */
-  framework?: string;
   errors: Record<string, string>;
   advanced: string;
   onAdvanced: (t: string) => void;
@@ -167,24 +217,32 @@ export function SettingsForm({
   runningAdvanced?: string;
   disabled?: boolean;
   showRunning?: boolean;
-  /** Overrides the running text of a field (the reported context length when none is set). */
-  runningText?: (def: FieldDef) => string | undefined;
+  /** What the engine runs a field with when no override is set (its resolved value and where it comes from), if the node says. */
+  resolvedText?: (def: FieldDef) => Resolved | undefined;
+  /** What the node's engine accepts; empty when it cannot say, and the editors take free text. */
+  schema?: EngineSchema;
+  /** The engine's name: the section header and where its arguments go in the JSON. */
+  framework?: string;
+  argIssues?: ArgIssue[];
+  /** The Engine environment editor's props; absent: no such editor (the load dialog). */
+  env?: ComponentProps<typeof EnvEditor>;
 }) {
   const [open, setOpen] = useState(!!advanced.trim() || engine.length === 0);
   const rowFor = (def: FieldDef) => {
-    const r = running ? (runningText?.(def) ?? running[def.id]) : undefined;
+    const r = running ? running[def.id] : undefined;
     return (
       <Row
         key={def.id}
         def={def}
         value={values[def.id] ?? ''}
         running={r === undefined ? undefined : r}
-        base={running?.[def.id]}
+        edited={def.id in values}
         onChange={(v) => onValues({ ...values, [def.id]: v })}
-        onReset={() => onValues({ ...values, [def.id]: running?.[def.id] ?? '' })}
+        onReset={() => onValues(Object.fromEntries(Object.entries(values).filter(([id]) => id !== def.id)))}
         disabled={disabled}
         error={errors[def.id]}
         showRunning={showRunning}
+        resolved={resolvedText?.(def)}
       />
     );
   };
@@ -217,6 +275,7 @@ export function SettingsForm({
           {engine.map(rowFor)}
         </>
       )}
+      {env && <EnvEditor {...env} disabled={disabled} />}
       <Box sx={{ borderTop: hairline }}>
         <Button
           variant="text"
@@ -230,36 +289,16 @@ export function SettingsForm({
         </Button>
         {open && (
           <Box sx={{ padding: '0 0 16px' }}>
-            <Box sx={{ padding: '10px 22px 0' }}>
-              <Typography sx={{ ...text.secondary, marginBottom: '6px' }}>
-                JSON, merged with the settings above. Engine arguments go in{' '}
-                <Box component="span" sx={{ fontFamily: mono }}>
-                  inference.{framework ?? 'vllm'}
-                </Box>
-                .{showRunning && runningAdvanced !== undefined && ' Running now: '}
-                {showRunning && runningAdvanced !== undefined && (
-                  <Box component="span" sx={{ fontFamily: mono }}>
-                    {runningAdvanced.replace(/\s+/g, ' ')}
-                  </Box>
-                )}
-              </Typography>
-              <TextField
-                multiline
-                minRows={4}
-                fullWidth
-                value={advanced}
-                disabled={disabled}
-                onChange={(e) => onAdvanced(e.target.value)}
-                error={!!advancedError}
-                helperText={advancedError || ' '}
-                placeholder={'{\n  "inference": { "instances": 2 }\n}'}
-                inputProps={{
-                  'aria-label': 'Advanced settings as JSON',
-                  spellCheck: false,
-                  style: { fontFamily: mono, fontSize: 12.5 },
-                }}
-              />
-            </Box>
+            <AdvancedEditor
+              advanced={advanced}
+              onAdvanced={onAdvanced}
+              schema={schema}
+              framework={framework}
+              jsonError={advancedError}
+              issues={argIssues}
+              running={showRunning ? runningAdvanced : undefined}
+              disabled={disabled}
+            />
           </Box>
         )}
       </Box>

@@ -4,7 +4,7 @@
  * the wire's snake_case.
  */
 
-import type { LoadProgress } from './modelControl';
+import type { EngineReport, LoadProgress } from './modelControl';
 
 /** A source that did not answer: the console shows it as missing, with why. */
 export interface SourceError {
@@ -20,6 +20,25 @@ export interface Cluster {
 
 export type Role = 'manager' | 'provider';
 
+/** An Inference Operator admitted by the cluster team, as `GET /operators` lists it. */
+export interface PublicOperator {
+  id: string;
+  name: string;
+  url: string;
+  provider_account?: string;
+  provider_name?: string;
+}
+
+/** A provider the wallet acts for: itself (`self`) or a team account it is a proxy of. */
+export interface ProviderMembership {
+  /** The provider's chain account (hex public key). */
+  account: string;
+  name: string;
+  /** The wallet itself, as its own provider. */
+  self?: boolean;
+  operators: { id: string; name: string; url: string }[];
+}
+
 export interface SessionInfo {
   session?: string;
   account: string;
@@ -27,6 +46,8 @@ export interface SessionInfo {
   /** How the manager role was granted: on the blockchain, or by backend config (devnet). */
   manager_source?: 'blockchain' | 'backend_config';
   provider_nodes?: string[];
+  /** The providers this wallet belongs to, each with the Inference Operators it signs in to. */
+  providers?: ProviderMembership[];
   expires_at: string;
   cluster: Cluster;
 }
@@ -129,7 +150,7 @@ export interface SandboxRuntime {
   disk_free_gib: number | null;
 }
 
-export interface InferenceModel extends LoadProgress {
+export interface InferenceModel extends LoadProgress, EngineReport {
   name: string;
   version: string;
   bucket: string;
@@ -162,6 +183,8 @@ export interface NodeView {
   inference: { status?: string; provider?: string; devices: Device[]; models: InferenceModel[] } | null;
   agent: { status?: string; isolates_busy: number | null; isolates_warm: number | null } | null;
   chain: ChainNode | null;
+  /** RFC 3339: when the cluster first saw the node, if the backend says; orders nodes newest first. */
+  first_seen?: string;
 }
 
 export interface NodesView {

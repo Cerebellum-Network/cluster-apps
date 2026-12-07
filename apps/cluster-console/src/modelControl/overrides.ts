@@ -81,7 +81,7 @@ const ROLE_FIELDS: Array<Pick<FieldDef, 'label' | 'hint' | 'kind' | 'min' | 'max
 /** The part of an engine schema the settings rows read. */
 export interface EngineRoleSchema {
   roles?: Partial<Record<string, string>>;
-  args?: Array<{ name: string; default?: unknown; help?: string; choices?: unknown[] }>;
+  args?: Array<{ name: string; default?: unknown; help?: string; choices?: unknown[] | null }>;
 }
 
 const sameArg = (a: string, b: string) => a.replace(/-/g, '_').toLowerCase() === b.replace(/-/g, '_').toLowerCase();
@@ -186,6 +186,7 @@ export function fieldsFromOverrides(overrides: Overrides | null, defs: FieldDef[
 export function extraFromOverrides(overrides: Overrides | null, defs: FieldDef[] = FIELDS): Overrides {
   let out: Overrides = overrides ? structuredCloneJson(overrides) : {};
   for (const f of defs) out = deletePath(out, f.path);
+  out = deletePath(out, ENV_PATH);
   return out;
 }
 
@@ -242,12 +243,21 @@ function typed(def: FieldDef, value: string): unknown {
   }
 }
 
+/** The overrides' env block as a plain name → value map (non-text values read as text). */
+export function envOf(overrides: Overrides | null | undefined): Record<string, string> {
+  const e = getPath(overrides, ENV_PATH);
+  return isObject(e) ? Object.fromEntries(Object.entries(e).map(([k, v]) => [k, String(v)])) : {};
+}
+
 const TOP_KEYS = ['maxConcurrency', 'engine', 'inference', 'preprocess', 'postprocess'];
 const STAGES = ['inference', 'preprocess', 'postprocess'];
 /** Stage keys that are settings; the one other key a stage takes is the model's engine block. */
-const STAGE_KEYS = ['instances', 'maxBatchSize'];
+const STAGE_KEYS = ['instances', 'maxBatchSize', 'env'];
 /** The engine block accepted when the model's framework is not known: the backend knows `vllm` only until the node reports more. */
 export const DEFAULT_FRAMEWORK = 'vllm';
+
+/** Where the per-model engine environment lives: `{NAME: value}`, edited in its own editor. */
+export const ENV_PATH = ['inference', 'env'];
 
 export type Advanced = { ok: true; value: Overrides } | { ok: false; error: string };
 
@@ -263,7 +273,7 @@ export function parseAdvanced(
   framework: string | null | undefined = undefined,
 ): Advanced {
   const engineName = framework || DEFAULT_FRAMEWORK;
-  const ownedPaths = defs.map((f) => f.path);
+  const ownedPaths = [...defs.map((f) => f.path), ENV_PATH];
   const t = textValue.trim();
   if (t === '') return { ok: true, value: {} };
   let v: unknown;
@@ -305,18 +315,22 @@ export function parseAdvanced(
   for (const p of ownedPaths) {
     if (getPath(v, p) !== undefined) {
       const f = defs.find((x) => x.path.join('.') === p.join('.'));
-      return {
-        ok: false,
-        error: `"${p.join('.')}" is set by the ${f ? `“${f.label}”` : 'field'} above. Remove it here.`,
-      };
+      const owner = f ? `the “${f.label}” field above` : 'the Engine environment editor';
+      return { ok: false, error: `"${p.join('.')}" is set by ${owner}. Remove it here.` };
     }
   }
   return { ok: true, value: v };
 }
 
 /** The complete overrides the form stands for: fields, then the Advanced remainder. */
-export function buildOverrides(values: FieldValues, extra: Overrides, defs: FieldDef[] = FIELDS): Overrides {
+export function buildOverrides(
+  values: FieldValues,
+  extra: Overrides,
+  defs: FieldDef[] = FIELDS,
+  env: Record<string, string> = {},
+): Overrides {
   let out: Overrides = {};
+  if (Object.keys(env).length > 0) out = setPath(out, ENV_PATH, env);
   for (const f of defs) {
     const raw = values[f.id] ?? '';
     if (raw.trim() === '') continue;
@@ -347,7 +361,8 @@ export function flatten(obj: unknown, prefix = ''): Record<string, unknown> {
 
 export function labelOf(path: string, defs: FieldDef[] = FIELDS): string {
   const f = defs.find((x) => x.path.join('.') === path);
-  return f ? f.label : path;
+  const env = ENV_PATH.join('.') + '.';
+  return f ? f.label : path.startsWith(env) ? `Environment ${path.slice(env.length)}` : path;
 }
 
 /** Every leaf that differs between two overrides objects, in path order; a leaf with no override shows what runs (`effective`) as its "from". */

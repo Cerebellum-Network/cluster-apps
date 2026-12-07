@@ -1,10 +1,11 @@
 import type { InferenceNodeMetrics } from '~/api/metricsTypes';
 import type { ModelLoad } from '~/api/modelControl';
 import type { NodeView } from '~/api/types';
-
-import { phaseWords } from '~/modelControl/progress';
+import { num, percent } from '~/format';
+import { phaseWords, stepPercent } from '~/modelControl/progress';
 
 import { cardsLine, gpuIds, metricsFor, poolHosts, type PoolHost } from './gpuPool';
+import { compareNodes, GROUP, type Group } from './nodeOrder';
 import { isInstance, sumKnown } from './serviceMath';
 
 /**
@@ -22,10 +23,19 @@ export interface Instance {
   status: string;
   /** Where it is in its load, while it loads or after it failed, when the node reports it. */
   load?: ModelLoad;
+  /** A failed model: what went wrong in words, and the raw text behind it. */
+  error?: string;
+  error_detail?: string;
   /** The GPU ids it holds; null when the node does not say. */
   gpuIds: string[] | null;
   /** True when the node has the same name twice (another bucket or version), so the line adds both. */
   ambiguous: boolean;
+  /**
+   * Set when the host under the node is going or gone: the node's last report
+   * (Ready, Loading) is then stale. `stopping` reads "Stopping", `stopped` reads
+   * "was loaded", dimmed.
+   */
+  stale?: 'stopping' | 'stopped';
 }
 
 /** One GPU of a node. */
@@ -57,6 +67,10 @@ export interface NodeRow {
   up: boolean | null;
   version: string | null;
   lastSeen: string | null;
+  /** Requests in flight now, over the node's models. */
+  inFlight: number;
+  /** When the cluster first saw the node, if it says; orders nodes newest first. */
+  since: string | null;
   instances: Instance[];
   gpus: GpuRow[];
 }
@@ -84,6 +98,8 @@ function instances(n: NodeView, host: PoolHost): Instance[] {
       version: m.version,
       status: m.status,
       load: m.load,
+      error: m.error,
+      error_detail: m.error_detail,
       // A host that cannot say what each GPU holds does not say it per model either.
       gpuIds: host.known || ids ? ids : null,
       ambiguous: (names.get(m.name) ?? 0) > 1,
@@ -100,7 +116,8 @@ export function nodeRows(nodes: readonly NodeView[], metrics: readonly Inference
     const n = byId.get(h.node) as NodeView;
     const m = metricsFor(h, metrics);
     if (m) used.add(m);
-    const inst = instances(n, h);
+    const up = nodeUp(h.healthy, m);
+    const inst = instances(n, h).map((i): Instance => (up === false ? { ...i, stale: 'stopped' } : i));
     return {
       key: h.node,
       name: h.host,
@@ -109,9 +126,11 @@ export function nodeRows(nodes: readonly NodeView[], metrics: readonly Inference
       cards: cardsLine(h),
       remote: h.gpus.length === 0,
       managed: true,
-      up: nodeUp(h.healthy, m),
+      up,
       version: m?.version ?? null,
       lastSeen: m?.last_seen ?? n.last_seen,
+      inFlight: sumKnown((n.inference?.models ?? []).filter(isInstance).map((x) => x.in_flight)) ?? 0,
+      since: n.first_seen ?? null,
       instances: inst,
       gpus: h.gpus.map((g, i): GpuRow => {
         const gm = m?.gpus[i];
@@ -141,6 +160,8 @@ export function nodeRows(nodes: readonly NodeView[], metrics: readonly Inference
       up: m.up,
       version: m.version,
       lastSeen: m.last_seen,
+      inFlight: 0,
+      since: null,
       instances: [],
       gpus: m.gpus.map((g, i) => ({
         id: `${i}`,
@@ -153,15 +174,55 @@ export function nodeRows(nodes: readonly NodeView[], metrics: readonly Inference
       })),
     });
   }
-  return rows.sort((a, b) => a.name.localeCompare(b.name) || a.key.localeCompare(b.key));
+  return rows.sort((a, b) => compareNodes(nodeOrder(a), nodeOrder(b)));
 }
+
+/**
+ * Where a node sorts in a table of nodes: serving; loading (up with every model
+ * still loading); booting (not known yet); down. A node the resource manager
+ * reports has no stopped state of its own; a provider's host does (see `hostGroup`).
+ */
+export function nodeGroup(r: Pick<NodeRow, 'up' | 'instances'>): Group {
+  if (r.up === false) return GROUP.down;
+  if (r.up === null) return GROUP.booting;
+  const busy =
+    r.instances.length > 0 && r.instances.every((i) => i.load?.phase === 'downloading' || i.load?.phase === 'loading');
+  return busy ? GROUP.loading : GROUP.serving;
+}
+
+/** A node row as the shared order sees it. */
+export const nodeOrder = (r: NodeRow) => ({
+  group: nodeGroup(r),
+  inFlight: r.inFlight,
+  since: r.since,
+  name: r.name,
+  key: r.key,
+});
 
 const HOLDING = new Set(['loading', 'ready', 'unloading']);
 const holdsMemory = (status: string) => HOLDING.has(status);
 
 /** An instance's state in words: the load phase while it loads (when reported), else its status. */
-export function instanceState(i: Pick<Instance, 'status' | 'load'>): string {
+export function instanceState(i: Pick<Instance, 'status' | 'load' | 'stale'>): string {
+  if (i.stale === 'stopping') return 'Stopping';
+  if (i.stale === 'stopped') return 'was loaded';
   return phaseWords(i.load) ?? stateWords(i.status);
+}
+
+/** The engine's step counter as a 0 to 100 bar while the instance loads; null when it has none (or the instance is stale). */
+export function instanceBar(i: Pick<Instance, 'load' | 'stale'>): number | null {
+  return i.stale || i.load?.phase !== 'loading' ? null : stepPercent(i.load.step);
+}
+
+/** The row with its instances marked stale: its host is stopping or stopped, so the node's last report no longer holds. */
+export function markStale(r: NodeRow, stale: 'stopping' | 'stopped' | null): NodeRow {
+  if (!stale || r.instances.length === 0) return r;
+  const by = new Map(r.instances.map((i) => [i.key, { ...i, stale }]));
+  return {
+    ...r,
+    instances: r.instances.map((i) => by.get(i.key) as Instance),
+    gpus: r.gpus.map((g) => ({ ...g, holders: g.holders && g.holders.map((h) => by.get(h.key) ?? h) })),
+  };
 }
 
 /** A model instance as name, state and GPUs: "GPUs not reported" when the node does not say, none for a remote host or a model not placed yet. */
@@ -186,6 +247,16 @@ export function vramTotals(gpus: readonly GpuRow[]): { used: number; total: numb
 export function meanUtilisation(gpus: readonly GpuRow[]): number | null {
   const known = gpus.map((g) => g.utilization).filter((u): u is number => u !== null);
   return known.length === 0 ? null : known.reduce((a, b) => a + b, 0) / known.length;
+}
+
+/** The GPU use cell: mean utilisation (a share, 0 to 1) and memory used and total in GB; null when no GPU reports either. */
+export function gpuUse(gpus: readonly GpuRow[]): { share: number; text: string } | null {
+  const mean = meanUtilisation(gpus);
+  const v = vramTotals(gpus);
+  if (mean === null && !v) return null;
+  const gb = (n: number) => num(n / 1e9, 0);
+  const parts = [mean === null ? '' : percent(mean, 1), v ? `${gb(v.used)}/${gb(v.total)} GB` : ''];
+  return { share: mean ?? 0, text: parts.filter(Boolean).join(' · ') };
 }
 
 /**

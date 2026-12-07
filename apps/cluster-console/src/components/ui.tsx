@@ -433,11 +433,21 @@ export interface Column<T> {
   width?: number | string;
   /** Keeps the column in view while the table scrolls sideways. */
   sticky?: boolean;
+  /** Hides the column on a narrow window, where the panel is too narrow for every column. */
+  wideOnly?: boolean;
   /** A header that sorts the table: its state, and what a click does. */
   sort?: { active: boolean; dir: 'asc' | 'desc'; onSort: () => void };
   /** A header's hover note. */
   title?: string;
 }
+
+/**
+ * Below this window width a `wideOnly` column drops out of the row. The panel
+ * sits beside the side navigation, so it is about 300px narrower than the
+ * window; every column of the Inference nodes table needs about 880px.
+ */
+export const NARROW = '@media (max-width: 1179px)';
+const NARROW_HIDDEN = { [NARROW]: { display: 'none' } };
 
 /**
  * A table. A row opens in place (`detail`), or calls `onOpen` (a drawer).
@@ -452,6 +462,8 @@ export function RowsTable<T>({
   empty,
   groupHeader,
   openKey,
+  rowHeight,
+  tight,
 }: {
   rows: T[];
   columns: Column<T>[];
@@ -462,6 +474,10 @@ export function RowsTable<T>({
   groupHeader?: (r: T, i: number) => ReactNode | null;
   /** A row to open and scroll into view when it is there (once per key), e.g. from a link's `?node=`. */
   openKey?: string | null;
+  /** Height of every row's cells (px), so rows with one line of content are alike. */
+  rowHeight?: number;
+  /** Less padding between cells, for a table with many columns. */
+  tight?: boolean;
 }) {
   const [open, setOpen] = useState<string | null>(null);
   const opened = useRef<string | null>(null);
@@ -482,6 +498,7 @@ export function RowsTable<T>({
         size="small"
         sx={{
           '& td, & th': { fontSize: 13, paddingTop: '9px', paddingBottom: '9px', borderColor: color.grid },
+          ...(tight ? { '& td:not([colspan]), & th': { paddingLeft: '8px', paddingRight: '8px' } } : {}),
           '& td': { fontVariantNumeric: 'tabular-nums' },
           '& th': { ...text.label, whiteSpace: 'nowrap' },
         }}
@@ -496,7 +513,10 @@ export function RowsTable<T>({
                 width={c.width}
                 title={c.title}
                 sortDirection={c.sort?.active ? c.sort.dir : false}
-                sx={c.sticky ? { position: 'sticky', left: 0, zIndex: 1, backgroundColor: color.inset } : undefined}
+                sx={{
+                  ...(c.sticky ? { position: 'sticky', left: 0, zIndex: 1, backgroundColor: color.inset } : {}),
+                  ...(c.wideOnly ? NARROW_HIDDEN : {}),
+                }}
               >
                 {c.sort ? (
                   <TableSortLabel
@@ -562,6 +582,8 @@ export function RowsTable<T>({
                       align={c.align}
                       sx={{
                         verticalAlign: 'middle',
+                        ...(rowHeight ? { height: rowHeight } : {}),
+                        ...(c.wideOnly ? NARROW_HIDDEN : {}),
                         ...(c.sticky ? { position: 'sticky', left: 0, zIndex: 1, backgroundColor: color.surface } : {}),
                       }}
                     >

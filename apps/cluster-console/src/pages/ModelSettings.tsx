@@ -5,7 +5,13 @@ import { Button, IconButton, Tooltip } from '@mui/material';
 import { ArrowBack } from '@mui/icons-material';
 
 import type { NodesView } from '~/api/types';
-import { reloadModel, settingsPath, type ModelSettings as Settings, type ModelTask } from '~/api/modelControl';
+import {
+  reloadModel,
+  settingsPath,
+  type EngineSchema,
+  type ModelSettings as Settings,
+  type ModelTask,
+} from '~/api/modelControl';
 import { ago, nodeLabel } from '~/format';
 import { color, CouldNotRead, Loading, Mono, PageHeader, Panel, Pill, Status, text, type Tone } from '~/components/ui';
 import { useView } from '~/hooks/useView';
@@ -16,6 +22,8 @@ import { InstanceActions } from '~/modelControl/InstanceActions';
 import { inferenceNodeUrl } from '~/modelControl/location';
 import {
   buildOverrides,
+  engineFields,
+  envOf,
   extraFromOverrides,
   FIELDS,
   fieldsFromOverrides,
@@ -30,7 +38,24 @@ import {
 } from '~/modelControl/overrides';
 import { SettingsForm } from '~/modelControl/SettingsForm';
 import { describeError, phaseOf, revertBody } from '~/modelControl/task';
-import { TaskPanel } from '~/modelControl/TaskPanel';
+import { StepsStrip, TaskPanel } from '~/modelControl/TaskPanel';
+import { EngineLog } from '~/modelControl/EngineLog';
+import { LastChangeNote } from '~/modelControl/LastChangeNote';
+import { EngineArgsPanel } from '~/modelControl/EngineArgsPanel';
+import {
+  envFromRows,
+  envRowsFrom,
+  reservedNames,
+  resolvedValue,
+  validateArgs,
+  validateEnvRows,
+  type EnvRow,
+  type Resolved,
+} from '~/modelControl/engineSchema';
+import { failed, ModelError } from '~/modelControl/ModelError';
+import { useEngineSchema } from '~/modelControl/useEngineSchema';
+import { loadSteps } from '~/modelControl/progress';
+import { useNow } from '~/modelControl/useNow';
 import { useTask } from '~/modelControl/useTask';
 
 const STATE_TONE: Record<string, Tone> = {
@@ -75,48 +100,59 @@ function Crumbs({ nodeId, nodeName, model }: { nodeId: string; nodeName: string;
 }
 
 /** The editable form of one instance. Remounted (by `key`) when what runs changes. */
-const NO_ENGINE_FIELDS: FieldDef[] = [];
-
 function Editor({
   nodeId,
   nodeName,
   s,
   locked,
+  loading,
+  schema,
   onApplied,
   editorRef,
-  engine = NO_ENGINE_FIELDS,
-  framework,
 }: {
   nodeId: string;
   nodeName: string;
   s: Settings;
   /** Why nothing can be edited now, or null. */
   locked: string | null;
+  /** The model is loading: the form stays editable, only Apply waits. */
+  loading: boolean;
+  schema: EngineSchema;
   onApplied: (t: ModelTask) => void;
   editorRef: React.RefObject<HTMLDivElement>;
-  /** The engine rows for this model's framework (`engineFields`); none until its schema is known. */
-  engine?: FieldDef[];
-  framework?: string;
 }) {
   const { api } = useSession();
+  const framework = s.engine?.framework;
+  const engine = useMemo(() => engineFields(framework, schema), [framework, schema]);
   const defs = useMemo(() => [...FIELDS, ...engine], [engine]);
   const running = useMemo(() => (s.overrides_reported ? fieldsFromOverrides(s.overrides, defs) : null), [s, defs]);
   const runningExtra = useMemo(() => JSON.stringify(extraFromOverrides(s.overrides, defs)), [s, defs]);
   const initialDevices = useMemo(() => s.device_ids ?? [], [s]);
 
   const [devices, setDevices] = useState<string[]>(initialDevices);
-  const [values, setValues] = useState<FieldValues>(() => running ?? fieldsFromOverrides(null, defs));
+  // Only the fields the user edited; every other field reads empty and keeps what runs.
+  const [fieldEdits, setFieldEdits] = useState<FieldValues>({});
   const [advanced, setAdvanced] = useState(() => {
     const e = extraFromOverrides(s.overrides, defs);
     return Object.keys(e).length > 0 ? JSON.stringify(e, null, 2) : '';
   });
+  const runningEnv = useMemo(() => (s.overrides_reported ? envOf(s.overrides) : {}), [s]);
+  const [envRows, setEnvRows] = useState<EnvRow[]>(() => envRowsFrom(runningEnv));
+  const envId = useRef(1000);
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ title: string; detail?: string } | null>(null);
 
-  const fieldErrors = validateFields(values, defs);
+  const values = useMemo<FieldValues>(
+    () => ({ ...(running ?? fieldsFromOverrides(null, defs)), ...fieldEdits }),
+    [running, fieldEdits, defs],
+  );
+  const fieldErrors = validateFields(fieldEdits, defs);
   const adv = parseAdvanced(advanced, defs, framework);
-  const next = adv.ok ? buildOverrides(values, adv.value, defs) : null;
+  const envErrors = validateEnvRows(envRows, schema.allowed_prefixes, reservedNames(schema.env));
+  const envOk = Object.keys(envErrors).length === 0;
+  const next = adv.ok && envOk ? buildOverrides(values, adv.value, defs, envFromRows(envRows)) : null;
+  const argIssues = next ? validateArgs(next, framework, schema) : [];
   const plan = next
     ? planReload({
         currentDevices: s.device_ids,
@@ -128,12 +164,14 @@ function Editor({
       })
     : null;
   const edits = plan ? plan.changes.length + (plan.gpuChange ? 1 : 0) : 0;
-  const invalid = Object.keys(fieldErrors).length > 0 || !adv.ok || devices.length === 0;
+  const invalid =
+    Object.keys(fieldErrors).length > 0 || !adv.ok || !envOk || argIssues.length > 0 || devices.length === 0;
   const dirty = !!plan && !plan.empty;
 
   const discard = () => {
     setDevices(initialDevices);
-    setValues(running ?? fieldsFromOverrides(null, defs));
+    setFieldEdits({});
+    setEnvRows(envRowsFrom(runningEnv));
     const e = extraFromOverrides(s.overrides, defs);
     setAdvanced(Object.keys(e).length > 0 ? JSON.stringify(e, null, 2) : '');
     setError(null);
@@ -153,8 +191,10 @@ function Editor({
     }
   };
 
-  const runningText = (def: FieldDef) =>
-    def.id === 'context' && running?.context === '' && s.max_model_len ? `${s.max_model_len}` : undefined;
+  const resolved = (def: FieldDef): Resolved | undefined =>
+    resolvedValue(s.engine_config_resolved, s.engine_config, def.key) ??
+    (def.id === 'context' && s.max_model_len ? { text: `${s.max_model_len}`, from: 'model' } : undefined);
+  const applyBlock = loading ? 'Apply after the current load finishes' : null;
 
   return (
     <div ref={editorRef}>
@@ -164,6 +204,7 @@ function Editor({
         subtitle="Left: what runs now. Right: your edit. Nothing changes until you apply."
         actions={edits > 0 ? <Pill tone="primary">{edits} edited</Pill> : undefined}
       >
+        <LastChangeNote change={s.last_change} log={s.load} />
         <Box sx={{ padding: '4px 22px 18px' }}>
           <Typography sx={{ fontSize: 13, fontWeight: 600, marginBottom: 1 }}>GPU mapping</Typography>
           <GpuChips
@@ -176,12 +217,23 @@ function Editor({
           />
         </Box>
         <SettingsForm
-          values={values}
-          onValues={setValues}
+          values={fieldEdits}
+          onValues={setFieldEdits}
           running={running}
-          runningText={runningText}
-          engine={engine}
+          resolvedText={resolved}
+          schema={schema}
           framework={framework}
+          argIssues={argIssues}
+          env={{
+            rows: envRows,
+            onRows: setEnvRows,
+            nextId: () => envId.current++,
+            running: runningEnv,
+            inEffect: s.engine_env,
+            schema,
+            errors: envErrors,
+          }}
+          engine={engine}
           errors={fieldErrors}
           advanced={advanced}
           onAdvanced={setAdvanced}
@@ -208,13 +260,19 @@ function Editor({
           <Typography sx={{ fontSize: 13 }}>
             {locked ? (
               <b>{locked}</b>
+            ) : applyBlock ? (
+              <b>{applyBlock}</b>
             ) : invalid ? (
               <b>
                 {devices.length === 0
                   ? 'Pick at least one GPU to apply.'
                   : !adv.ok
                     ? 'Fix the Advanced JSON to apply.'
-                    : 'Fix the highlighted settings to apply.'}
+                    : !envOk
+                      ? 'Fix the Engine environment to apply.'
+                      : argIssues.length > 0
+                        ? 'Fix the engine arguments to apply.'
+                        : 'Fix the highlighted settings to apply.'}
               </b>
             ) : dirty ? (
               <>
@@ -231,7 +289,11 @@ function Editor({
             <Button variant="outlined" color="secondary" onClick={discard} disabled={!dirty || !!locked}>
               Discard edits
             </Button>
-            <Button variant="contained" onClick={() => setConfirm(true)} disabled={!dirty || invalid || !!locked}>
+            <Button
+              variant="contained"
+              onClick={() => setConfirm(true)}
+              disabled={!dirty || invalid || !!locked || !!applyBlock}
+            >
               Apply
             </Button>
           </Stack>
@@ -274,6 +336,23 @@ function Editor({
   );
 }
 
+/** The model is loading (a restart, a load from elsewhere) and no reload of ours is: what the node says it is doing. */
+function LoadingNow({ s }: { s: Settings }) {
+  const now = useNow(true);
+  const steps = loadSteps(s.load, now);
+  if (!steps) return null;
+  return (
+    <Panel
+      title="Loading"
+      subtitle="What the node reports. This page reads it again every 10 seconds."
+      actions={<Pill tone="primary">Loading</Pill>}
+    >
+      <StepsStrip steps={steps} />
+      <EngineLog load={s.load} />
+    </Panel>
+  );
+}
+
 function Change({ label, from, to }: { label: string; from: string; to: string }) {
   return (
     <Box
@@ -309,32 +388,40 @@ export function ModelSettings() {
   const ref = useMemo(() => ({ bucket, name, version }), [bucket, name, version]);
   const { api } = useSession();
   const navigate = useNavigate();
-  const sv = useView<Settings>(settingsPath(nodeId, ref), undefined, 0);
+  const [seed, setSeed] = useState<ModelTask | null>(null);
+  const state = useTask(seed);
+  const { gone } = state;
+  // Read again every 10 s while the model loads, so the engine's step moves on this page.
+  const [loadingNow, setLoadingNow] = useState(false);
+  const sv = useView<Settings>(settingsPath(nodeId, ref), undefined, loadingNow ? 10_000 : 0);
   const s = sv.data;
+  const isLoadingNow = s?.load?.phase === 'loading' || s?.load?.phase === 'downloading';
+  const followModel = isLoadingNow || (gone && s?.status !== 'ready' && s?.status !== 'error');
+  useEffect(() => setLoadingNow(followModel), [followModel]);
   // The settings carry only the node id; its host is in the nodes view.
   const nodes = useView<NodesView>('/nodes', undefined, 0);
   const nodeName = nodeLabel(nodeId, nodes.data?.items.find((n) => n.id === nodeId)?.host);
 
-  const [seed, setSeed] = useState<ModelTask | null>(null);
-  const state = useTask(seed);
   const [editorKey, setEditorKey] = useState(0);
   const [reverting, setReverting] = useState(false);
   const [revertError, setRevertError] = useState<{ title: string; detail?: string } | null>(null);
   const editorRef = useRef<HTMLDivElement>(null);
 
   // When a reload ends, read the instance again: the form then shows what runs now.
-  const phase = state.task ? phaseOf(state.task) : null;
+  // A task the resource manager no longer knows is not an error: the model's own state says how it went.
+  const task = gone ? null : state.task;
+  const phase = task ? phaseOf(task) : null;
   const { refresh } = sv;
   // The form is rebuilt from the answer that follows the end of a reload, not the one before it.
   const staleAt = useRef<Date | null | undefined>(undefined);
   useEffect(() => {
-    if (phase && phase !== 'working') {
+    if ((phase && phase !== 'working') || gone) {
       staleAt.current = sv.updatedAt;
       refresh();
     }
     // sv.updatedAt is read once, at the moment the reload ends.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [phase, refresh]);
+  }, [phase, gone, refresh]);
   useEffect(() => {
     if (staleAt.current !== undefined && sv.updatedAt !== staleAt.current) {
       staleAt.current = undefined;
@@ -358,15 +445,16 @@ export function ModelSettings() {
 
   const offline = s?.node_status === 'offline';
   const working = phase === 'working';
+  const loading = working || isLoadingNow || s?.status === 'loading';
+  // Loading never locks the form, only Apply; what does lock it is a node that cannot be reloaded for another reason.
   const locked = !s
     ? null
     : offline
       ? 'The node is offline. Nothing can change until its reports resume.'
-      : working
-        ? 'Reloading. Settings are locked until it finishes.'
-        : !s.can_reload
-          ? `Cannot reload now: ${s.blocked_reason ?? 'blocked'}.`
-          : null;
+      : !s.can_reload && !loading
+        ? `Cannot reload now: ${s.blocked_reason ?? 'blocked'}.`
+        : null;
+  const { schema, ready: schemaReady } = useEngineSchema(nodeId, s?.engine?.framework);
 
   return (
     <Box>
@@ -426,7 +514,7 @@ export function ModelSettings() {
               Reports stopped {ago(s.last_seen)}. What follows is its last report; nothing can change until they resume.
             </Note>
           )}
-          {state.task && (
+          {task && (
             <TaskPanel
               state={state}
               progress={s}
@@ -437,13 +525,31 @@ export function ModelSettings() {
               onEdit={() => editorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
             />
           )}
+          {!task && isLoadingNow && <LoadingNow s={s} />}
+          {failed(s) && !working && (
+            <Box
+              role="alert"
+              sx={{ padding: '10px 14px', borderRadius: '10px', backgroundColor: '#FBE9E7', color: color.danger }}
+            >
+              <Typography sx={{ fontSize: 13, fontWeight: 600 }}>The model failed</Typography>
+              {s.error ? (
+                <ModelError p={s} />
+              ) : (
+                <Typography sx={{ fontSize: 12.5 }}>The node gave no reason.</Typography>
+              )}
+              <EngineLog load={s.load} />
+            </Box>
+          )}
           {sv.error && <ErrorNote error={describeError(sv.error, false)} />}
+          <EngineArgsPanel report={s} overrides={s.overrides} schema={schema} />
           <Editor
-            key={editorKey}
+            key={`${editorKey}:${schemaReady}`}
             nodeId={nodeId}
             nodeName={nodeName}
             s={s}
             locked={locked}
+            loading={loading}
+            schema={schema}
             editorRef={editorRef}
             onApplied={setSeed}
           />

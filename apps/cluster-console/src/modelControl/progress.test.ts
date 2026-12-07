@@ -9,7 +9,9 @@ import {
   logTail,
   phaseWords,
   pickProgress,
+  stepPercent,
   stepWords,
+  stuckMinutes,
   wholePercent,
 } from './progress';
 
@@ -54,7 +56,7 @@ describe('loadSteps', () => {
       { phase: 'loading', started_at: started, step: { name: 'weights', done: 127, total: 282 } },
       now,
     )!;
-    expect(s[1].detail).toBe('Loading weights 127 of 282');
+    expect(s[1].detail).toBe('Loading weights 127/282');
   });
   it('a malformed start time does not print NaN', () => {
     const s = loadSteps({ phase: 'loading', started_at: 'soon' }, now)!;
@@ -64,8 +66,8 @@ describe('loadSteps', () => {
 
 describe('stepWords', () => {
   it('names the step, with its counter when it has one', () => {
-    expect(stepWords({ name: 'cuda_graphs', done: 30, total: 67 })).toBe('Capturing CUDA graphs 30 of 67');
-    expect(stepWords({ name: 'compile' })).toBe('Compiling');
+    expect(stepWords({ name: 'cuda_graphs', done: 30, total: 67 })).toBe('Capturing CUDA graphs 30/67');
+    expect(stepWords({ name: 'compile' })).toBe('Compiling the model');
     expect(stepWords(undefined)).toBeNull();
   });
 });
@@ -124,5 +126,38 @@ describe('pickProgress / logTail / hasPhase', () => {
     expect(hasPhase(loading)).toBe(true);
     expect(hasPhase({ phase: 'error', started_at: started })).toBe(false);
     expect(hasPhase(undefined)).toBe(false);
+  });
+});
+
+describe('engine step', () => {
+  const eng: ModelLoad = { phase: 'loading', started_at: '2026-12-01T10:00:00Z' };
+  it('words the step and its counter', () => {
+    expect(stepWords({ name: 'weights', done: 127, total: 282 })).toBe('Loading weights 127/282');
+    expect(stepPercent({ name: 'weights', done: 127, total: 282 })).toBe(45);
+    expect(stepPercent({ name: 'compile' })).toBeNull();
+  });
+  it('the engine step carries the counter, a bar and the step name otherwise with elapsed time', () => {
+    const counted = loadSteps({ ...eng, step: { name: 'weights', done: 127, total: 282 } }, now)![1];
+    expect(counted.detail).toBe('Loading weights 127/282');
+    expect(counted.percent).toBe(45);
+    const named = loadSteps({ ...eng, started_at: '2026-12-01T10:02:15Z', step: { name: 'compile' } }, now)![1];
+    expect(named.detail).toBe('Compiling the model · 45 s');
+    expect(named.percent).toBeNull();
+    expect(phaseWords({ ...eng, step: { name: 'compile' } })).toBe('Compiling the model');
+  });
+  it('warns after five silent minutes, from the last output else from the phase start', () => {
+    const at = (iso: string) => Date.parse(iso);
+    const spoke = (last_output_at: string): ModelLoad => ({
+      ...eng,
+      engine: { last_line: 'x', log_tail: 'x', last_output_at },
+    });
+    expect(stuckMinutes(spoke('2026-12-01T10:00:00Z'), at('2026-12-01T10:04:59Z'))).toBeNull();
+    expect(stuckMinutes(spoke('2026-12-01T10:00:00Z'), at('2026-12-01T10:07:30Z'))).toBe(7);
+    expect(stuckMinutes(eng, at('2026-12-01T10:09:00Z'))).toBe(9);
+    expect(stuckMinutes({ ...eng, started_at: 'soon' }, at('2026-12-01T10:09:00Z'))).toBeNull();
+    expect(stuckMinutes({ ...eng, phase: 'downloading' }, at('2026-12-01T10:30:00Z'))).toBeNull();
+    expect(stuckMinutes(undefined, at('2026-12-01T10:30:00Z'))).toBeNull();
+    expect(loadSteps(spoke('2026-12-01T09:50:00Z'), now)![1].warning).toBe('No progress for 13 min — may be stuck');
+    expect(loadSteps(spoke('2026-12-01T10:02:30Z'), now)![1].warning).toBeNull();
   });
 });

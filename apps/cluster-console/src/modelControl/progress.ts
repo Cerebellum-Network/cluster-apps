@@ -12,7 +12,12 @@ export interface LoadStep {
   detail: string | null;
   /** 0 to 100 for a bar; null when the step has none. */
   percent: number | null;
+  /** A warning under the step (the engine has been silent for a while); null when there is none. */
+  warning?: string | null;
 }
+
+/** The engine's silence after which a load is called possibly stuck. */
+export const STUCK_MS = 5 * 60_000;
 
 /** True when the node says which step the load is on (an older node does not) and it has not failed. */
 export function hasPhase(load: ModelLoad | undefined): load is ModelLoad {
@@ -40,18 +45,39 @@ export function downloadPercent(load: ModelLoad | undefined): number | null {
 
 const STEP_WORDS: Record<EngineStep['name'], string> = {
   weights: 'Loading weights',
-  compile: 'Compiling',
+  compile: 'Compiling the model',
   cuda_graphs: 'Capturing CUDA graphs',
-  kv_cache: 'Allocating the KV cache',
-  starting: 'Starting',
+  kv_cache: 'Sizing the KV cache',
+  starting: 'Starting the engine',
 };
 
-/** `Loading weights 127 of 282`: the engine's step with its counter when it has one; null when it reports none. */
+/** The engine's step as a line: `Loading weights 127/282`, or just the step name when it has no counter. Null when the node reports none. */
 export function stepWords(step: EngineStep | undefined): string | null {
-  if (!step) return null;
-  const words = STEP_WORDS[step.name] ?? step.name;
-  return step.total !== undefined && step.done !== undefined ? `${words} ${step.done} of ${step.total}` : words;
+  if (!step || !(step.name in STEP_WORDS)) return null;
+  const words = STEP_WORDS[step.name];
+  return step.total !== undefined && step.total > 0 ? `${words} ${step.done ?? 0}/${step.total}` : words;
 }
+
+/** 0 to 100 of the engine's step counter; null when the step has none. */
+export function stepPercent(step: EngineStep | undefined): number | null {
+  return step?.total !== undefined && step.total > 0 ? wholePercent(((step.done ?? 0) / step.total) * 100) : null;
+}
+
+/**
+ * Whole minutes the engine has been silent while it starts, once that is over
+ * five: from its last output, else from when the phase began. Null otherwise
+ * (not the engine's phase, or still within five minutes).
+ */
+export function stuckMinutes(load: ModelLoad | undefined, now: number): number | null {
+  if (load?.phase !== 'loading') return null;
+  const since = Date.parse(load.engine?.last_output_at ?? load.started_at);
+  if (Number.isNaN(since)) return null;
+  const silent = now - since;
+  return silent > STUCK_MS ? Math.floor(silent / 60_000) : null;
+}
+
+/** `No progress for 7 min — may be stuck`. */
+export const stuckWords = (minutes: number) => `No progress for ${minutes} min — may be stuck`;
 
 /**
  * The two steps of a load in progress from what the node reports: Downloading
@@ -81,13 +107,27 @@ export function loadSteps(load: ModelLoad | undefined, now: number): LoadStep[] 
         : 'Weights are on the node.',
     percent: rank === 0 && load.download && load.download.total > 0 ? (pct ?? 0) : null,
   };
-  const step = stepWords(load.step);
+  const stepLine = rank === 1 ? stepWords(load.step) : null;
+  const stuck = stuckMinutes(load, now);
+  const counted = load.step?.total !== undefined && load.step.total > 0;
   const engine: LoadStep = {
     key: 'engine',
     label: 'Loading engine',
     state: stateOf(1),
-    detail: rank === 1 ? (step ?? (since ? `Started ${since} ago` : 'Starting the engine')) : null,
-    percent: null,
+    detail:
+      rank === 1
+        ? stepLine
+          ? counted
+            ? stepLine
+            : since
+              ? `${stepLine} · ${since}`
+              : stepLine
+          : since
+            ? `Started ${since} ago`
+            : 'Starting the engine'
+        : null,
+    percent: rank === 1 ? stepPercent(load.step) : null,
+    warning: rank === 1 && stuck !== null ? stuckWords(stuck) : null,
   };
   const ready: LoadStep = {
     key: 'ready',
@@ -109,7 +149,7 @@ export function phaseWords(load: ModelLoad | undefined): string | null {
     const pct = downloadPercent(load);
     return pct === null ? 'Downloading weights' : `Downloading weights ${pct}%`;
   }
-  if (load?.phase === 'loading') return 'Loading';
+  if (load?.phase === 'loading') return stepWords(load.step) ?? 'Loading';
   return null;
 }
 

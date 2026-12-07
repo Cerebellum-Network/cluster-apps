@@ -1,4 +1,6 @@
 import { ApiError, type ConsoleApi } from './client';
+import { buildDelegationMessage, generateSessionKey, signProof, toHex } from './delegation';
+import type { Operator } from './operators';
 import type { SessionInfo } from './types';
 
 /** The part of the wallet's signer sign-in needs (`CefSigner` from @cef-ai/wallet). */
@@ -11,37 +13,117 @@ export interface ChallengeSigner {
   ): Promise<Uint8Array>;
 }
 
-export const toHex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+/** An operator of the public list, with the client that talks to it. */
+export interface OperatorTarget {
+  op: Operator;
+  api: ConsoleApi;
+}
 
-/**
- * Wallet challenge sign-in (DESIGN 3.3): the backend issues a challenge for the
- * account, the SSCP wallet signs its message as raw bytes, and the backend
- * checks the signature and reads the account's roles from the blockchain.
- *
- * The console asks for the signature as soon as the wallet is connected, in
- * the same click: a wallet that has just logged in signs data without a prompt
- * (only the `extrinsic` intent raises a consent screen), and a resumed wallet
- * runs one passkey step-up in its own frame. `onSigned` fires once the wallet
- * has signed, while the backend checks the signature and reads the roles.
- */
-export async function signIn(
-  api: ConsoleApi,
-  account: string,
-  signer: ChallengeSigner,
-  onSigned?: () => void,
-): Promise<SessionInfo> {
+/** What `signOnce` reports about each operator it tried. */
+export interface OperatorOutcome {
+  op: Operator;
+  /** The operator's session, or why it could not be had (it is down, or it refused the wallet). */
+  result: { ok: true; info: SessionInfo } | { ok: false; error: unknown };
+}
+
+export interface SignOnceResult {
+  /** The console backend's session. */
+  session: SessionInfo;
+  /** One entry per operator in the session's providers; an operator that failed shows "Sign in again". */
+  operators: OperatorOutcome[];
+}
+
+function checkScheme(signer: ChallengeSigner): 'sr25519' | 'ed25519' {
   const scheme = signer.type;
   if (scheme !== 'sr25519' && scheme !== 'ed25519') {
     throw new Error(
       `The wallet signs with an unsupported key type (${scheme}). Sign in with an ed25519 or sr25519 account.`,
     );
   }
-  const challenge = await api.challenge(account);
-  const signature = await signer.sign(new TextEncoder().encode(challenge.message), 'data', {
-    humanReadable: challenge.message,
-  });
+  return scheme;
+}
+
+/**
+ * Fetches each service's challenge, has the wallet sign the delegation message
+ * once, and returns a `verify` for each service that had a challenge. The first
+ * service is required (its failure throws); the others are skipped when their
+ * challenge cannot be had (the operator is down), which `skipped` reports.
+ */
+async function delegate(account: string, signer: ChallengeSigner, apis: ConsoleApi[], onSigned?: () => void) {
+  const scheme = checkScheme(signer);
+  const asked = await Promise.allSettled(apis.map((api) => api.challenge(account)));
+  const first = asked[0];
+  if (first.status === 'rejected') throw first.reason;
+  const used = asked.flatMap((r, i) => (r.status === 'fulfilled' ? [{ i, challenge: r.value }] : []));
+  const key = await generateSessionKey();
+  const message = buildDelegationMessage(
+    key.publicKeyHex,
+    used.map((u) => u.challenge.message),
+  );
+  const wallet = await signer.sign(new TextEncoder().encode(message), 'data', { humanReadable: message });
   onSigned?.();
-  return api.verify({ challenge_id: challenge.challenge_id, account, signature: toHex(signature), scheme });
+  const signature = toHex(wallet);
+  const verify = new Map<number, () => Promise<SessionInfo>>(
+    used.map(({ i, challenge }) => [
+      i,
+      async () =>
+        apis[i].verify({
+          challenge_id: challenge.challenge_id,
+          account,
+          signature,
+          scheme,
+          signed_message: message,
+          session_key: key.publicKeyHex,
+          session_key_signature: await signProof(key, challenge.message),
+        }),
+    ]),
+  );
+  return { verify, skipped: asked.map((r, i) => (r.status === 'rejected' ? { i, error: r.reason as unknown } : null)) };
+}
+
+/**
+ * Sign once (contract "Sign once"): ONE wallet signature covers the console
+ * backend and every operator the cluster admitted. The console backend is
+ * verified first; then each operator its session lists under `providers`,
+ * each with its own session-key proof. An operator that is down or refuses
+ * does not fail the sign-in: it is reported for "Sign in again".
+ *
+ * `onSigned` fires once the wallet has signed, while the services check it.
+ */
+export async function signOnce(
+  consoleApi: ConsoleApi,
+  account: string,
+  signer: ChallengeSigner,
+  operators: OperatorTarget[],
+  onSigned?: () => void,
+): Promise<SignOnceResult> {
+  const d = await delegate(account, signer, [consoleApi, ...operators.map((o) => o.api)], onSigned);
+  const session = await d.verify.get(0)!();
+  const wanted = new Set((session.providers ?? []).flatMap((p) => p.operators.map((o) => o.id)));
+  const outcomes = await Promise.all(
+    operators.map(async (t, n): Promise<OperatorOutcome | null> => {
+      if (!wanted.has(t.op.id)) return null;
+      const skipped = d.skipped[n + 1];
+      if (skipped) return { op: t.op, result: { ok: false, error: skipped.error } };
+      try {
+        return { op: t.op, result: { ok: true, info: await d.verify.get(n + 1)!() } };
+      } catch (error) {
+        return { op: t.op, result: { ok: false, error } };
+      }
+    }),
+  );
+  return { session, operators: outcomes.filter((o): o is OperatorOutcome => o !== null) };
+}
+
+/** "Sign in again" on one operator: the same flow for that operator alone, one wallet signature. */
+export async function signOperator(
+  api: ConsoleApi,
+  account: string,
+  signer: ChallengeSigner,
+  onSigned?: () => void,
+): Promise<SessionInfo> {
+  const d = await delegate(account, signer, [api], onSigned);
+  return d.verify.get(0)!();
 }
 
 /** The backend refused the wallet because it has no role in this cluster. */

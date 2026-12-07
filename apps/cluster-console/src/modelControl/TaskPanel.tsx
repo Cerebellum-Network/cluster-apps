@@ -6,7 +6,7 @@ import { color, Facts, Mono, Panel, Pill } from '~/components/ui';
 
 import { ErrorNote } from './ConfirmDialog';
 import { flatten, formatDevices, showValue } from './overrides';
-import { ApiError } from '~/api/client';
+import { EngineLog } from './EngineLog';
 import { loadSteps, logTail, pickProgress, type LoadStep } from './progress';
 import { canRevert, elapsed, phaseOf } from './task';
 import type { TaskState } from './useTask';
@@ -47,7 +47,7 @@ function Step({
 }
 
 /** Downloading weights, Loading engine, Ready: one cell each, the current one tinted. */
-function StepsStrip({ steps }: { steps: LoadStep[] }) {
+export function StepsStrip({ steps }: { steps: LoadStep[] }) {
   return (
     <Box
       component="ol"
@@ -112,9 +112,17 @@ function StepsStrip({ steps }: { steps: LoadStep[] }) {
             <LinearProgress
               variant="determinate"
               value={st.percent}
-              aria-label="Download progress"
+              aria-label={st.key === 'download' ? 'Download progress' : 'Engine progress'}
               sx={{ marginTop: 1, height: 8, borderRadius: 4 }}
             />
+          )}
+          {st.warning && (
+            <Typography
+              role="status"
+              sx={{ fontSize: 12.5, lineHeight: '18px', color: color.warning, marginTop: '6px' }}
+            >
+              {st.warning}
+            </Typography>
           )}
         </Box>
       ))}
@@ -187,6 +195,7 @@ export function TaskPanel({
             <Typography sx={{ fontSize: 12.5, color: color.textSecondary, marginTop: 1 }}>
               Started {since} ago.
             </Typography>
+            <EngineLog load={load} />
           </>
         ) : (
           <>
@@ -211,8 +220,8 @@ export function TaskPanel({
         )}
         {error && (
           <Typography sx={{ fontSize: 12.5, color: color.warning }}>
-            {error instanceof ApiError && error.status === 404
-              ? 'The resource manager no longer knows this task (it restarted). Read the model’s state again.'
+            {state.gone
+              ? 'This task is no longer tracked, so its progress is not shown here. The model’s own state says whether it loaded.'
               : `Couldn’t read the task just now: ${error.message}. Trying again.`}
           </Typography>
         )}

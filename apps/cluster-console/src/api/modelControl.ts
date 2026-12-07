@@ -73,6 +73,60 @@ export interface ModelLoad {
 /** Where a model is in its load, as the node reports it. Absent from an older node, and from a ready model. */
 export interface LoadProgress {
   load?: ModelLoad;
+  /** A failed model: what went wrong in words, and the raw text behind it (for a tooltip). */
+  error?: string;
+  error_detail?: string;
+}
+
+/** An engine's arguments by name; values are whatever the engine holds (numbers, text, flags, lists, objects). */
+export type EngineArgs = Record<string, unknown>;
+
+/**
+ * What the node says about the engine behind a model. Engine-neutral: the
+ * console shows whatever is reported and does not know any framework. An older
+ * node sends none of it.
+ */
+export interface EngineReport {
+  engine?: { framework: string; version?: string };
+  /** What the runtime handed the engine (model defaults, overrides and derived values). */
+  engine_config?: EngineArgs;
+  /** Every argument the engine started with, its own defaults included; absent when the engine does not report it. */
+  engine_config_resolved?: EngineArgs;
+  /** The per-model environment applied to the engine process. */
+  engine_env?: Record<string, string>;
+}
+
+/** One argument of an engine, from the node's schema. */
+export interface EngineArg {
+  name: string;
+  type: string;
+  default?: unknown;
+  help?: string;
+  /** The values the argument accepts, when it is a fixed set. */
+  choices?: unknown[] | null;
+  /** `backend`: the inference backend consumes it itself and does not pass it to the engine. */
+  source?: string;
+}
+
+/** One environment variable the engine reads, from the node's schema. */
+export interface EngineEnvVar {
+  name: string;
+  default?: unknown;
+  help?: string;
+  /** False when this node would refuse it (its name is outside the allowed prefixes). */
+  allowed?: boolean;
+  /** True when the runtime sets it for the engine itself: this node refuses an override. */
+  reserved?: boolean;
+}
+
+/** `GET /nodes/:id/engines/:framework/args`: what can be configured for an engine and which env names this node accepts. */
+export interface EngineSchema {
+  args: EngineArg[];
+  env: EngineEnvVar[];
+  /** Env names must start with one of these; empty: the node did not say. */
+  allowed_prefixes: string[];
+  /** Which of the engine's own arguments plays each role (context, memory, concurrency, kv_cache_dtype, eager); absent: an older node. */
+  roles?: Record<string, string>;
 }
 
 export interface LastWorking {
@@ -82,7 +136,17 @@ export interface LastWorking {
   recorded_at: string;
 }
 
-export interface ModelSettings extends LoadProgress {
+/** The last settings change the node applied to a model, kept until the next one. */
+export interface LastChange {
+  /** RFC 3339. */
+  at: string;
+  requested?: { overrides?: Overrides | null; device_ids?: string[] | null } | null;
+  result: 'applied' | 'failed' | 'rolled_back';
+  error?: string;
+  error_detail?: string;
+}
+
+export interface ModelSettings extends LoadProgress, EngineReport {
   node_id: string;
   node_status: 'online' | 'offline';
   last_seen: string;
@@ -98,6 +162,8 @@ export interface ModelSettings extends LoadProgress {
   can_reload: boolean;
   blocked_reason: string | null;
   last_working: LastWorking | null;
+  /** Absent on a node that does not record it. */
+  last_change?: LastChange | null;
 }
 
 export type TaskStatus = 'loading' | 'completed' | 'failed';
@@ -139,6 +205,8 @@ function modelPath(nodeId: string, m: ModelRef): string {
 
 export const settingsPath = (nodeId: string, m: ModelRef) => `${modelPath(nodeId, m)}/settings`;
 export const nodeGpusPath = (nodeId: string) => `/nodes/${seg(nodeId)}/gpus`;
+export const engineArgsPath = (nodeId: string, framework: string) =>
+  `/nodes/${seg(nodeId)}/engines/${seg(framework)}/args`;
 export const taskPath = (taskId: string) => `/models/tasks/${seg(taskId)}`;
 
 export const loadModel = (api: ConsoleApi, nodeId: string, m: ModelRef, body: LoadBody) =>
@@ -152,3 +220,25 @@ export const unloadModel = (api: ConsoleApi, nodeId: string, m: ModelRef) =>
 
 export const getTask = (api: ConsoleApi, taskId: string, signal?: AbortSignal) =>
   api.get<ModelTask>(taskPath(taskId), undefined, signal);
+
+const named = <T extends { name: string }>(list: unknown): T[] =>
+  Array.isArray(list) ? list.filter((a): a is T => typeof a?.name === 'string' && a.name !== '') : [];
+
+const isStringMap = (v: unknown): v is Record<string, string> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v) && Object.values(v).every((x) => typeof x === 'string');
+
+/** The schema from the backend's body; an older body that is just the list of arguments reads as arguments only. */
+export function engineSchemaFrom(body: unknown): EngineSchema {
+  const b = Array.isArray(body) ? { args: body } : ((body ?? {}) as Partial<Record<keyof EngineSchema, unknown>>);
+  const prefixes = Array.isArray(b.allowed_prefixes) ? b.allowed_prefixes.filter((p) => typeof p === 'string') : [];
+  const roles = isStringMap(b.roles) ? b.roles : undefined;
+  return {
+    args: named<EngineArg>(b.args),
+    env: named<EngineEnvVar>(b.env),
+    allowed_prefixes: prefixes as string[],
+    ...(roles ? { roles } : {}),
+  };
+}
+
+export const getEngineSchema = async (api: ConsoleApi, nodeId: string, framework: string, signal?: AbortSignal) =>
+  engineSchemaFrom(await api.get<unknown>(engineArgsPath(nodeId, framework), undefined, signal));

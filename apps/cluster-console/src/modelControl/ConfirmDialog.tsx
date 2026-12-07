@@ -12,6 +12,7 @@ export function ConfirmDialog({
   confirmLabel,
   danger,
   busy,
+  disabled,
   error,
   onCancel,
   onConfirm,
@@ -22,6 +23,8 @@ export function ConfirmDialog({
   confirmLabel: string;
   danger?: boolean;
   busy?: boolean;
+  /** The action cannot be taken yet. */
+  disabled?: boolean;
   error?: { title: string; detail?: string } | null;
   onCancel: () => void;
   onConfirm: () => void;
@@ -43,7 +46,7 @@ export function ConfirmDialog({
           variant="contained"
           color={danger ? 'error' : 'primary'}
           onClick={onConfirm}
-          disabled={busy}
+          disabled={busy || disabled}
           startIcon={busy ? <CircularProgress size={14} color="inherit" /> : undefined}
         >
           {confirmLabel}
