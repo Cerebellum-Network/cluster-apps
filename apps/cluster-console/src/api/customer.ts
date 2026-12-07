@@ -1,4 +1,5 @@
-import { PaymentError } from './accounts';
+import { PaymentError, type PaymentApi } from './payment';
+import type { PlanLimits, PlanTerms } from './plans';
 
 /**
  * One customer, from the Payment Service's admin routes for the cluster
@@ -11,16 +12,6 @@ import { PaymentError } from './accounts';
  *  - `GET /v1/admin/accounts/{account}/transactions`: top-ups, plan fees,
  *    credits and charges, newest first.
  */
-
-/** A plan's caps; an absent key is no limit. */
-export interface PlanLimits {
-  /** Requests at once for the whole account, across its models and keys. */
-  inference_max_in_flight?: number;
-  /** A cap per model within that, by model id, name or glob; "*" for every other model. */
-  inference?: { models: Record<string, { maxInFlight: number }> };
-  storage_gb?: number;
-  delivery_gb_month?: number;
-}
 
 /** An account's own limits: a key set to null lifts its plan's limit. */
 export interface OwnLimits {
@@ -51,15 +42,6 @@ export interface Balance {
   direct_planck: string;
 }
 
-export interface PlanTerms {
-  id: string;
-  name: string;
-  fee_cents: number;
-  period: string;
-  included_cents: number;
-  limits: PlanLimits;
-}
-
 export interface CustomerAccount {
   account: string;
   status: 'active' | 'suspended' | 'closed';
@@ -69,7 +51,7 @@ export interface CustomerAccount {
   plan_status?: string;
   plan_ends_at?: string;
   next_plan?: string;
-  plan_terms?: PlanTerms;
+  plan_terms?: PlanTerms & { id: string; name: string };
   plan_paid_by_card: boolean;
   /** Absent when the service could not read the chain. */
   balance?: Balance;
@@ -103,45 +85,15 @@ export interface TransactionsPage {
   next_cursor: string | null;
 }
 
-type Fetch = typeof fetch;
-
 interface Call {
-  baseUrl: string;
-  token: string;
+  api: PaymentApi;
   signal?: AbortSignal;
-  fetchImpl?: Fetch;
 }
 
 const path = (account: string) => `/v1/admin/accounts/${encodeURIComponent(account.toLowerCase().replace(/^0x/, ''))}`;
 
-async function request<T>(
-  c: Call,
-  method: 'GET' | 'PUT' | 'DELETE',
-  url: string,
-  opts: { body?: unknown; idempotencyKey?: string } = {},
-): Promise<T> {
-  const headers: Record<string, string> = { Accept: 'application/json', Authorization: `Bearer ${c.token}` };
-  if (opts.body !== undefined) headers['Content-Type'] = 'application/json';
-  if (opts.idempotencyKey) headers['Idempotency-Key'] = opts.idempotencyKey;
-  const doFetch = c.fetchImpl ?? ((...args: Parameters<Fetch>) => fetch(...args));
-  const res = await doFetch(`${c.baseUrl}${url}`, {
-    method,
-    headers,
-    body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
-    signal: c.signal,
-  });
-  let body: unknown = null;
-  try {
-    body = await res.json();
-  } catch {
-    // Not JSON: the status says enough.
-  }
-  if (!res.ok) {
-    const e = (body as { error?: { code?: string; message?: string } } | null)?.error;
-    throw new PaymentError(res.status, e?.code ?? `http_${res.status}`, e?.message ?? `HTTP ${res.status}`);
-  }
-  return body as T;
-}
+/** Every change carries an Idempotency-Key: one per change, held across retries. */
+const once = (key: string) => ({ 'Idempotency-Key': key });
 
 /** The service's answer for an account it does not know: 404 with this code. Any other 404 is a wrong URL or a service without the route. */
 export const isNotRegistered = (e: unknown): boolean =>
@@ -160,22 +112,22 @@ export function explain(e: unknown): Error {
 /** One customer; null when the account is not registered. */
 export async function readCustomer(c: Call, account: string): Promise<CustomerAccount | null> {
   try {
-    return await request<CustomerAccount>(c, 'GET', path(account));
+    return await c.api.get<CustomerAccount>(path(account), c.signal);
   } catch (e) {
     if (isNotRegistered(e)) return null;
     throw e;
   }
 }
 
-export const readLimits = (c: Call, account: string) => request<AccountLimits>(c, 'GET', `${path(account)}/limits`);
+export const readLimits = (c: Call, account: string) => c.api.get<AccountLimits>(`${path(account)}/limits`, c.signal);
 
 /** Sets the account's own limits, replacing any set before. */
 export const putLimits = (c: Call, account: string, own: OwnLimits, idempotencyKey: string) =>
-  request<AccountLimits>(c, 'PUT', `${path(account)}/limits`, { body: { limits: own }, idempotencyKey });
+  c.api.put<AccountLimits>(`${path(account)}/limits`, { limits: own }, once(idempotencyKey));
 
 /** Removes the account's own limits: it is back on its plan's. */
 export const clearLimits = (c: Call, account: string, idempotencyKey: string) =>
-  request<AccountLimits>(c, 'DELETE', `${path(account)}/limits`, { idempotencyKey });
+  c.api.delete<AccountLimits>(`${path(account)}/limits`, once(idempotencyKey));
 
 export function listTransactions(
   c: Call,
@@ -186,26 +138,11 @@ export function listTransactions(
   if (q.type) p.set('type', q.type);
   if (q.cursor) p.set('cursor', q.cursor);
   const qs = p.toString();
-  return request<TransactionsPage>(c, 'GET', `${path(account)}/transactions${qs ? `?${qs}` : ''}`).then((r) => ({
+  return c.api.get<TransactionsPage>(`${path(account)}/transactions${qs ? `?${qs}` : ''}`, c.signal).then((r) => ({
     transactions: r.transactions ?? [],
     next_cursor: r.next_cursor ?? null,
   }));
 }
-
-/** A plan as the cluster manager sees it (GET /v1/admin/plans), at its current version. */
-export interface AdminPlan extends PlanTerms {
-  public: boolean;
-  version: number;
-  retired_at: string | null;
-  /** Where "Talk to us" goes for a plan agreed one to one. */
-  contact: string | null;
-  accounts: number;
-  default: boolean;
-}
-
-/** Every plan, public or not, retired or not. */
-export const listPlans = (c: Call) =>
-  request<{ plans: AdminPlan[] | null }>(c, 'GET', '/v1/admin/plans').then((r) => r.plans ?? []);
 
 /**
  * Puts the account on a plan from now, with no card subscription (a fee is
@@ -213,4 +150,4 @@ export const listPlans = (c: Call) =>
  * the account pays its plan by card, `plan_retired` for a retired plan.
  */
 export const assignPlan = (c: Call, account: string, plan: string, idempotencyKey: string) =>
-  request<AccountLimits>(c, 'PUT', `${path(account)}/plan`, { body: { plan }, idempotencyKey });
+  c.api.put<AccountLimits>(`${path(account)}/plan`, { plan }, once(idempotencyKey));

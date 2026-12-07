@@ -1,5 +1,6 @@
-import { PaymentError } from '../api/accounts';
-import { explain, type AccountLimits, Balance, OwnLimits, PlanLimits, Transaction } from '../api/customer';
+import { explain, type AccountLimits, Balance, OwnLimits, Transaction } from '../api/customer';
+import { PaymentError } from '../api/payment';
+import type { PlanLimits } from '../api/plans';
 
 /** The deposit in dollars: what is left of the top-ups through the Payment Service, at the price paid. */
 export const depositUsd = (b: Balance) => b.usd_micros / 1e6;

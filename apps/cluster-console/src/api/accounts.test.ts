@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import { listAccounts, MAX_KEYS, PaymentError, readAccounts } from './accounts';
+import { listAccounts, MAX_KEYS, readAccounts } from './accounts';
+import { PaymentApi, PaymentError } from './payment';
 
 const key = (i: number) => i.toString(16).padStart(64, '0');
 
@@ -17,7 +18,7 @@ describe('readAccounts', () => {
       return new Response(JSON.stringify({ accounts, next_cursor: null }), { status: 200 });
     }) as typeof fetch;
     const keys = Array.from({ length: MAX_KEYS + 5 }, (_, i) => key(i));
-    const got = await readAccounts('https://ps.test', 'tok', [...keys, `0x${key(1)}`], undefined, fetchImpl);
+    const got = await readAccounts(new PaymentApi('https://ps.test', 'tok', fetchImpl), [...keys, `0x${key(1)}`]);
 
     expect(calls).toHaveLength(2);
     expect(calls[0].url.pathname).toBe('/v1/admin/accounts');
@@ -33,7 +34,9 @@ describe('readAccounts', () => {
       new Response(JSON.stringify({ error: { code: 'forbidden', message: 'not the manager' } }), {
         status: 403,
       })) as typeof fetch;
-    const err = await readAccounts('https://ps.test', 'tok', [key(1)], undefined, fetchImpl).catch((e: unknown) => e);
+    const err = await readAccounts(new PaymentApi('https://ps.test', 'tok', fetchImpl), [key(1)]).catch(
+      (e: unknown) => e,
+    );
     expect(err).toBeInstanceOf(PaymentError);
     expect(err).toMatchObject({ status: 403, code: 'forbidden', message: 'not the manager' });
   });
@@ -48,9 +51,9 @@ describe('listAccounts', () => {
       const next = url.searchParams.get('cursor') ? null : 'c2';
       return new Response(JSON.stringify({ accounts: [{ account: key(1) }], next_cursor: next }), { status: 200 });
     }) as typeof fetch;
-    const p1 = await listAccounts('https://ps.test', 'tok', null, 50, undefined, fetchImpl);
+    const p1 = await listAccounts(new PaymentApi('https://ps.test', 'tok', fetchImpl), null, 50);
     expect(p1.next_cursor).toBe('c2');
-    const p2 = await listAccounts('https://ps.test', 'tok', p1.next_cursor, 50, undefined, fetchImpl);
+    const p2 = await listAccounts(new PaymentApi('https://ps.test', 'tok', fetchImpl), p1.next_cursor, 50);
     expect(p2.next_cursor).toBeNull();
     expect(urls[0].searchParams.getAll('account')).toEqual([]);
     expect(urls[0].searchParams.get('limit')).toBe('50');

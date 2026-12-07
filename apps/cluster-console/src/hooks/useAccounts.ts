@@ -6,7 +6,7 @@ import { readPrices, type UnitPrices } from '~/api/prices';
 import { config } from '~/config';
 import { clearDelegation } from '~/session/delegation';
 
-import { useDelegation } from './useDelegation';
+import { usePaymentApi } from './usePaymentApi';
 
 /**
  * Why the accounts' emails are, or are not, on the page:
@@ -26,7 +26,7 @@ export interface Accounts {
 
 /** The Payment Service's accounts for `keys`, read again when the keys change. */
 export function useAccounts(keys: string[]): Accounts {
-  const d = useDelegation();
+  const pay = usePaymentApi();
   const [accounts, setAccounts] = useState<Map<string, AdminAccount> | null>(null);
   const [covered, setCovered] = useState<ReadonlySet<string>>(new Set());
   const [state, setState] = useState<AccountsState>('loading');
@@ -34,8 +34,7 @@ export function useAccounts(keys: string[]): Accounts {
   const joined = keys.join(',');
 
   useEffect(() => {
-    if (!config.paymentUrl) return setState('off');
-    if (!d) return setState('no-token');
+    if (!pay.api) return setState(pay.state === 'ok' ? 'loading' : pay.state);
     if (!joined) {
       setAccounts(new Map());
       setCovered(new Set());
@@ -43,7 +42,7 @@ export function useAccounts(keys: string[]): Accounts {
     }
     const ctl = new AbortController();
     setState((s) => (s === 'ok' ? s : 'loading'));
-    readAccounts(config.paymentUrl, d.token, joined.split(','), ctl.signal)
+    readAccounts(pay.api, joined.split(','), ctl.signal)
       .then((m) => {
         setAccounts(m);
         setCovered(new Set(joined.split(',')));
@@ -57,7 +56,7 @@ export function useAccounts(keys: string[]): Accounts {
         setState('error');
       });
     return () => ctl.abort();
-  }, [d, joined]);
+  }, [pay, joined]);
 
   return { accounts: state === 'off' || state === 'no-token' ? null : accounts, covered, state, error };
 }
@@ -79,20 +78,20 @@ export interface Registered {
  * Customers can list, search and page them with their use in one table.
  */
 export function useRegistered(): Registered {
-  const d = useDelegation();
+  const pay = usePaymentApi();
   const [out, setOut] = useState<Registered>({ items: [], state: 'loading', error: null, capped: false });
 
   useEffect(() => {
-    if (!config.paymentUrl) return setOut({ items: [], state: 'off', error: null, capped: false });
-    if (!d) return setOut({ items: [], state: 'no-token', error: null, capped: false });
-    const base = config.paymentUrl;
+    if (!pay.api)
+      return setOut({ items: [], state: pay.state === 'ok' ? 'loading' : pay.state, error: null, capped: false });
+    const api = pay.api;
     const ctl = new AbortController();
     setOut((o) => ({ ...o, state: o.state === 'ok' ? 'ok' : 'loading' }));
     (async () => {
       const items: AdminAccount[] = [];
       let cursor: string | null = null;
       do {
-        const p = await listAccounts(base, d.token, cursor, MAX_KEYS, ctl.signal);
+        const p = await listAccounts(api, cursor, MAX_KEYS, ctl.signal);
         items.push(...p.accounts);
         cursor = p.next_cursor;
       } while (cursor && items.length < MAX_REGISTERED);
@@ -105,7 +104,7 @@ export function useRegistered(): Registered {
         setOut((o) => ({ ...o, state: 'error', error: explain(e) }));
       });
     return () => ctl.abort();
-  }, [d]);
+  }, [pay]);
 
   return out;
 }
