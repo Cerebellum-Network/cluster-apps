@@ -7,6 +7,8 @@ import { byFee, isPaid, type Plan } from '~/billing/plans';
 import { usePlans, usePrices } from '~/billing/useBilling';
 import {
   filterModels,
+  clusterStats,
+  docsHref,
   heroNote,
   inferenceFrom,
   MODEL_FILTERS,
@@ -18,6 +20,16 @@ import { useModels } from '~/inference/useInference';
 import { taskLabel, type ModelCard, type StatusTone } from '~/inference/model';
 import { color, text } from '~/theme/tokens';
 import { PlanCard } from '~/components/PlanCard';
+import {
+  DeliveryIcon,
+  DiscordIcon,
+  InferenceIcon,
+  SandboxesIcon,
+  SearchIcon,
+  StorageIcon,
+} from '~/components/BoardIcons';
+import { clusterConfig } from '~/cluster/clusterConfig';
+import { useClusterSummary } from '~/cluster/useClusterStats';
 
 import {
   DDC_CLUSTER_NAME,
@@ -97,6 +109,7 @@ const Row = ({ label, value, small }: { label: string; value: string; small?: bo
 
 /** One service on "What you can use": what it is, its price from the chain, and where to read more. */
 function ServiceCard({
+  icon,
   name,
   blurb,
   headline,
@@ -106,6 +119,7 @@ function ServiceCard({
   href,
   cta,
 }: {
+  icon: ReactNode;
   name: string;
   blurb: string;
   headline?: string | null;
@@ -124,7 +138,10 @@ function ServiceCard({
       gap="10px"
       sx={{ ...card, flex: 1, minWidth: 0, padding: '20px 22px', textDecoration: 'none', color: color.text }}
     >
-      <Typography sx={{ fontSize: 20, fontWeight: 700 }}>{name}</Typography>
+      <Stack direction="row" alignItems="center" gap="12px">
+        {icon}
+        <Typography sx={{ fontSize: 20, fontWeight: 700 }}>{name}</Typography>
+      </Stack>
       <Typography sx={{ fontSize: 15, lineHeight: '23px', color: color.textSecondary }}>{blurb}</Typography>
       {headline && (
         <Box>
@@ -250,6 +267,8 @@ const Login = observer(() => {
   const sorted = plans.data ? byFee(plans.data) : [];
   const custom = plans.custom ?? [];
   const sp = servicePrices(prices.data);
+  const stats = clusterStats(useClusterSummary());
+  const docs = (path: string) => docsHref(clusterConfig.docsUrl, path) ?? DEVELOPER_DOCS_LINK;
   const from = inferenceFrom(models.cards);
   const listed = filterModels(models.cards, filter, query);
   const shown = showAll ? listed : listed.slice(0, MODELS_COLLAPSED);
@@ -274,7 +293,7 @@ const Login = observer(() => {
         <Stack direction="row" alignItems="center" gap={{ xs: '14px', md: '28px' }} sx={{ fontSize: 15 }}>
           <Box
             component="a"
-            href={DEVELOPER_DOCS_LINK}
+            href={docs('/')}
             target="_blank"
             rel="noopener noreferrer"
             sx={{ color: color.text, textDecoration: 'none' }}
@@ -286,8 +305,9 @@ const Login = observer(() => {
             href={DISCORD_LINK}
             target="_blank"
             rel="noopener noreferrer"
-            sx={{ color: color.text, textDecoration: 'none' }}
+            sx={{ color: color.text, textDecoration: 'none', display: 'flex', alignItems: 'center', gap: '6px' }}
           >
+            <DiscordIcon />
             Discord
           </Box>
           <LoadingButton variant="outlined" size="small" loading={busy} onClick={() => signIn()}>
@@ -301,7 +321,7 @@ const Login = observer(() => {
         sx={{
           padding: { xs: '28px 16px', md: '36px 64px 32px' },
           display: 'grid',
-          gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: models.cards.length ? '1.25fr 1fr' : 'minmax(0, 1fr)' },
+          gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: stats.length ? '1.25fr 1fr' : 'minmax(0, 1fr)' },
           gap: { xs: '28px', md: '56px' },
           alignItems: 'center',
           backgroundColor: color.surface,
@@ -343,12 +363,33 @@ const Login = observer(() => {
             </Typography>
           )}
         </Stack>
-        {models.cards.length > 0 && (
-          <Box sx={{ padding: '22px 26px', borderRadius: '16px', backgroundColor: color.primaryTint }}>
-            <Box sx={{ fontSize: 30, lineHeight: '36px', fontWeight: 700, letterSpacing: '-0.02em' }}>
-              {models.cards.length}
-            </Box>
-            <Box sx={{ fontSize: 14, color: color.textSecondary }}>models available</Box>
+        {stats.length > 0 && (
+          <Box
+            sx={{
+              display: 'grid',
+              gridTemplateColumns: '1fr 1fr',
+              gap: '20px 24px',
+              padding: '22px 26px',
+              borderRadius: '16px',
+              backgroundColor: color.primaryTint,
+            }}
+          >
+            {stats.map((st) => (
+              <Stack key={st.label} gap="2px">
+                <Box
+                  sx={{
+                    fontSize: 30,
+                    lineHeight: '36px',
+                    fontWeight: 700,
+                    letterSpacing: '-0.02em',
+                    fontVariantNumeric: 'tabular-nums',
+                  }}
+                >
+                  {st.value}
+                </Box>
+                <Box sx={{ fontSize: 14, color: color.textSecondary }}>{st.label}</Box>
+              </Stack>
+            ))}
           </Box>
         )}
       </Box>
@@ -402,8 +443,8 @@ const Login = observer(() => {
                   More than Pro, with limits set for you.
                 </Typography>
                 <Typography sx={{ fontSize: 15, lineHeight: '22px', color: color.textSecondary }}>
-                  Higher limits on inference, storage and delivery, agreed with the {DDC_CLUSTER_NAME} team at{' '}
-                  {c.contact}.
+                  Higher limits on inference, sandboxes, storage and delivery, agreed with the {DDC_CLUSTER_NAME} team
+                  at {c.contact}.
                 </Typography>
                 <Box sx={{ marginTop: 'auto', paddingTop: '8px' }}>
                   <Button fullWidth variant="outlined" color="secondary" href={`mailto:${c.contact}`}>
@@ -414,7 +455,21 @@ const Login = observer(() => {
             ))}
           </Stack>
           <Typography sx={{ margin: '10px 0 0', fontSize: 14, color: color.textSecondary }}>
-            On every plan you pay for what you use, at the prices below.
+            On every plan you pay for what you use, at the prices below.{' '}
+            <Box
+              component="a"
+              href={docs('/sandboxes/resources-and-billing/')}
+              target="_blank"
+              rel="noopener noreferrer"
+              sx={{ color: 'inherit', textDecoration: 'underline' }}
+            >
+              Sandboxes are billed per second of vCPU and GiB
+            </Box>{' '}
+            from your balance, like inference; the plan limit is what runs at once. Idle sandboxes stop after 15
+            minutes.
+          </Typography>
+          <Typography sx={{ margin: '4px 0 0', fontSize: 14, color: color.textSecondary }}>
+            Sandboxes: CPU and requests can go above this when the cluster has room; usage is billed the same.
           </Typography>
           {/* Choose asks how to sign in: a first-time visitor has no wallet yet. */}
           {chosen && (
@@ -445,6 +500,7 @@ const Login = observer(() => {
       <Section title="What you can use">
         <Stack direction={{ xs: 'column', md: 'row' }} gap="20px" alignItems="stretch">
           <ServiceCard
+            icon={<InferenceIcon />}
             name="Inference"
             blurb="Call AI models for chat, speech to text and speakers, with the OpenAI or Anthropic SDK or plain HTTP."
             headline={from ? `from ${from}` : null}
@@ -454,18 +510,20 @@ const Login = observer(() => {
             cta="See models and prices"
           />
           <ServiceCard
+            icon={<SandboxesIcon />}
             name="Sandboxes"
-            blurb="Run your code and agents in isolated containers on the cluster’s nodes."
+            blurb="Run your code and agents in isolated containers on the cluster’s nodes, started in under a second."
             headline={sp.sandboxPerVcpuHour}
             unitText="per vCPU-hour"
             rows={[
               { label: 'Memory', value: sp.sandboxPerGibHour && `${sp.sandboxPerGibHour} per GiB-hour` },
               { label: 'Billed', value: sp.sandboxPerVcpuHour && 'per second, while running' },
             ]}
-            href={DEVELOPER_DOCS_LINK}
+            href={docs('/sandboxes/')}
             cta="Read the sandbox docs"
           />
           <ServiceCard
+            icon={<StorageIcon />}
             name="Storage"
             blurb="S3-compatible buckets for your app’s files, kept on independent storage nodes."
             headline={sp.storagePerGbMonth}
@@ -474,20 +532,22 @@ const Login = observer(() => {
               { label: 'Reads', value: sp.readsPerMillion && `${sp.readsPerMillion} per 1M` },
               { label: 'Writes', value: sp.writesPerMillion && `${sp.writesPerMillion} per 1M` },
             ]}
-            href={DEVELOPER_DOCS_LINK}
+            href={docs('/storage/')}
             cta="Read the storage docs"
           />
           <ServiceCard
+            icon={<DeliveryIcon />}
             name="Delivery"
             blurb="Serve public files from your buckets to your users through the cluster’s cache nodes."
             headline={sp.deliveryPerGb}
             unitText="per GB served"
-            href={DEVELOPER_DOCS_LINK}
+            href={docs('/storage/public-and-private/')}
             cta="Read the delivery docs"
           />
         </Stack>
         <Typography sx={{ margin: '10px 0 0', fontSize: 14, color: color.textSecondary }}>
-          One balance in US dollars. Prices are set by the cluster on chain and change only by a vote.{' '}
+          One balance in US dollars, counted every hour. Prices are set by the cluster on chain and change only by a
+          vote.{' '}
           <Box component="a" href="#plans" sx={link}>
             Plans
           </Box>{' '}
@@ -523,13 +583,10 @@ const Login = observer(() => {
                 {f.label}
               </Box>
             ))}
-            <Box
-              component="input"
-              type="search"
-              placeholder="Search models"
-              aria-label="Search models"
-              value={query}
-              onChange={(e: React.ChangeEvent<HTMLInputElement>) => setQuery(e.target.value)}
+            <Stack
+              direction="row"
+              alignItems="center"
+              gap="8px"
               sx={{
                 width: { xs: '100%', sm: 220 },
                 height: 34,
@@ -537,10 +594,20 @@ const Login = observer(() => {
                 padding: '0 12px',
                 border: `1px solid ${color.border}`,
                 borderRadius: '8px',
-                font: 'inherit',
-                fontSize: 14,
+                backgroundColor: color.surface,
               }}
-            />
+            >
+              <SearchIcon />
+              <Box
+                component="input"
+                type="search"
+                placeholder="Search models"
+                aria-label="Search models"
+                value={query}
+                onChange={(e: React.ChangeEvent<HTMLInputElement>) => setQuery(e.target.value)}
+                sx={{ flex: 1, minWidth: 0, border: 0, outline: 0, background: 'none', font: 'inherit', fontSize: 14 }}
+              />
+            </Stack>
           </Stack>
         }
       >
@@ -586,7 +653,7 @@ const Login = observer(() => {
                   onClick={() => setShowAll((v) => !v)}
                   sx={{ ...link, background: 'none', border: 0, font: 'inherit', fontSize: 15, cursor: 'pointer' }}
                 >
-                  {showAll ? 'Show fewer' : `Show all ${listed.length} models`}
+                  {showAll ? 'Show fewer' : `Show all ${listed.length} models ⌄`}
                 </Box>
               </Stack>
             )}

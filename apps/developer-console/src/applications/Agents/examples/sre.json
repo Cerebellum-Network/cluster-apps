@@ -11,31 +11,22 @@
     "model": "glm-5.3",
     "credential": "ddc-inference"
   },
-  "tools": [
-    "Bash",
-    "Read",
-    "Grep",
-    "Glob"
-  ],
+  "tools": ["Bash", "Read", "Grep", "Glob"],
   "policy": "read-only",
   "deny": [],
   "max_turns": 30,
-  "resources": {"cpu": 0.5, "memory": 512, "cpu_limit": 2, "memory_limit": 2048},
+  "resources": { "cpu": 0.5, "memory": 512, "cpu_limit": 2, "memory_limit": 2048 },
   "timeout_s": 900,
   "egress": {
     "allow": [
       {
         "host": "api.github.com",
-        "methods": [
-          "GET"
-        ],
+        "methods": ["GET"],
         "credential": "github-readonly"
       },
       {
         "host": "github.com",
-        "methods": [
-          "GET"
-        ]
+        "methods": ["GET"]
       }
     ]
   },

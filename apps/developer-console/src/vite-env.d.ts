@@ -17,6 +17,9 @@ interface ImportMetaEnv {
   readonly VITE_STATS_ENDPOINT?: string;
   // Billing slice (src/billing/billingConfig.ts)
   readonly VITE_PAYMENT_URL?: string;
+  // Public page (src/cluster/clusterConfig.ts)
+  readonly VITE_CONSOLE_BACKEND_URL?: string;
+  readonly VITE_DOCS_URL?: string;
   readonly VITE_TERMS_VERSION?: string;
   // Inference slice (src/inference/inferenceConfig.ts)
   readonly VITE_INFERENCE_GATEWAY_URL?: string;

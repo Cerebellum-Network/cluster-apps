@@ -4,7 +4,8 @@
 // figure with no source is left out, never filled in.
 import { usd, usdExact } from './format';
 import type { Prices } from './api';
-import { atOnce, isPaid, perModelLimit, trialLines, type Plan, type Trials } from './plans';
+import { atOnce, isPaid, perModelLimit, type Plan, type Trials } from './plans';
+import type { ClusterSummary } from '~/cluster/useClusterStats';
 import type { ModelCard } from '~/inference/model';
 import { isChatModel, isSpeechModel } from '~/inference/model';
 
@@ -19,6 +20,12 @@ export function feeAmount(cents: number): string {
   return cents % 100 === 0 ? `$${cents / 100}` : `$${(cents / 100).toFixed(2)}`;
 }
 
+/** "4 vCPU · 8 GiB": the plan's sandboxes at once; null unless the plan sets both. */
+export function sandboxLimit(l: Pick<Plan['limits'], 'sandbox_vcpu' | 'sandbox_ram_gib'>): string | null {
+  const { sandbox_vcpu: cpu, sandbox_ram_gib: gib } = l;
+  return cpu == null || gib == null ? null : `${+cpu.toFixed(2)} vCPU · ${+gib.toFixed(2)} GiB`;
+}
+
 /** The plan's one-line pitch: the plan has no text of its own, so it follows from its fee. */
 export const planTagline = (p: Pick<Plan, 'fee_cents'>): string =>
   isPaid(p) ? 'Power your apps in production.' : 'Try things out. No commitment, pay as you go.';
@@ -31,9 +38,10 @@ export const planTagline = (p: Pick<Plan, 'fee_cents'>): string =>
 export function planRows(p: Plan, trials: Trials | null, hasCard = false): PlanRow[] {
   const rows: PlanRow[] = [];
   if (p.included_cents > 0) rows.push({ label: 'Included use', value: `${feeAmount(p.included_cents)} a month` });
-  else {
-    const t = trialLines(p, trials, hasCard);
-    if (t.length) rows.push({ label: 'Included use', value: t.join(' · ') });
+  else if (!isPaid(p) && !hasCard && trials) {
+    // One card, one credit; the cluster's signup credit, if it gives one, counts when it gives no card credit.
+    const cents = trials.card_cents > 0 ? trials.card_cents : trials.signup_cents;
+    if (cents > 0) rows.push({ label: 'Included use', value: `${feeAmount(cents)} to try` });
   }
   const a = atOnce(p);
   if (a) {
@@ -46,18 +54,24 @@ export function planRows(p: Plan, trials: Trials | null, hasCard = false): PlanR
           : `${a.n} requests at once per model`,
     });
   }
+  const sandboxes = sandboxLimit(p.limits);
+  if (sandboxes) rows.push({ label: 'Sandboxes', value: sandboxes });
   if (p.limits.storage_gb != null) rows.push({ label: 'Storage', value: `${p.limits.storage_gb} GB` });
   if (p.limits.delivery_gb_month != null)
     rows.push({ label: 'Delivery', value: `${p.limits.delivery_gb_month} GB a month` });
   return rows;
 }
 
-/** The sentence under the hero buttons, from the free plan and the trials the cluster gives. */
+/** The sentence under the hero buttons, from the free plan and the trial the cluster gives. */
 export function heroNote(plans: Plan[] | null, trials: Trials | null): string {
   const out: string[] = [];
   if (plans?.some((p) => !isPaid(p))) out.push('Free has no monthly fee.');
-  if (trials && trials.card_cents > 0) out.push(`Add a card and get ${feeAmount(trials.card_cents)} to try.`);
-  out.push('You sign in with a passkey.');
+  const credit = trials && trials.card_cents > 0 ? trials.card_cents : 0;
+  out.push(
+    credit > 0
+      ? `Add a card or CERE and get ${feeAmount(credit)} to try; you sign in with a passkey.`
+      : 'You sign in with a passkey.',
+  );
   return out.join(' ');
 }
 
@@ -134,4 +148,41 @@ export function filterModels(cards: ModelCard[], filter: ModelFilter, query: str
       return kind && (!q || c.name.toLowerCase().includes(q));
     })
     .sort((a, b) => (RANK[a.capacity?.status] ?? 3) - (RANK[b.capacity?.status] ?? 3) || a.name.localeCompare(b.name));
+}
+
+const GB = 1000 ** 3;
+const TB = 1000 ** 4;
+
+/** "268 TB", "1.5 TB" or "850 GB": bytes as the board's stats row states them. */
+export function formatBytes(bytes: number): string {
+  if (bytes >= TB) return `${+(bytes / TB).toFixed(bytes >= 100 * TB ? 0 : 1)} TB`;
+  return `${Math.round(bytes / GB)} GB`;
+}
+
+export interface Stat {
+  value: string;
+  label: string;
+}
+
+/**
+ * The stats row under the hero, in the board's order. A figure the backend
+ * names in `missing`, or does not send, is left out: never shown as 0.
+ */
+export function clusterStats(s: ClusterSummary | null): Stat[] {
+  if (!s) return [];
+  const gone = new Set(s.missing ?? []);
+  const have = (key: string, v: number | undefined): v is number => v != null && !gone.has(key);
+  const out: Stat[] = [];
+  if (have('models_available', s.models_available))
+    out.push({ value: String(s.models_available), label: 'models available' });
+  if (have('storage_free_bytes', s.storage_free_bytes))
+    out.push({ value: formatBytes(s.storage_free_bytes), label: 'storage free now' });
+  if (have('nodes', s.nodes)) out.push({ value: String(s.nodes), label: 'nodes in the cluster' });
+  if (have('cache_nodes', s.cache_nodes)) out.push({ value: String(s.cache_nodes), label: 'cache nodes for delivery' });
+  return out;
+}
+
+/** A page on the docs site; null without a docs URL (a build that sets none links the default docs). */
+export function docsHref(base: string | undefined, path: string): string | null {
+  return base ? `${base.replace(/\/+$/, '')}${path}` : null;
 }

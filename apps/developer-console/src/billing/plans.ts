@@ -9,6 +9,9 @@ export interface PlanLimits {
   inference_max_in_flight?: number;
   /** A cap per model under that ("*" for every model the plan doesn't name). */
   inference?: { models: Record<string, { maxInFlight: number }> };
+  /** Sandboxes at once: vCPU (may be fractional) and GiB of RAM. */
+  sandbox_vcpu?: number;
+  sandbox_ram_gib?: number;
   storage_gb?: number;
   delivery_gb_month?: number;
 }

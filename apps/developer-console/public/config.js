@@ -5,5 +5,6 @@
 //   storage { blockchainIndexUrl, ddcS3GatewayUrl, ddcCdnUrl, clusterId, statsEndpoint },
 //   inference { gatewayUrl, modelsCdnUrl },
 //   compute { gatewayUrl }  (the compute gateway: sandboxes and agents, src/compute/computeConfig.ts).
+//   consoleBackendUrl, docsUrl  (the public page's cluster stats and docs links, src/cluster/clusterConfig.ts).
 //   billing { paymentUrl, termsVersion }  (payment-service, src/billing/billingConfig.ts).
 window.__RUNTIME_CONFIG__ = window.__RUNTIME_CONFIG__ || {};

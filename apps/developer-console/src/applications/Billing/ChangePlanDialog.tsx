@@ -238,10 +238,10 @@ export function ChangePlanDialog({
         </Typography>
       </Stack>
       <Typography sx={{ ...text.secondary, fontSize: 14, margin: '-4px 0 4px' }}>
-        More than any plan here, with limits set for you.
+        More than Pro, with limits set for you.
       </Typography>
       <Typography sx={{ fontSize: 15, lineHeight: '22px', color: color.textSecondary, flex: 1 }}>
-        {`Higher limits on inference, storage and delivery, agreed with the ${DDC_CLUSTER_NAME} team at ${c.contact}.`}
+        {`Higher limits on inference, sandboxes, storage and delivery, agreed with the ${DDC_CLUSTER_NAME} team at ${c.contact}.`}
       </Typography>
       <Box sx={{ paddingTop: '8px' }}>
         {c.id === current ? (

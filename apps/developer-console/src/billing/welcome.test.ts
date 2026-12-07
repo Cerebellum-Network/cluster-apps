@@ -3,7 +3,18 @@ import { describe, expect, it } from 'vitest';
 import type { Prices } from './api';
 import type { Plan } from './plans';
 import { includedUse } from './plans';
-import { feeAmount, filterModels, heroNote, inferenceFrom, planRows, servicePrices } from './welcome';
+import {
+  clusterStats,
+  docsHref,
+  feeAmount,
+  filterModels,
+  formatBytes,
+  sandboxLimit,
+  heroNote,
+  inferenceFrom,
+  planRows,
+  servicePrices,
+} from './welcome';
 import type { ModelCard } from '~/inference/model';
 
 const free: Plan = {
@@ -41,7 +52,7 @@ describe('planRows', () => {
   it('states the trial credits on a free plan', () => {
     expect(planRows(free, { signup_cents: 0, card_cents: 1000 })[0]).toEqual({
       label: 'Included use',
-      value: '$10.00 to try with your first card',
+      value: '$10 to try',
     });
   });
 });
@@ -56,7 +67,9 @@ describe('feeAmount / heroNote', () => {
     expect(heroNote([free], { signup_cents: 0, card_cents: 0 })).toBe(
       'Free has no monthly fee. You sign in with a passkey.',
     );
-    expect(heroNote([free], { signup_cents: 0, card_cents: 1000 })).toContain('get $10 to try');
+    expect(heroNote([free], { signup_cents: 0, card_cents: 1000 })).toBe(
+      'Free has no monthly fee. Add a card or CERE and get $10 to try; you sign in with a passkey.',
+    );
   });
 });
 
@@ -148,5 +161,55 @@ describe('includedUse', () => {
       ),
     ).toBe(10);
     expect(includedUse(null, '2026-12')).toBe(0);
+  });
+});
+
+describe('sandboxes row', () => {
+  it('states vCPU and GiB when the plan sets both', () => {
+    expect(sandboxLimit({ sandbox_vcpu: 4, sandbox_ram_gib: 8 })).toBe('4 vCPU · 8 GiB');
+    expect(sandboxLimit({ sandbox_vcpu: 0.5, sandbox_ram_gib: 2 })).toBe('0.5 vCPU · 2 GiB');
+    expect(sandboxLimit({ sandbox_vcpu: 4 })).toBeNull();
+    expect(sandboxLimit({})).toBeNull();
+  });
+  it('is the plan card row after Inference', () => {
+    const p = { ...pro, limits: { ...pro.limits, sandbox_vcpu: 4, sandbox_ram_gib: 8 } };
+    expect(planRows(p, null).map((r) => r.label)).toEqual([
+      'Included use',
+      'Inference',
+      'Sandboxes',
+      'Storage',
+      'Delivery',
+    ]);
+  });
+});
+
+describe('clusterStats', () => {
+  const full = { models_available: 6, storage_free_bytes: 268e12, nodes: 50, cache_nodes: 2, missing: [] };
+  it('states the four figures in the board order', () => {
+    expect(clusterStats(full)).toEqual([
+      { value: '6', label: 'models available' },
+      { value: '268 TB', label: 'storage free now' },
+      { value: '50', label: 'nodes in the cluster' },
+      { value: '2', label: 'cache nodes for delivery' },
+    ]);
+  });
+  it('hides a missing figure, never shows it as 0', () => {
+    expect(clusterStats({ ...full, nodes: 0, missing: ['nodes'] }).map((s) => s.label)).not.toContain(
+      'nodes in the cluster',
+    );
+    expect(clusterStats({ models_available: 6 }).length).toBe(1);
+    expect(clusterStats(null)).toEqual([]);
+  });
+  it('formats bytes as TB or GB', () => {
+    expect(formatBytes(268e12)).toBe('268 TB');
+    expect(formatBytes(1.54e12)).toBe('1.5 TB');
+    expect(formatBytes(850e9)).toBe('850 GB');
+  });
+});
+
+describe('docsHref', () => {
+  it('joins the docs site and a page; null without a docs site', () => {
+    expect(docsHref('https://docs.example/', '/storage/')).toBe('https://docs.example/storage/');
+    expect(docsHref(undefined, '/storage/')).toBeNull();
   });
 });
