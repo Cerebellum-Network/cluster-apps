@@ -41,6 +41,7 @@ import {
 } from '~/constants';
 import { useSession } from '~/wallet/session';
 import { returnPath } from '../authGate';
+import { forgetPlan, recalledPlan, rememberPlan } from './chosenPlan';
 
 /** Where a signed-in visitor lands after "Get started" or "Try it". */
 const INFERENCE_PATH = '/inference';
@@ -227,7 +228,8 @@ const Login = observer(() => {
   const models = useModels();
   // A plan chosen on this page: once signed in, a paid one opens its confirm
   // step on Billing (?plan=<id>), a free one lands on Inference.
-  const [chosen, setChosen] = useState<Plan | null>(null);
+  const [chosenId, setChosenId] = useState<string | null>(recalledPlan);
+  const chosen = plans.data?.find((p) => p.id === chosenId) ?? null;
   // Get started and Try it sign in, then land on Inference.
   const [toInference, setToInference] = useState(false);
   const [filter, setFilter] = useState<ModelFilter>('all');
@@ -241,12 +243,15 @@ const Login = observer(() => {
     if (busy) wasBusy.current = true;
     else if (wasBusy.current && session.state !== 'connected') {
       wasBusy.current = false;
-      setChosen(null);
+      setChosenId(null);
+      forgetPlan();
       setToInference(false);
     }
   }, [busy, session.state]);
 
   if (session.state === 'connected') {
+    // A plan picked before sign-in (possibly across a reload) needs the catalogue to know if it is paid.
+    if (chosenId && plans.loading && !plans.data) return null;
     // Back to the page that sent the user here (router state only, never a URL
     // parameter), query and hash included: a deep link or a Stripe return
     // comes first; else the plan chosen here.
@@ -257,8 +262,17 @@ const Login = observer(() => {
         : chosen && isPaid(chosen)
           ? `/billing?plan=${encodeURIComponent(chosen.id)}`
           : INFERENCE_PATH;
+    forgetPlan();
     return <Navigate to={to} replace />;
   }
+
+  // Choose goes straight to the wallet sign-in (it offers create too); the plan
+  // is remembered, and once signed in Billing opens its confirm step.
+  const choose = (p: Plan) => {
+    setChosenId(p.id);
+    rememberPlan(p.id);
+    signIn();
+  };
 
   const signIn = (inference = false) => {
     setToInference(inference);
@@ -409,7 +423,7 @@ const Login = observer(() => {
                     variant={isPaid(p) ? 'contained' : 'outlined'}
                     color={isPaid(p) ? 'primary' : 'secondary'}
                     disabled={busy || p.sold_out}
-                    onClick={() => setChosen(p)}
+                    onClick={() => choose(p)}
                   >
                     {p.sold_out ? 'Sold out' : `Choose ${p.name}`}
                   </Button>
@@ -469,29 +483,6 @@ const Login = observer(() => {
           <Typography sx={{ margin: '4px 0 0', fontSize: 14, color: color.textSecondary }}>
             Sandboxes: CPU and requests can go above this when the cluster has room; usage is billed the same.
           </Typography>
-          {/* Choose asks how to sign in: a first-time visitor has no wallet yet. */}
-          {chosen && (
-            <Stack
-              spacing="10px"
-              alignItems="center"
-              sx={{ marginTop: '16px', padding: '16px', borderRadius: '12px', border: `1px solid ${color.primary}` }}
-            >
-              <Typography sx={text.body} textAlign="center">
-                {`To ${isPaid(chosen) ? 'start' : 'use'} ${chosen.name}, sign in with your wallet, or create one if you are new.`}
-              </Typography>
-              <Stack direction="row" flexWrap="wrap" justifyContent="center" gap="12px">
-                <LoadingButton variant="contained" loading={busy} onClick={() => signIn()}>
-                  Sign in with your wallet
-                </LoadingButton>
-                <Button variant="outlined" disabled={busy} onClick={() => session.createWallet()}>
-                  Create a new wallet
-                </Button>
-                <Button variant="text" color="secondary" disabled={busy} onClick={() => setChosen(null)}>
-                  Cancel
-                </Button>
-              </Stack>
-            </Stack>
-          )}
         </Section>
       )}
 
