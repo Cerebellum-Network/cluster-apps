@@ -12,8 +12,13 @@ import type { CardSummary } from './api';
  */
 const CHECKOUT_KEY = 'dc-billing:checkout-amount';
 
+/**
+ * A top-up's Checkout. It drops a plan's mark left by a Checkout abandoned
+ * before: this return is the top-up's, not that plan's fee (#201 review).
+ */
 export function saveCheckoutAmount(amount: number): void {
   try {
+    sessionStorage.removeItem(PLAN_KEY);
     sessionStorage.setItem(CHECKOUT_KEY, amount.toFixed(2));
   } catch {
     /* ignore: the success message falls back to a reload */
@@ -30,6 +35,50 @@ export function readCheckoutAmount(): number | null {
     return null;
   }
 }
+
+// ── Plan ─────────────────────────────────────────────────────────────────────
+
+/**
+ * The plan whose first fee was handed to Stripe Checkout. The plan fee returns
+ * to the same `/billing?checkout=success` as a top-up, so the page tells them
+ * apart by this mark: the plan starts once Stripe reports it paid.
+ */
+const PLAN_KEY = 'dc-billing:checkout-plan';
+
+/** A plan handed to Stripe: its id (to tell when the account is on it) and its name. */
+export interface PlanMark {
+  id: string;
+  name: string;
+}
+
+/** A plan's Checkout; it drops a top-up's amount left by an abandoned one, as saveCheckoutAmount drops this. */
+export function savePlanCheckout(plan: PlanMark): void {
+  try {
+    sessionStorage.removeItem(CHECKOUT_KEY);
+    sessionStorage.setItem(PLAN_KEY, JSON.stringify({ id: plan.id, name: plan.name }));
+  } catch {
+    /* ignore: the return then reads as a plain payment */
+  }
+}
+
+/** Reads and clears the plan mark; null when absent, unreadable or storage is blocked. */
+export function readPlanCheckout(): PlanMark | null {
+  try {
+    const v = sessionStorage.getItem(PLAN_KEY);
+    sessionStorage.removeItem(PLAN_KEY);
+    if (!v) return null;
+    const m = JSON.parse(v) as Partial<PlanMark>;
+    return typeof m?.id === 'string' && typeof m.name === 'string' ? { id: m.id, name: m.name } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** While the page waits for a plan to start: read the account every 3 s, for up to 30 s. */
+export const PLAN_POLL_MS = 3000;
+export const PLAN_GIVE_UP_MS = 30_000;
+/** A payment the bank wants confirmed waits on the developer in another tab: up to 10 min. */
+export const PLAN_CONFIRM_GIVE_UP_MS = 10 * 60_000;
 
 // ── Replace card ─────────────────────────────────────────────────────────────
 

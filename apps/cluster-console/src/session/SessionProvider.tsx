@@ -4,6 +4,7 @@ import { ApiError, ConsoleApi } from '~/api/client';
 import type { SessionInfo } from '~/api/types';
 import { config } from '~/config';
 
+import { clearDelegation } from './delegation';
 import { normalizeSession } from './role';
 import { clearAllOperatorStored, clearStored, loadStored, saveStoredFor } from './storage';
 
@@ -50,6 +51,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     clearStored();
     // The operator tokens were the ended session's wallet's: the next wallet must not inherit them.
     clearAllOperatorStored();
+    clearDelegation();
     setInfo(null);
   }, []);
 
