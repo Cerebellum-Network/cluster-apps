@@ -8,6 +8,8 @@ import {
   extraFromOverrides,
   fieldsFromOverrides,
   formatDevices,
+  engineChoice,
+  withoutEngineEnv,
   engineFields,
   parseAdvanced,
   planReload,
@@ -15,6 +17,7 @@ import {
   showValue,
   sameDevices,
   validateFields,
+  withoutEngineBlocks,
 } from './overrides';
 
 const schemaOf = (roles: Record<string, string> | undefined, args: object[] = []) => ({ roles, args }) as never;
@@ -308,5 +311,106 @@ describe('the running value as a diff "from"', () => {
     expect(showValue(diffOverrides({}, next, runningValues({ max_model_len: null }, DEFS), DEFS)[0].from)).toBe(
       'default',
     );
+  });
+});
+
+describe('choosing the engine', () => {
+  const both = { engine: { framework: 'vllm' }, available_engines: ['sglang', 'vllm'] };
+
+  it('follows the running engine until another is picked', () => {
+    expect(engineChoice(both, null)).toMatchObject({
+      framework: 'vllm',
+      running: 'vllm',
+      switching: false,
+      show: true,
+    });
+    expect(engineChoice(both, 'sglang')).toMatchObject({ framework: 'sglang', running: 'vllm', switching: true });
+    expect(engineChoice(both, 'vllm')).toMatchObject({ framework: 'vllm', switching: false });
+  });
+
+  it('shows the selector only when the package carries more than one engine', () => {
+    expect(engineChoice({ engine: { framework: 'vllm' }, available_engines: ['vllm'] }, null).show).toBe(false);
+    expect(engineChoice({ engine: { framework: 'vllm' } }, null).show).toBe(false);
+    expect(engineChoice({ engine: { framework: 'vllm' }, available_engines: [] }, null).show).toBe(false);
+  });
+
+  it('takes the running engine from the model when the engine has not reported', () => {
+    expect(engineChoice({ framework: 'sglang', available_engines: ['sglang', 'vllm'] }, null).framework).toBe('sglang');
+  });
+
+  it('accepts the picked engine\u2019s block in the Advanced JSON, and no other', () => {
+    const sg = '{"inference":{"sglang":{"enable_mixed_chunk":true}}}';
+    const vl = '{"inference":{"vllm":{"enable_chunked_prefill":true}}}';
+    const picked = engineChoice(both, 'sglang').framework;
+    expect(parseAdvanced(sg, FIELDS, picked).ok).toBe(true);
+    const r = parseAdvanced(vl, FIELDS, picked);
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error).toMatch(/runs sglang/);
+  });
+
+  it('leaves the framework to the selector', () => {
+    const r = parseAdvanced('{"framework":"sglang"}', FIELDS, 'sglang');
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error).toMatch(/Engine selector/);
+    expect(extraFromOverrides({ framework: 'sglang', inference: { sglang: { enable_mixed_chunk: true } } })).toEqual({
+      inference: { sglang: { enable_mixed_chunk: true } },
+    });
+  });
+
+  it('stores the pick as overrides.framework, and nothing for the package\u2019s own', () => {
+    expect(buildOverrides({}, {}, FIELDS, {}, 'sglang')).toEqual({ framework: 'sglang' });
+    expect(buildOverrides({}, {}, FIELDS, {}, null)).toEqual({});
+    expect(buildOverrides({}, {}, FIELDS, {})).toEqual({});
+  });
+
+  it('drops the other engine\u2019s blocks and keeps the rest', () => {
+    const e = {
+      inference: { vllm: { a: 1 }, sglang: { b: 2 }, instances: 2 },
+      postprocess: { vllm: { c: 3 } },
+      maxConcurrency: 4,
+    };
+    expect(withoutEngineBlocks(e, ['sglang', 'vllm'])).toEqual({ inference: { instances: 2 }, maxConcurrency: 4 });
+    expect(e.inference.vllm).toEqual({ a: 1 });
+  });
+
+  it('plans a switch as the engine changing and the old engine\u2019s settings going', () => {
+    const current = { inference: { vllm: { max_model_len: 4096 } } };
+    const next = buildOverrides({}, {}, FIELDS, {}, 'sglang');
+    const plan = planReload({ currentDevices: ['0'], currentOverrides: current, devices: ['0'], overrides: next });
+    expect(plan.empty).toBe(false);
+    expect(plan.body.overrides).toEqual({ framework: 'sglang' });
+    expect(plan.changes).toEqual([
+      { path: 'framework', label: 'Engine', from: undefined, to: 'sglang' },
+      { path: 'inference.vllm.max_model_len', label: 'inference.vllm.max_model_len', from: 4096, to: undefined },
+    ]);
+  });
+
+  it('plans nothing when the running engine is picked again', () => {
+    const current = { framework: 'sglang', inference: { sglang: { mem_fraction_static: 0.8 } } };
+    const choice = engineChoice({ engine: { framework: 'sglang' }, available_engines: ['sglang', 'vllm'] }, 'sglang');
+    const next = buildOverrides(
+      {},
+      { inference: { sglang: { mem_fraction_static: 0.8 } } },
+      FIELDS,
+      {},
+      current.framework,
+    );
+    const plan = planReload({ currentDevices: ['0'], currentOverrides: current, devices: ['0'], overrides: next });
+    expect(choice.switching).toBe(false);
+    expect(plan.empty).toBe(true);
+  });
+});
+
+describe('environment on an engine switch', () => {
+  const env = { VLLM_X: '1', SGLANG_A: '1', SGL_B: '1', NCCL_Y: '2', CUDA_Z: '3' };
+
+  it('drops the previous engine\u2019s variables and keeps the rest', () => {
+    expect(withoutEngineEnv(env, 'vllm')).toEqual({ SGLANG_A: '1', SGL_B: '1', NCCL_Y: '2', CUDA_Z: '3' });
+    expect(withoutEngineEnv(env, 'sglang')).toEqual({ VLLM_X: '1', NCCL_Y: '2', CUDA_Z: '3' });
+  });
+
+  it('keeps everything for an engine it does not know', () => {
+    expect(withoutEngineEnv(env, 'other')).toEqual(env);
+    expect(withoutEngineEnv(env, undefined)).toEqual(env);
   });
 });

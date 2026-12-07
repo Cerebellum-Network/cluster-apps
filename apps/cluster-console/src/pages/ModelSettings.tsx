@@ -22,6 +22,7 @@ import { InstanceActions } from '~/modelControl/InstanceActions';
 import { inferenceNodeUrl } from '~/modelControl/location';
 import {
   buildOverrides,
+  engineChoice,
   engineFields,
   envOf,
   extraFromOverrides,
@@ -33,9 +34,13 @@ import {
   planReload,
   showValue,
   validateFields,
+  type EngineChoice,
   type FieldDef,
   type FieldValues,
+  withoutEngineBlocks,
+  withoutEngineEnv,
 } from '~/modelControl/overrides';
+import { EngineSelect } from '~/modelControl/EngineSelect';
 import { SettingsForm } from '~/modelControl/SettingsForm';
 import { describeError, phaseOf, revertBody } from '~/modelControl/task';
 import { StepsStrip, TaskPanel } from '~/modelControl/TaskPanel';
@@ -43,6 +48,7 @@ import { EngineLog } from '~/modelControl/EngineLog';
 import { LastChangeNote } from '~/modelControl/LastChangeNote';
 import { EngineArgsPanel } from '~/modelControl/EngineArgsPanel';
 import {
+  EMPTY_SCHEMA,
   envFromRows,
   envRowsFrom,
   reservedNames,
@@ -107,6 +113,8 @@ function Editor({
   locked,
   loading,
   schema,
+  choice,
+  onSelectEngine,
   onApplied,
   editorRef,
 }: {
@@ -118,11 +126,14 @@ function Editor({
   /** The model is loading: the form stays editable, only Apply waits. */
   loading: boolean;
   schema: EngineSchema;
+  /** The engine the settings are for: the running one, or the one picked in the selector. */
+  choice: EngineChoice;
+  onSelectEngine: (framework: string | null) => void;
   onApplied: (t: ModelTask) => void;
   editorRef: React.RefObject<HTMLDivElement>;
 }) {
   const { api } = useSession();
-  const framework = s.engine?.framework;
+  const { framework, switching } = choice;
   const engine = useMemo(() => engineFields(framework, schema), [framework, schema]);
   const defs = useMemo(() => [...FIELDS, ...engine], [engine]);
   const running = useMemo(() => (s.overrides_reported ? fieldsFromOverrides(s.overrides, defs) : null), [s, defs]);
@@ -132,12 +143,16 @@ function Editor({
   const [devices, setDevices] = useState<string[]>(initialDevices);
   // Only the fields the user edited; every other field reads empty and keeps what runs.
   const [fieldEdits, setFieldEdits] = useState<FieldValues>({});
-  const [advanced, setAdvanced] = useState(() => {
+  // Another engine starts from nothing of the running one's: its argument blocks and its own environment variables (not NCCL_*, CUDA_*, ...) are not carried over.
+  const initialAdvanced = () => {
     const e = extraFromOverrides(s.overrides, defs);
-    return Object.keys(e).length > 0 ? JSON.stringify(e, null, 2) : '';
-  });
+    const kept = switching ? withoutEngineBlocks(e, choice.available) : e;
+    return Object.keys(kept).length > 0 ? JSON.stringify(kept, null, 2) : '';
+  };
+  const [advanced, setAdvanced] = useState(initialAdvanced);
   const runningEnv = useMemo(() => (s.overrides_reported ? envOf(s.overrides) : {}), [s]);
-  const [envRows, setEnvRows] = useState<EnvRow[]>(() => envRowsFrom(runningEnv));
+  const initialEnv = () => envRowsFrom(switching ? withoutEngineEnv(runningEnv, choice.running) : runningEnv);
+  const [envRows, setEnvRows] = useState<EnvRow[]>(initialEnv);
   const envId = useRef(1000);
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -151,7 +166,12 @@ function Editor({
   const adv = parseAdvanced(advanced, defs, framework);
   const envErrors = validateEnvRows(envRows, schema.allowed_prefixes, reservedNames(schema.env));
   const envOk = Object.keys(envErrors).length === 0;
-  const next = adv.ok && envOk ? buildOverrides(values, adv.value, defs, envFromRows(envRows)) : null;
+  // The engine named in the running settings stays unless another is picked.
+  const named = typeof s.overrides?.framework === 'string' ? s.overrides.framework : null;
+  const next =
+    adv.ok && envOk
+      ? buildOverrides(values, adv.value, defs, envFromRows(envRows), switching ? framework : named)
+      : null;
   const argIssues = next ? validateArgs(next, framework, schema) : [];
   const plan = next
     ? planReload({
@@ -171,6 +191,7 @@ function Editor({
   const discard = () => {
     setDevices(initialDevices);
     setFieldEdits({});
+    onSelectEngine(null);
     setEnvRows(envRowsFrom(runningEnv));
     const e = extraFromOverrides(s.overrides, defs);
     setAdvanced(Object.keys(e).length > 0 ? JSON.stringify(e, null, 2) : '');
@@ -216,6 +237,7 @@ function Editor({
             current={s.device_ids}
           />
         </Box>
+        <EngineSelect choice={choice} onSelect={onSelectEngine} disabled={!!locked} />
         <SettingsForm
           values={fieldEdits}
           onValues={setFieldEdits}
@@ -403,6 +425,9 @@ export function ModelSettings() {
   const nodeName = nodeLabel(nodeId, nodes.data?.items.find((n) => n.id === nodeId)?.host);
 
   const [editorKey, setEditorKey] = useState(0);
+  // The engine picked in the selector; null while the running one stands. The settings, their schema and their
+  // validation all follow it.
+  const [selected, setSelected] = useState<string | null>(null);
   const [reverting, setReverting] = useState(false);
   const [revertError, setRevertError] = useState<{ title: string; detail?: string } | null>(null);
   const editorRef = useRef<HTMLDivElement>(null);
@@ -426,6 +451,7 @@ export function ModelSettings() {
     if (staleAt.current !== undefined && sv.updatedAt !== staleAt.current) {
       staleAt.current = undefined;
       setEditorKey((k) => k + 1);
+      setSelected(null);
     }
   }, [sv.updatedAt]);
 
@@ -454,7 +480,8 @@ export function ModelSettings() {
       : !s.can_reload && !loading
         ? `Cannot reload now: ${s.blocked_reason ?? 'blocked'}.`
         : null;
-  const { schema, ready: schemaReady } = useEngineSchema(nodeId, s?.engine?.framework);
+  const choice = engineChoice(s ?? {}, selected);
+  const { schema, ready: schemaReady } = useEngineSchema(nodeId, choice.framework);
 
   return (
     <Box>
@@ -541,15 +568,17 @@ export function ModelSettings() {
             </Box>
           )}
           {sv.error && <ErrorNote error={describeError(sv.error, false)} />}
-          <EngineArgsPanel report={s} overrides={s.overrides} schema={schema} />
+          <EngineArgsPanel report={s} overrides={s.overrides} schema={choice.switching ? EMPTY_SCHEMA : schema} />
           <Editor
-            key={`${editorKey}:${schemaReady}`}
+            key={`${editorKey}:${schemaReady}:${choice.framework}`}
             nodeId={nodeId}
             nodeName={nodeName}
             s={s}
             locked={locked}
             loading={loading}
             schema={schema}
+            choice={choice}
+            onSelectEngine={setSelected}
             editorRef={editorRef}
             onApplied={setSeed}
           />
