@@ -135,9 +135,13 @@ export interface InferenceModel {
   ceiling: number | null;
   in_flight: number | null;
   queue: number | null;
+  /** The GPUs holding the model; null or absent when the node does not say which. */
+  device_ids?: string[] | null;
 }
 
 export interface Device {
+  /** The node's number for the GPU, the key of a model's device_ids; absent before the backend reported it. */
+  device_id?: string;
   model: string;
   vram_total_bytes: number;
   vram_used_bytes: number;
