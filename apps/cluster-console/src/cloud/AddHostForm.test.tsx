@@ -54,4 +54,19 @@ describe('AddHostForm offers', () => {
     expect(out).toContain('Plain');
     expect(out).not.toMatch(/Warm start|Cold start|Start time unknown/);
   });
+
+  it('says nothing about cost for an offer whose price the operator does not know (0)', () => {
+    const out = html([offer({ label: 'Nebius shape', price_per_hour: 0, spot: true })]);
+    expect(out).toContain('Nebius shape');
+    expect(out).not.toContain('$0.00');
+    expect(out).not.toContain('≈');
+    expect(out).not.toMatch(/\/h</);
+    expect(out).not.toContain('spot');
+  });
+
+  it('prices an offer with a known price, estimate included', () => {
+    const out = html([offer({ price_per_hour: 2 })]);
+    expect(out).toContain('$2.00');
+    expect(out).toContain('≈');
+  });
 });

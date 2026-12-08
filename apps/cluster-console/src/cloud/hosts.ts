@@ -294,6 +294,10 @@ export function preloadWords(preload: CloudHost['preload']): string {
   return names.length > 0 ? names.join(', ') : 'None';
 }
 
+/** The offer's hourly price, or null when the operator does not know it (it sends 0). */
+export const knownPrice = (o: Pick<CloudOffer, 'price_per_hour'> | null | undefined): number | null =>
+  o && o.price_per_hour > 0 ? o.price_per_hour : null;
+
 /** Whether the offer can be rented now. An older operator that sends no flag lists only what is rentable. */
 export const isRentable = (o: Pick<CloudOffer, 'available'>): boolean => o.available !== false;
 
