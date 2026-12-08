@@ -58,6 +58,10 @@ export interface Account {
   readonly status: AccountStatus;
   /** Whether this wallet has authorized the storage gateway (gates the revoke control). */
   readonly gatewayAuthorized?: boolean;
+  /** Storage reads wait for the wallet to sign from a click (Continue: `connectStorage`). */
+  readonly storageNeedsSigning?: boolean;
+  /** From a click: get the gateway credential (the wallet may ask for the passkey) and read the buckets again. */
+  connectStorage(): Promise<void>;
 
   isReady(): this is ReadyAccount;
   /** Create a gateway bucket (authorizing the gateway first if needed); returns its name. */

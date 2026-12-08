@@ -3,7 +3,7 @@ import Reporting from '@cluster-apps/reporting';
 
 import { CERE_DECIMALS } from '~/constants';
 import { createChainClient } from '~/storage/ddc/chainClient';
-import { createBucketStorage } from '~/storage/ddc/bucketStorage';
+import { createBucketStorage, isSigningNeeded } from '~/storage/ddc/bucketStorage';
 import { createDdcSigner } from '~/storage/ddc/signer';
 import { createGatewayClient } from '~/storage/ddc/gatewayClient';
 import { gatewayPubKeyToSs58, registerGatewayCredential } from '~/storage/ddc/gatewayCredential';
@@ -15,6 +15,7 @@ import type { CefSigner } from '@cef-ai/wallet';
 import type { BucketStorage } from '~/storage/ddc/types';
 import type { Account, AccountStatus, Bucket, ReadyAccount, SessionInput } from './types';
 import { knownGatewayAuthorized, rememberGatewayAuthorized } from './gatewayAuthorized';
+import { readCachedBuckets, writeCachedBuckets } from './bucketsCache';
 
 const toCere = (units: bigint | null | undefined) =>
   units == null ? undefined : parseFloat((Number(units) / 10 ** CERE_DECIMALS).toFixed(2));
@@ -31,7 +32,10 @@ const toCere = (units: bigint | null | undefined) =>
 export class AccountStore implements Account {
   private chain = createChainClient();
   private gateway = createGatewayClient();
-  readonly storage: BucketStorage = createBucketStorage(() => this.requireSigner());
+  readonly storage: BucketStorage = createBucketStorage(
+    () => this.requireSigner(),
+    () => !!this.session?.hasKeys,
+  );
 
   private session: SessionInput | null = null;
   private _buckets?: Bucket[];
@@ -40,6 +44,7 @@ export class AccountStore implements Account {
   private _deposit?: bigint;
   private _balance?: bigint;
   private _gatewayAuthorized = false;
+  private _storageNeedsSigning = false;
 
   constructor() {
     makeAutoObservable<AccountStore, 'chain' | 'gateway'>(this, { storage: false, chain: false, gateway: false });
@@ -59,9 +64,10 @@ export class AccountStore implements Account {
     if (prevAcc && nextAcc && prevAcc !== nextAcc) this.storage.resetCredentials();
     if (connected && prevAcc !== nextAcc) {
       void this.bootstrap();
-    } else if (connected && next?.hasKeys && !prev?.hasKeys && !this._gatewayAuthorized) {
-      // The wallet turned warm (the user signed something): ask now, at no prompt.
-      this.probeGateway();
+    } else if (connected && next?.hasKeys && !prev?.hasKeys) {
+      // The wallet turned warm (the user signed something): what waited for it runs now, at no prompt.
+      if (!this._gatewayAuthorized) this.probeGateway();
+      if (this._storageNeedsSigning) void this.refreshBuckets();
     } else if (!connected) {
       this.cleanup();
     }
@@ -122,7 +128,9 @@ export class AccountStore implements Account {
       this._deposit = undefined;
       this._balance = undefined;
       this._gatewayAuthorized = false;
+      this._storageNeedsSigning = false;
     });
+    this.storage.resetCredentials();
   }
 
   get status(): AccountStatus {
@@ -161,6 +169,23 @@ export class AccountStore implements Account {
   get bucketsError() {
     return this._bucketsError;
   }
+  /**
+   * Storage reads need a new gateway credential, and minting it would put up the
+   * wallet's passkey prompt (a keyless wallet, after a reload): the page offers
+   * Continue (`connectStorage`) instead of signing on its own. `buckets` is then
+   * the list as last read on this device.
+   */
+  get storageNeedsSigning() {
+    return this._storageNeedsSigning;
+  }
+
+  /** From a click: get the gateway credential (the wallet may ask for the passkey), then read the buckets again. */
+  async connectStorage() {
+    await this.storage.connect();
+    runInAction(() => (this._storageNeedsSigning = false));
+    await this.refreshBuckets();
+  }
+
   /** Whether this wallet has authorized the storage gateway (observable). */
   get gatewayAuthorized() {
     return this._gatewayAuthorized;
@@ -199,11 +224,24 @@ export class AccountStore implements Account {
           return { name, isPublic } satisfies Bucket;
         }),
       );
+      writeCachedBuckets(this.session.account, buckets);
       runInAction(() => {
         this._buckets = buckets;
         this._bucketsError = null;
+        this._storageNeedsSigning = false;
       });
     } catch (e) {
+      if (isSigningNeeded(e)) {
+        // The credential lapsed and the wallet can't sign without a prompt: show
+        // the list as last read here, and let the page offer Continue.
+        const cached = this.session?.account ? readCachedBuckets(this.session.account) : null;
+        runInAction(() => {
+          this._storageNeedsSigning = true;
+          this._buckets = this._buckets ?? cached ?? [];
+          this._bucketsError = cached ? null : (e as Error).message;
+        });
+        return;
+      }
       Reporting.error(e);
       // Keep whatever we had rather than flipping a populated list to empty,
       // and say that the listing failed so pages don't read [] as "no buckets".

@@ -163,6 +163,17 @@ const Usage = () => {
         <span title={key.detail}>{key.message}</span>
       </Alert>
     );
+  } else if (key.kind === 'needs-signing') {
+    body = (
+      <Stack spacing="12px" alignItems="flex-start">
+        <Typography sx={text.body}>
+          Usage is read with a 30-day access token your SSCP wallet signs. It asks for your passkey once.
+        </Typography>
+        <Button variant="contained" onClick={retry}>
+          Continue
+        </Button>
+      </Stack>
+    );
   } else if (key.kind === 'minting') {
     body = <Muted>Waiting for your wallet…</Muted>;
   } else if (usage.kind === 'loading') {

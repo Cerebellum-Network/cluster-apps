@@ -4,6 +4,7 @@ import Reporting from '@cluster-apps/reporting';
 import { DirectoryType } from '~/applications/ContentStorage/FileManager';
 import type { Bucket } from '~/stores';
 import type { BucketStorage } from '~/storage/ddc/types';
+import { isSigningNeeded } from '~/storage/ddc/bucketStorage';
 
 interface UseFetchDirsResult {
   dirs: DirectoryType[];
@@ -48,8 +49,8 @@ export const useFetchDirs = (buckets: Bucket[], storage: BucketStorage): UseFetc
       } catch (e) {
         // Surface the failure instead of caching an empty "fetched" bucket. Keep a
         // sentinel so the row still renders, and leave the bucket un-fetched so a
-        // refetch retries it.
-        Reporting.error(e);
+        // refetch retries it. A read waiting for Continue (keyless wallet) is not a fault.
+        if (!isSigningNeeded(e)) Reporting.error(e);
         return {
           dirs: [{ bucketId: name, isPublic: bucket.isPublic, name: '', cid: '', size: 0 }],
           index: 0,
@@ -74,7 +75,9 @@ export const useFetchDirs = (buckets: Bucket[], storage: BucketStorage): UseFetc
         // failed list is retried rather than stuck showing empty.
         if (results[i].ok) fetchedNames.current.add(b.name);
       });
-      setDirs((prev) => [...prev, ...results.flatMap((r) => r.dirs)]);
+      // A retried bucket (its earlier listing failed) replaces its placeholder row.
+      const retried = new Set(newBuckets.map((b) => b.name));
+      setDirs((prev) => [...prev.filter((d) => !retried.has(d.bucketId)), ...results.flatMap((r) => r.dirs)]);
       setDefaultDirIndices((prev) => ({ ...prev, ...indices }));
       if (results.some((r) => !r.ok)) setError("Couldn't list some buckets. Please retry.");
     } catch (e) {

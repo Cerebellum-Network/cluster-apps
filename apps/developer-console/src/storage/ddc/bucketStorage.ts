@@ -11,6 +11,11 @@
  *     buckets do not trigger N parallel registrations.
  *   - Self-healing: an auth failure (403 / InvalidAccessKeyId / expired) drops the
  *     credential, re-registers once, and retries the operation.
+ *   - Never registered from the background while the wallet is keyless (after
+ *     every page reload): registering signs, and a keyless wallet answers a
+ *     signature with its passkey prompt. Reads (bucket list, ACLs, objects) then
+ *     fail with SigningNeededError and the page offers Continue (`connect`);
+ *     writes come from a click, so they may register.
  */
 import type { CefSigner } from '@cef-ai/wallet';
 import { storageConfig } from '../storageConfig';
@@ -35,6 +40,24 @@ function isFresh(c: GatewayCredentials | null): c is GatewayCredentials {
   // `expiresAt` is always set (capped to the delegation token's lifetime at mint),
   // so a missing expiry is treated as stale rather than fresh-forever.
   return !!c && c.expiresAt !== undefined && c.expiresAt - Date.now() > REFRESH_MARGIN_MS;
+}
+
+/**
+ * Drop every persisted gateway credential, for every account: each is a 30-day
+ * S3 key acting for its wallet, so none may outlive the session. Called on
+ * sign-out and when the session expires (wallet/session.tsx).
+ */
+export function clearGatewayCredentials(): void {
+  try {
+    const keys: string[] = [];
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const k = localStorage.key(i);
+      if (k?.startsWith('dc:gwCred:')) keys.push(k);
+    }
+    for (const k of keys) localStorage.removeItem(k);
+  } catch {
+    // storage blocked: nothing was persisted.
+  }
 }
 
 function readCachedCreds(account: string): GatewayCredentials | null {
@@ -75,13 +98,27 @@ function isAuthError(e: unknown): boolean {
   return /InvalidAccessKeyId|ExpiredToken|SignatureDoesNotMatch/i.test(name + ' ' + msg);
 }
 
+/** A read needed a new gateway credential while the wallet can't sign without a prompt. */
+export class SigningNeededError extends Error {
+  constructor() {
+    super('Your wallet needs your passkey to open your storage. Press Continue.');
+    this.name = 'SigningNeededError';
+  }
+}
+
+export const isSigningNeeded = (e: unknown): boolean => (e as Error | null)?.name === 'SigningNeededError';
+
 function contentTypeOf(input: UploadInput): string {
   if (input.contentType) return input.contentType;
   if (input.body instanceof Blob && input.body.type) return input.body.type;
   return 'application/octet-stream';
 }
 
-export function createBucketStorage(getSigner: () => CefSigner): BucketStorage {
+/**
+ * `canSign`: whether the wallet signs now without a prompt (it holds its keys).
+ * When it doesn't, only a click (`connect`, or a write) may register a credential.
+ */
+export function createBucketStorage(getSigner: () => CefSigner, canSign: () => boolean): BucketStorage {
   const gateway = createGatewayClient();
   let creds: GatewayCredentials | null = null;
   let pending: Promise<GatewayCredentials> | null = null;
@@ -89,7 +126,8 @@ export function createBucketStorage(getSigner: () => CefSigner): BucketStorage {
   /** Current wallet account as lowercase hex (no 0x) -- throws if no session. */
   const accountHex = () => bytesToHex(getSigner().publicKey).toLowerCase();
 
-  async function ensureCreds(forceNew = false): Promise<GatewayCredentials> {
+  /** `interactive`: the call comes from a click, so the wallet may prompt. */
+  async function ensureCreds(forceNew: boolean, interactive: boolean): Promise<GatewayCredentials> {
     if (!forceNew && isFresh(creds)) return creds;
     const account = accountHex();
     if (!forceNew) {
@@ -99,6 +137,7 @@ export function createBucketStorage(getSigner: () => CefSigner): BucketStorage {
         return cached;
       }
     }
+    if (!interactive && !canSign()) throw new SigningNeededError();
     // Single-flight: share one registration across concurrent callers.
     if (!pending) {
       pending = registerGatewayCredential(getSigner, gateway)
@@ -115,8 +154,8 @@ export function createBucketStorage(getSigner: () => CefSigner): BucketStorage {
   }
 
   /** Run an S3 op; on an auth error, drop the credential, re-register once, retry. */
-  async function withCreds<T>(op: (c: GatewayCredentials) => Promise<T>): Promise<T> {
-    const c = await ensureCreds();
+  async function withCreds<T>(op: (c: GatewayCredentials) => Promise<T>, interactive = false): Promise<T> {
+    const c = await ensureCreds(false, interactive);
     try {
       return await op(c);
     } catch (e) {
@@ -127,7 +166,7 @@ export function createBucketStorage(getSigner: () => CefSigner): BucketStorage {
       } catch {
         // no session to key by -- re-register below will surface the real error.
       }
-      const fresh = await ensureCreds(true);
+      const fresh = await ensureCreds(true, interactive);
       return op(fresh);
     }
   }
@@ -135,7 +174,7 @@ export function createBucketStorage(getSigner: () => CefSigner): BucketStorage {
   return {
     async createBucket(bucketName: string): Promise<void> {
       try {
-        await withCreds((c) => gateway.createBucket(c, bucketName));
+        await withCreds((c) => gateway.createBucket(c, bucketName), true);
       } catch (e) {
         // Idempotent: a bucket this wallet already owns is not an error.
         const msg = (e as Error)?.message ?? '';
@@ -145,8 +184,9 @@ export function createBucketStorage(getSigner: () => CefSigner): BucketStorage {
     },
 
     uploadObject(input: UploadInput): Promise<void> {
-      return withCreds((c) =>
-        gateway.putObject(c, input.bucketName, input.key, input.body, contentTypeOf(input), input.acl),
+      return withCreds(
+        (c) => gateway.putObject(c, input.bucketName, input.key, input.body, contentTypeOf(input), input.acl),
+        true,
       );
     },
 
@@ -155,7 +195,7 @@ export function createBucketStorage(getSigner: () => CefSigner): BucketStorage {
     },
 
     setBucketAcl(bucketName, acl): Promise<void> {
-      return withCreds((c) => gateway.setBucketAcl(c, bucketName, acl));
+      return withCreds((c) => gateway.setBucketAcl(c, bucketName, acl), true);
     },
 
     getBucketAcl(bucketName): Promise<Acl> {
@@ -171,7 +211,19 @@ export function createBucketStorage(getSigner: () => CefSigner): BucketStorage {
     },
 
     deleteObject(bucketName, key): Promise<void> {
-      return withCreds((c) => gateway.deleteObject(c, bucketName, key));
+      return withCreds((c) => gateway.deleteObject(c, bucketName, key), true);
+    },
+
+    async connect(): Promise<void> {
+      await ensureCreds(false, true);
+    },
+
+    hasFreshCredential(): boolean {
+      try {
+        return isFresh(creds) || isFresh(readCachedCreds(accountHex()));
+      } catch {
+        return false;
+      }
     },
 
     publicUrl(bucketName: string, key: string): string {

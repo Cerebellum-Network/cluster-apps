@@ -31,6 +31,7 @@ import { storageConfig } from '~/storage/storageConfig';
 import { EMPTY_FILE_NAME, DEFAULT_FOLDER_NAME } from '~/constants.ts';
 import { color, mono, text } from '~/theme/tokens';
 import type { Acl } from '~/storage/ddc/types';
+import { StorageContinue } from '~/components/StorageContinue';
 
 /** Folder-upload tuning: a bounded worker pool, with a couple of retries per file. */
 const UPLOAD_CONCURRENCY = 4;
@@ -260,6 +261,7 @@ const ContentStorage = () => {
           )
         }
       />
+      <StorageContinue />
 
       {!isAccountReady && (
         <StyledAlert

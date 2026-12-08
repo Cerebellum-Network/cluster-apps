@@ -12,6 +12,7 @@ import { storageConfig } from '~/storage/storageConfig';
 import { color, mono, text } from '~/theme/tokens';
 import { CodeBlock, useCopy } from '../Sandboxes/components/bits';
 import { BucketChip, Mono } from '../Sandboxes/components/ui';
+import { StorageContinue } from '~/components/StorageContinue';
 
 const TTL_DAYS = [1, 7, 30];
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -223,6 +224,7 @@ const AccessTokens = () => {
           actions={<BucketChip bucketId={bucketId} />}
         />
       </Box>
+      <StorageContinue spaced />
 
       <Stack spacing="16px" maxWidth={860}>
         <Section title="On your own computer">

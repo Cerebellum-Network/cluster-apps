@@ -4,6 +4,7 @@ import { useWalletConnect } from '@cef-ai/wallet-react';
 import { config } from '../config';
 import { clearDelegations, createCachedDelegation } from './delegationCache';
 import { clearUsageTokens } from '../inference/usageToken';
+import { clearGatewayCredentials } from '../storage/ddc/bucketStorage';
 import { forgetKey } from '../inference/sessionKey';
 import { BOOT_GRACE_MS, nextBootPhase, type BootPhase } from './bootPhase';
 
@@ -116,8 +117,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       setExpired(false);
       setCancelled(false);
     } else if (wasConnected.current && !signingOut.current && w.status !== 'resuming') {
-      // The usage token is a COMPUTE bearer for the bucket: it must not outlive the session.
+      // The usage token and the gateway credential are bearers: they must not outlive the session.
       clearUsageTokens();
+      clearGatewayCredentials();
       clearDelegations();
       forgetKey();
       setExpired(true);
@@ -163,6 +165,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         setExpired(false);
         setLastAccount(null);
         clearUsageTokens();
+        clearGatewayCredentials();
         clearDelegations();
         forgetKey();
         void w.logout().catch(() => {});
@@ -176,6 +179,15 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, [w, override, expired, cancelled, lastAccount, boot, delegation]);
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
+}
+
+/**
+ * Whether the wallet signs now without a prompt (it holds its keys). False
+ * after every page reload until the user signs something: background work
+ * (boot, polling, a page opening) must not sign then. False outside a session.
+ */
+export function useSignsSilently(): boolean {
+  return useContext(SessionContext)?.hasKeys ?? false;
 }
 
 export function useSession(): Session {

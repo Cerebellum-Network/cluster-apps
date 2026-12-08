@@ -19,6 +19,7 @@ import { mono, text } from '~/theme/tokens';
 import { PageHeader, Section, ComingSoon } from '~/components';
 import { usePlans, useProfile } from '~/billing/useBilling';
 import { accountPlan, deliveryAllowance } from '~/billing/plans';
+import { StorageContinue } from '~/components/StorageContinue';
 
 /**
  * Content Delivery (mockup): per-bucket read access (public / private), the
@@ -90,6 +91,7 @@ const ContentDelivery = () => {
   return (
     <Stack spacing="20px">
       <PageHeader title="Delivery" />
+      <StorageContinue />
 
       {/* Access */}
       <Section

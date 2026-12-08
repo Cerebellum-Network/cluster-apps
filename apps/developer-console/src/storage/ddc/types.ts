@@ -82,6 +82,13 @@ export interface BucketStorage {
   /** Every object in the bucket (optionally under `prefix`), paginated, with real sizes. */
   listObjects(bucketName: string, prefix?: string): Promise<StorageObject[]>;
   deleteObject(bucketName: string, key: string): Promise<void>;
+  /**
+   * Get a gateway credential now, from a click: registers one (the wallet may ask
+   * for the passkey) unless a fresh one is held. Reads then work without signing.
+   */
+  connect(): Promise<void>;
+  /** Whether a fresh gateway credential is held (reads need no signature). */
+  hasFreshCredential(): boolean;
   /** Public URL for a `public-read` object (anonymous GET off the gateway origin). */
   publicUrl(bucketName: string, key: string): string;
   /** Whether the gateway holds this wallet's on-chain proxy (skip a needless re-grant). */

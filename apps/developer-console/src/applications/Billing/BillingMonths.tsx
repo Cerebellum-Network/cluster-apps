@@ -1,4 +1,4 @@
-import { Box, Typography, Stack, IconButton, Collapse } from '@cluster-apps/ui';
+import { Box, Button, Typography, Stack, IconButton, Collapse } from '@cluster-apps/ui';
 import { KeyboardArrowRight } from '@mui/icons-material';
 import { useMemo, useState, type ReactNode } from 'react';
 
@@ -96,6 +96,16 @@ export function BillingMonths({
 
   return (
     <Section flush>
+      {meter.signIn && (
+        <Stack direction="row" spacing={1.5} alignItems="center" sx={{ padding: '16px 22px 0' }}>
+          <Typography sx={text.body}>
+            Usage is read with a 30-day access token your SSCP wallet signs. It asks for your passkey once.
+          </Typography>
+          <Button size="small" variant="contained" onClick={meter.signIn}>
+            Continue
+          </Button>
+        </Stack>
+      )}
       <MonthBlock
         {...shared}
         month={current}
