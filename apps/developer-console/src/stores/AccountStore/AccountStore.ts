@@ -14,6 +14,7 @@ import { buildCliGrant } from '~/compute/cliGrant';
 import type { CefSigner } from '@cef-ai/wallet';
 import type { BucketStorage } from '~/storage/ddc/types';
 import type { Account, AccountStatus, Bucket, ReadyAccount, SessionInput } from './types';
+import { knownGatewayAuthorized, rememberGatewayAuthorized } from './gatewayAuthorized';
 
 const toCere = (units: bigint | null | undefined) =>
   units == null ? undefined : parseFloat((Number(units) / 10 ** CERE_DECIMALS).toFixed(2));
@@ -24,7 +25,8 @@ const toCere = (units: bigint | null | undefined) =>
  * created through the gateway (addressed by name, after a one-time Proxy
  * authorization). The bucket list and each bucket's public/private flag are read
  * from the gateway itself (ListBuckets / GetBucketAcl), and the proxy state from
- * `/auth/status` -- nothing is tracked in localStorage. Deposit is read from chain.
+ * `/auth/status` (remembered per account once seen, since asking needs a warm
+ * wallet: see gatewayAuthorized.ts). Deposit is read from chain.
  */
 export class AccountStore implements Account {
   private chain = createChainClient();
@@ -57,6 +59,9 @@ export class AccountStore implements Account {
     if (prevAcc && nextAcc && prevAcc !== nextAcc) this.storage.resetCredentials();
     if (connected && prevAcc !== nextAcc) {
       void this.bootstrap();
+    } else if (connected && next?.hasKeys && !prev?.hasKeys && !this._gatewayAuthorized) {
+      // The wallet turned warm (the user signed something): ask now, at no prompt.
+      this.probeGateway();
     } else if (!connected) {
       this.cleanup();
     }
@@ -84,14 +89,29 @@ export class AccountStore implements Account {
   private async bootstrap() {
     const acc = this.session?.account;
     if (acc && !this.session?.walletless) {
-      // Read the proxy state from the gateway, not a local flag, so a returning
-      // device doesn't get a needless re-grant prompt.
-      this.storage
-        .isGatewayAuthorized()
-        .then((ok) => runInAction(() => (this._gatewayAuthorized = ok)))
-        .catch((e) => Reporting.error(e));
+      if (knownGatewayAuthorized(acc)) {
+        runInAction(() => (this._gatewayAuthorized = true));
+      } else if (this.session?.hasKeys) {
+        this.probeGateway();
+      }
+      // A cold wallet (every page reload) is not asked: /auth/status is signed,
+      // and that signature would put up the passkey prompt on every refresh.
+      // Storage's Authorize asks it first, inside the click.
     }
     await Promise.all([this.refreshBuckets(), this.refreshDeposit(), this.refreshBalance()]);
+  }
+
+  /** Read the proxy state from the gateway (a signed request: only with a warm wallet or in a click). */
+  private probeGateway() {
+    const acc = this.session?.account;
+    if (!acc) return;
+    this.storage
+      .isGatewayAuthorized()
+      .then((ok) => {
+        rememberGatewayAuthorized(acc, ok);
+        runInAction(() => (this._gatewayAuthorized = ok));
+      })
+      .catch((e) => Reporting.error(e));
   }
 
   private cleanup() {
@@ -226,10 +246,11 @@ export class AccountStore implements Account {
 
   /** Authorize the DDC storage gateway to act for this wallet (addProxy, once). */
   async authorizeGateway() {
-    this.requireAccount();
+    const acc = this.requireAccount();
     // Ask the gateway whether the proxy already exists (new device, or a prior
     // grant) before prompting -- avoids a needless add_proxy popup and fee.
     if (await this.storage.isGatewayAuthorized()) {
+      rememberGatewayAuthorized(acc, true);
       runInAction(() => {
         this._gatewayAuthorized = true;
       });
@@ -254,6 +275,7 @@ export class AccountStore implements Account {
       // i.e. already authorized — not an error. Anything else is real.
       if (!/duplicate/i.test((e as Error)?.message ?? '')) throw e;
     }
+    rememberGatewayAuthorized(acc, true);
     runInAction(() => {
       this._gatewayAuthorized = true;
     });
@@ -280,6 +302,7 @@ export class AccountStore implements Account {
     } catch (e) {
       Reporting.error(e); // best-effort: the proxy is already gone, which is the main effect
     }
+    if (this.session?.account) rememberGatewayAuthorized(this.session.account, false);
     runInAction(() => {
       this._gatewayAuthorized = false;
     });

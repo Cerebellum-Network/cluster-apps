@@ -31,6 +31,12 @@ export interface Session {
   error: string | null;
   /** Dev builds only: viewing `?account=` without a wallet. */
   devView: boolean;
+  /**
+   * Whether the wallet holds its signing keys. False after every page reload
+   * (a resumed session is keyless) until a signature the user starts: signing
+   * from a background path then would put up the passkey prompt.
+   */
+  hasKeys: boolean;
   connect: () => void;
   createWallet: () => void;
   cancel: () => void;
@@ -137,6 +143,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       email: override ? null : (w.wallet?.email ?? null),
       error: w.error,
       devView: !!override,
+      hasKeys: !override && !!w.wallet && w.hasKeys,
       connect: () => {
         setCancelled(false);
         signingOut.current = false;

@@ -34,6 +34,12 @@ export interface SessionInput {
    * need a signature (the S3 gateway's bucket list) are not attempted.
    */
   walletless?: boolean;
+  /**
+   * Whether the wallet holds its signing keys now. After a page reload it does
+   * not (the SDK never persists them), and any signature then needs a passkey
+   * prompt: background work must not sign until this is true.
+   */
+  hasKeys?: boolean;
 }
 
 export interface Account {
