@@ -22,7 +22,7 @@ interface ImportMetaEnv {
   readonly VITE_INFERENCE_GATEWAY_URL?: string;
   readonly VITE_MODELS_CDN_URL?: string;
   // Compute slice: sandboxes and agents (src/compute/computeConfig.ts)
-  readonly VITE_COMPUTE_GATEWAY_URL?: string;
+  readonly VITE_API_URL?: string;
 }
 
 interface ImportMeta {

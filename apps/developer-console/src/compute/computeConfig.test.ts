@@ -4,7 +4,7 @@ import { computeGatewayUrl, GATEWAY_BY_NETWORK } from './computeConfig';
 
 describe('computeGatewayUrl', () => {
   it('follows the network when nothing is configured', () => {
-    expect(computeGatewayUrl('devnet')).toBe('https://agent-gateway.compute.dev.ddcdragon.com');
+    expect(computeGatewayUrl('devnet')).toBe('https://api.compute.dev.ddcdragon.com');
     expect(computeGatewayUrl('devnet')).toBe(GATEWAY_BY_NETWORK.devnet);
   });
 
@@ -14,8 +14,8 @@ describe('computeGatewayUrl', () => {
   });
 
   it('takes the configured URL over the default, without a trailing slash', () => {
-    expect(computeGatewayUrl('testnet', 'https://agent-gateway.compute.test.ddcdragon.com/')).toBe(
-      'https://agent-gateway.compute.test.ddcdragon.com',
+    expect(computeGatewayUrl('testnet', 'https://api.compute.test.ddcdragon.com/')).toBe(
+      'https://api.compute.test.ddcdragon.com',
     );
     expect(computeGatewayUrl('devnet', 'http://localhost:8083')).toBe('http://localhost:8083');
   });
