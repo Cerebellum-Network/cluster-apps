@@ -1,5 +1,15 @@
 import { ApiError } from '../api/client';
-import type { CloudConfig, CloudHost, CloudOffer, CloudProvider, HostAction, HostStatus } from '~/api/cloud';
+import type {
+  CloudConfig,
+  CloudHost,
+  CloudOffer,
+  CloudProvider,
+  CloudVolume,
+  HostAction,
+  HostStatus,
+  OfferWeights,
+  VolumeAction,
+} from '~/api/cloud';
 
 /** Pure helpers for cloud hosts: time left, cost, status words, and what the operator's errors say. */
 
@@ -201,7 +211,16 @@ const CLOUD_CODES: Record<string, { title: string; hint?: string }> = {
     title: 'No capacity right now',
     hint: 'The provider has no free machine of this kind. Try another machine or provider.',
   },
-  not_supported: { title: 'This cloud does not support that', hint: 'Use the actions the host lists.' },
+  not_supported: { title: 'This cloud does not support that', hint: 'Use the actions the item lists.' },
+  volume_held: {
+    title: 'The weights volume is in use',
+    hint: 'Another host has it. Start that host again or remove it first.',
+  },
+  volume_attached: { title: 'The weights volume is attached to a host', hint: 'Remove that host first.' },
+  volume_configured: {
+    title: 'Machines are set to use this weights volume',
+    hint: 'Ask the cluster team to change the operator setup first.',
+  },
   host_stopped: { title: 'This host is stopped', hint: 'Start it first.' },
   host_not_stopped: { title: 'This host is not stopped', hint: 'It is already starting or running.' },
   host_not_removable: {
@@ -275,8 +294,52 @@ export function preloadWords(preload: CloudHost['preload']): string {
   return names.length > 0 ? names.join(', ') : 'None';
 }
 
-/** The machine to begin with: the first offer that has capacity. */
+/** Whether the offer can be rented now. An older operator that sends no flag lists only what is rentable. */
+export const isRentable = (o: Pick<CloudOffer, 'available'>): boolean => o.available !== false;
+
+/** The machine to begin with: the first offer that can be rented. */
 export function defaultOffer(p: Pick<CloudProvider, 'offers'> | undefined): CloudOffer | null {
-  const open = (p?.offers ?? []).filter((o) => o.available !== false);
-  return open[0] ?? null;
+  return (p?.offers ?? []).find(isRentable) ?? null;
+}
+
+/** Why a machine cannot be rented, in a capital-first sentence: "Out of capacity". */
+export function unavailableWords(o: Pick<CloudOffer, 'available' | 'unavailable_reason'>): string | null {
+  if (isRentable(o)) return null;
+  const why = o.unavailable_reason?.trim() || 'not available right now';
+  return why.charAt(0).toUpperCase() + why.slice(1);
+}
+
+/** How a host of the offer starts: "Warm start", "Cold start", "Start time unknown"; null from an older operator. */
+export function startWords(w: Pick<OfferWeights, 'start'> | undefined): string | null {
+  switch (w?.start) {
+    case 'warm':
+      return 'Warm start';
+    case 'cold':
+      return 'Cold start';
+    case 'unknown':
+      return 'Start time unknown';
+  }
+  return null;
+}
+
+/** The line under the badge: what is already on the weights volume, or that the weights download. */
+export function weightsNote(w: OfferWeights | undefined): string | null {
+  if (!w) return null;
+  if (!w.volume) return 'No weights volume: models download at start.';
+  const names = w.models.map((m) => m.name);
+  return names.length > 0 ? `On its weights volume: ${names.join(', ')}.` : 'Weights volume with no known models.';
+}
+
+/** Whether the volume allows the action. A volume without `actions` (an older operator) allows none. */
+export const volumeAllows = (v: Pick<CloudVolume, 'actions'>, a: VolumeAction): boolean =>
+  v.actions?.includes(a) ?? false;
+
+/** "100 GB", "1.5 TB". */
+export function gbWords(gb: number): string {
+  return gb >= 1000 ? `${Number((gb / 1000).toFixed(1))} TB` : `${gb} GB`;
+}
+
+/** "120 of 500 GB used" when the cloud says how much is used, else "500 GB". */
+export function sizeWords(v: Pick<CloudVolume, 'size_gb' | 'used_gb'>): string {
+  return v.used_gb === undefined ? gbWords(v.size_gb) : `${v.used_gb} of ${gbWords(v.size_gb)} used`;
 }

@@ -4,7 +4,7 @@ import { Button, Radio, TextField, ToggleButton, ToggleButtonGroup } from '@mui/
 
 import type { ConsoleApi } from '~/api/client';
 import { startHost, type CloudConfig } from '~/api/cloud';
-import { color, text } from '~/components/ui';
+import { color, Pill, text } from '~/components/ui';
 import { ErrorNote } from '~/modelControl/ConfirmDialog';
 
 import {
@@ -14,9 +14,13 @@ import {
   defaultOffer,
   initialTtl,
   money,
+  isRentable,
   offersUnavailable,
+  startWords,
   ttlLabel,
   ttlOptions,
+  unavailableWords,
+  weightsNote,
 } from './hosts';
 
 const refKey = (m: { bucket: string; name: string; version: string }) => `${m.bucket}/${m.name}/${m.version}`;
@@ -116,7 +120,8 @@ export function AddHostForm({
         >
           {(provider?.offers ?? []).map((o) => {
             const on = o.id === offerId;
-            const gone = o.available === false;
+            const gone = !isRentable(o);
+            const start = startWords(o.weights);
             return (
               <Box
                 key={o.id}
@@ -151,10 +156,21 @@ export function AddHostForm({
                     </Typography>
                   </Stack>
                   <Typography sx={text.caption}>
-                    {o.gpu_count} × {o.gpu} · {o.vram_gb} GB VRAM each
+                    {o.gpu_count} × {o.gpu} · {o.vram_gb} GB VRAM each{o.spot ? ' · spot' : ''}
                   </Typography>
                   <Typography sx={text.caption}>{o.region}</Typography>
-                  {gone && <Typography sx={{ ...text.caption, color: color.danger }}>No capacity right now</Typography>}
+                  {gone ? (
+                    <Typography sx={{ ...text.caption, color: color.danger }}>{unavailableWords(o)}</Typography>
+                  ) : (
+                    start && (
+                      <Box sx={{ marginTop: 0.5 }}>
+                        <Pill tone={o.weights?.start === 'warm' ? 'success' : 'neutral'}>{start}</Pill>
+                      </Box>
+                    )
+                  )}
+                  {!gone && weightsNote(o.weights) && (
+                    <Typography sx={text.caption}>{weightsNote(o.weights)}</Typography>
+                  )}
                 </Box>
               </Box>
             );

@@ -14,8 +14,26 @@ export interface CloudOffer {
   vram_gb: number;
   region: string;
   price_per_hour: number;
-  /** False when the provider has none of this machine right now; absent means available. */
-  available?: boolean;
+  /** False when this machine cannot be rented now; `unavailable_reason` says why. */
+  available: boolean;
+  /** Plain words, e.g. "out of capacity"; present when `available` is false. */
+  unavailable_reason?: string;
+  /** Spot pricing: the machine may be taken back by the cloud. */
+  spot?: boolean;
+  /** What a host of this offer starts with; absent from an older operator. */
+  weights?: OfferWeights;
+}
+
+/** How a host of an offer starts: `warm` (models known on its weights volume), `cold` (no volume: all weights download) or `unknown`. */
+export type StartKind = 'warm' | 'cold' | 'unknown';
+
+export interface OfferWeights {
+  /** The host gets a weights volume. */
+  volume: boolean;
+  volume_id?: string;
+  /** The models the operator put on the volume; empty when none is known. */
+  models: ModelRef[];
+  start: StartKind;
 }
 
 /** What the provider account holds; every field is optional, and a provider without any has no `account`. */
@@ -112,3 +130,57 @@ export const startHostAgain = (api: ConsoleApi, id: string) =>
 /** Delete the host's machine and forget the host; a running host is deleted too. */
 export const removeHost = (api: ConsoleApi, id: string) =>
   api.del<{ id: string; removed: boolean }>(`/cloud/hosts/${encodeURIComponent(id)}`);
+
+/** What a volume allows now; the console shows exactly these. */
+export type VolumeAction = 'grow' | 'delete';
+
+/** A weights volume at a provider. Every field after `size_gb` is absent when the cloud does not say. */
+export interface CloudVolume {
+  id: string;
+  provider: string;
+  name: string;
+  region: string;
+  size_gb: number;
+  used_gb?: number;
+  price_per_month?: number;
+  attached_host?: { id: string; label: string };
+  models: ModelRef[];
+  /** The operator's offers mount this volume. */
+  configured: boolean;
+  actions?: VolumeAction[];
+}
+
+/** `supported` is false for a provider whose cloud has no volumes to manage. */
+export interface VolumeProvider {
+  id: string;
+  name: string;
+  supported: boolean;
+}
+
+export interface CloudVolumes {
+  volumes: CloudVolume[];
+  providers: VolumeProvider[];
+  /** Maps a provider id to why its volumes could not be listed. */
+  errors?: Record<string, string>;
+}
+
+export interface CreateVolumeBody {
+  provider: string;
+  name: string;
+  size_gb: number;
+  region: string;
+}
+
+export const getVolumes = (api: ConsoleApi, signal?: AbortSignal) =>
+  api.get<CloudVolumes>('/cloud/volumes', undefined, signal);
+
+export const createVolume = (api: ConsoleApi, body: CreateVolumeBody) => api.post<CloudVolume>('/cloud/volumes', body);
+
+const volumePath = (provider: string, id: string) =>
+  `/cloud/volumes/${encodeURIComponent(provider)}/${encodeURIComponent(id)}`;
+
+export const growVolume = (api: ConsoleApi, v: Pick<CloudVolume, 'provider' | 'id'>, sizeGb: number) =>
+  api.post<CloudVolume>(`${volumePath(v.provider, v.id)}/grow`, { size_gb: sizeGb });
+
+export const deleteVolume = (api: ConsoleApi, v: Pick<CloudVolume, 'provider' | 'id'>) =>
+  api.del<{ provider: string; id: string; deleted: boolean }>(volumePath(v.provider, v.id));
