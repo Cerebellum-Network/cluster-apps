@@ -28,7 +28,11 @@ vi.mock('~/billing/useBilling', () => {
 vi.mock('~/inference/useInference', () => ({
   useModels: () => ({ cards: [], loading: false, error: null }),
 }));
-vi.mock('~/cluster/useClusterStats', () => ({ useClusterSummary: () => null }));
+// A real hook inside, as the real one has: a render that skips it is React error #300.
+vi.mock('~/cluster/useClusterStats', async () => {
+  const { useState } = await import('react');
+  return { useClusterSummary: () => useState(null)[0] };
+});
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -111,5 +115,13 @@ describe('Choose a plan, signed out', () => {
     // A later plain sign-in does not land on the plan picked before.
     await render('connected');
     expect(where()).not.toContain('plan=pro');
+  });
+});
+
+describe('A returning wallet', () => {
+  it('resuming on /login after the page rendered lands on the console', async () => {
+    await render('idle');
+    await render('connected');
+    expect(where()).toBe('/');
   });
 });

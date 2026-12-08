@@ -220,12 +220,16 @@ function ModelRow({ m, busy, onTry }: { m: ModelCard; busy: boolean; onTry: () =
  * prices from /v1/prices, models from the gateway and their manifests; one
  * that has no source is not shown.
  */
-const Login = observer(() => {
+const Login = observer(function Login() {
   const session = useSession();
   const location = useLocation();
   const plans = usePlans();
   const prices = usePrices();
   const models = useModels();
+  // Every hook runs before the signed-in early return below: a returning wallet
+  // resumes to `connected` after the first render, and a hook skipped then is
+  // React error #300.
+  const clusterSummary = useClusterSummary();
   // A plan chosen on this page: once signed in, a paid one opens its confirm
   // step on Billing (?plan=<id>), a free one lands on Inference.
   const [chosenId, setChosenId] = useState<string | null>(recalledPlan);
@@ -282,7 +286,7 @@ const Login = observer(() => {
   const sorted = plans.data ? byFee(plans.data) : [];
   const custom = customOffers(plans.custom);
   const sp = servicePrices(prices.data);
-  const stats = clusterStats(useClusterSummary());
+  const stats = clusterStats(clusterSummary);
   const docs = (path: string) => docsHref(clusterConfig.docsUrl, path) ?? DEVELOPER_DOCS_LINK;
   const from = inferenceFrom(models.cards);
   const listed = filterModels(models.cards, filter, query);
