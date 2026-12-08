@@ -15,6 +15,7 @@ import { color, mono, text } from '~/theme/tokens';
 import { BucketChip, CredentialChip, ReadError } from '../../Sandboxes/components/ui';
 import AddDefinitionDialog from '../components/AddDefinitionDialog';
 import { agentPath, missingSecrets, NEW_AGENT_PATH } from '../components/definition';
+import { StorageContinue } from '~/components/StorageContinue';
 
 /**
  * Agents: the definitions in every storage bucket of the wallet
@@ -58,6 +59,7 @@ const AgentList = () => {
           }
         />
       </Box>
+      <StorageContinue spaced />
 
       {saved && (
         <Alert severity="success" onClose={() => setSaved(null)} sx={{ marginBottom: '16px' }}>

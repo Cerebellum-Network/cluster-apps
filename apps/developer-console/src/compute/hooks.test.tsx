@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppStoreContext } from '../hooks';
 import type { AppStore } from '../stores';
 import { usageTokenKey } from '../inference/usageToken';
+import { SessionContext, type Session } from '../wallet/session';
 import { agentRuns } from './agentRuns';
 import type { AgentDefinition } from './agentDefinition';
 import { ComputeError, type ComputeClient } from './client';
@@ -22,7 +23,7 @@ beforeEach(() => {
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
-  sessionStorage.clear();
+  localStorage.clear();
 });
 afterEach(() => {
   act(() => root.unmount());
@@ -31,11 +32,20 @@ afterEach(() => {
 
 const flush = () => act(async () => new Promise<void>((r) => setTimeout(r, 0)));
 
-/** The account store as the token hook uses it: who is signed in, and the wallet-signed mint. */
-function fakeAccount(mint: () => Promise<string>) {
+/**
+ * The account store as the token hook uses it: who is signed in, and the
+ * wallet-signed mint. `hasKeys`: whether the wallet signs without a prompt
+ * (false after a page reload).
+ */
+function fakeAccount(mint: () => Promise<string>, { hasKeys = true } = {}) {
   const account = { account: 'aa', isReady: () => true, createInferenceApiKey: vi.fn(mint) };
   const store = { accountStore: account } as unknown as AppStore;
-  const wrap = (children: ReactNode) => <AppStoreContext.Provider value={store}>{children}</AppStoreContext.Provider>;
+  const session = { hasKeys } as Session;
+  const wrap = (children: ReactNode) => (
+    <SessionContext.Provider value={session}>
+      <AppStoreContext.Provider value={store}>{children}</AppStoreContext.Provider>
+    </SessionContext.Provider>
+  );
   return { account, wrap };
 }
 
@@ -52,7 +62,7 @@ describe('useComputeToken', () => {
     await act(async () => root.render(wrap(<>{[<Probe key="a" i={0} />, <Probe key="b" i={1} />]}</>)));
     await flush();
     expect(account.createInferenceApiKey).toHaveBeenCalledTimes(1);
-    const cached = JSON.parse(sessionStorage.getItem(usageTokenKey('aa', '7'))!);
+    const cached = JSON.parse(localStorage.getItem(usageTokenKey('aa', '7'))!);
     expect(cached.token).toBe('tok-1');
     // The state says when the token stops working: what a secret stored from it says too.
     expect(seen[0].at(-1)).toEqual({ kind: 'ready', key: 'tok-1', expiresAt: cached.expiresAt });
@@ -70,7 +80,7 @@ describe('useComputeToken', () => {
   it('reuses a token cached by an earlier load of the tab, and re-mints once when the gateway refuses it', async () => {
     const { account, wrap } = fakeAccount(async () => 'tok-new');
     const expiresAt = Date.now() + 3 * 3600 * 1000;
-    sessionStorage.setItem(usageTokenKey('aa', '5'), JSON.stringify({ token: 'tok-old', expiresAt }));
+    localStorage.setItem(usageTokenKey('aa', '5'), JSON.stringify({ token: 'tok-old', expiresAt }));
     let api: ReturnType<typeof useComputeToken> | null = null;
     const Probe = () => {
       api = useComputeToken('5', MSG);
@@ -85,12 +95,12 @@ describe('useComputeToken', () => {
     await flush();
     expect(account.createInferenceApiKey).toHaveBeenCalledTimes(1);
     expect(api!.state).toMatchObject({ kind: 'ready', key: 'tok-new' });
-    expect(JSON.parse(sessionStorage.getItem(usageTokenKey('aa', '5'))!).token).toBe('tok-new');
+    expect(JSON.parse(localStorage.getItem(usageTokenKey('aa', '5'))!).token).toBe('tok-new');
   });
 
   it('mints when the cached token has under two minutes left', async () => {
     const { account, wrap } = fakeAccount(async () => 'tok-new');
-    sessionStorage.setItem(
+    localStorage.setItem(
       usageTokenKey('aa', '6'),
       JSON.stringify({ token: 'tok-old', expiresAt: Date.now() + 90_000 }),
     );
@@ -116,7 +126,7 @@ describe('useComputeToken', () => {
     await flush();
     expect(account.createInferenceApiKey).toHaveBeenCalledTimes(1);
     expect(api!.state).toMatchObject({ kind: 'error', message: 'refused' });
-    expect(sessionStorage.getItem(usageTokenKey('aa', '8'))).toBeNull();
+    expect(localStorage.getItem(usageTokenKey('aa', '8'))).toBeNull();
     // Retry (the user's button) mints again.
     await act(async () => api!.retry());
     await flush();
@@ -136,6 +146,68 @@ describe('useComputeToken', () => {
     await act(async () => root.render(wrap(<Probe />)));
     await flush();
     expect(state).toEqual({ kind: 'error', message: 'mint failed', detail: 'user rejected' });
+  });
+
+  describe('after a page reload (the wallet holds no keys)', () => {
+    it('does not sign on its own: it waits for Continue, then mints from the click', async () => {
+      const { account, wrap } = fakeAccount(async () => 'tok-k', { hasKeys: false });
+      let api: ReturnType<typeof useComputeToken> | null = null;
+      const Probe = () => {
+        api = useComputeToken('11', MSG);
+        return null;
+      };
+      await act(async () => root.render(wrap(<Probe />)));
+      await flush();
+      expect(account.createInferenceApiKey).not.toHaveBeenCalled();
+      expect(api!.state).toEqual({ kind: 'needs-signing' });
+
+      await act(async () => api!.retry());
+      await flush();
+      expect(account.createInferenceApiKey).toHaveBeenCalledTimes(1);
+      expect(api!.state).toMatchObject({ kind: 'ready', key: 'tok-k' });
+    });
+
+    it('uses a cached token without asking', async () => {
+      const { account, wrap } = fakeAccount(async () => 'tok-new', { hasKeys: false });
+      const expiresAt = Date.now() + 20 * 24 * 3600 * 1000;
+      localStorage.setItem(usageTokenKey('aa', '12'), JSON.stringify({ token: 'tok-old', expiresAt }));
+      let state: ComputeToken | null = null;
+      const Probe = () => {
+        state = useComputeToken('12', MSG).state;
+        return null;
+      };
+      await act(async () => root.render(wrap(<Probe />)));
+      await flush();
+      expect(account.createInferenceApiKey).not.toHaveBeenCalled();
+      expect(state).toEqual({ kind: 'ready', key: 'tok-old', expiresAt });
+    });
+
+    it('hands a token minted from one page to another page waiting on it', async () => {
+      const { account, wrap } = fakeAccount(async () => 'tok-shared', { hasKeys: false });
+      const apis: ReturnType<typeof useComputeToken>[] = [];
+      const Probe = ({ i }: { i: number }) => {
+        apis[i] = useComputeToken('13', MSG);
+        return null;
+      };
+      await act(async () => root.render(wrap(<>{[<Probe key="a" i={0} />, <Probe key="b" i={1} />]}</>)));
+      await flush();
+      await act(async () => apis[0].retry());
+      await flush();
+      expect(account.createInferenceApiKey).toHaveBeenCalledTimes(1);
+      expect(apis[1].state).toMatchObject({ kind: 'ready', key: 'tok-shared' });
+    });
+
+    it('lives 30 days, in localStorage', async () => {
+      const { wrap } = fakeAccount(async () => 'tok-30', { hasKeys: true });
+      const Probe = () => {
+        useComputeToken('14', MSG);
+        return null;
+      };
+      await act(async () => root.render(wrap(<Probe />)));
+      await flush();
+      const cached = JSON.parse(localStorage.getItem(usageTokenKey('aa', '14'))!);
+      expect(cached.expiresAt - Date.now()).toBeGreaterThan(29 * 24 * 3600 * 1000);
+    });
   });
 });
 

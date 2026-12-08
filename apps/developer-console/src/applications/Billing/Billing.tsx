@@ -44,6 +44,7 @@ import { BillingPayments } from './BillingPayments';
 import { BillingMonths } from './BillingMonths';
 import { BillingTransactions } from './BillingTransactions';
 import { ReplaceCardDialog } from './ReplaceCardDialog';
+import { sandboxLimit } from '~/billing/welcome';
 import { ChangePlanDialog } from './ChangePlanDialog';
 
 /**
@@ -272,6 +273,8 @@ const Billing = () => {
 
   const card = profile.data?.card ?? null;
   const plan = planState(profile.data ?? null, plans.data, card, new Date());
+  const mine = accountPlan(profile.data, plans.data);
+  const sandboxes = mine ? sandboxLimit(mine.limits) : null;
   // The new card shows only once the PSP webhook lands: "saving" until the profile has it.
   const cardStatus = cardReturn && cardReturnStatus(cardReturn.before, profile.data ? card : undefined, pollDone);
   const auto = card ? (profile.data?.auto_topup ?? null) : null;
@@ -376,6 +379,9 @@ const Billing = () => {
         <Section title="Plan" fill>
           <Typography sx={text.value}>{plan ? plan.name : profile.loading ? 'Loading…' : '—'}</Typography>
           {plan?.fee && <Typography sx={{ ...text.secondary, marginTop: '4px' }}>{plan.fee}</Typography>}
+          {sandboxes && (
+            <Typography sx={{ ...text.secondary, marginTop: '4px' }}>{`Sandboxes: ${sandboxes}`}</Typography>
+          )}
           {plan?.detail && (
             <Typography
               sx={{ ...text.secondary, marginTop: '4px', color: plan.tone === 'warning' ? 'warning.main' : undefined }}

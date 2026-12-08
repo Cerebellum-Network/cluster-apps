@@ -4,6 +4,7 @@
  * account store (gateway ListBuckets); components pass them in so a MobX
  * observer re-reads when they change.
  */
+import { reaction } from 'mobx';
 import { useCallback, useEffect, useState } from 'react';
 
 import { useAccount } from '~/hooks';
@@ -30,6 +31,20 @@ export function useAgentDefinitions(buckets: string[] | undefined): AgentDefinit
     error: null,
   });
   const [tick, setTick] = useState(0);
+  // The buckets are listed from a cache while the gateway credential has lapsed, and the reads here
+  // then fail; Continue (connectStorage) gets the credential and the bucket names may not change,
+  // so read again when storage stops needing a signature.
+  const [storageRev, setStorageRev] = useState(0);
+  useEffect(
+    () =>
+      reaction(
+        () => account.storageNeedsSigning,
+        (needs, was) => {
+          if (was && !needs) setStorageRev((n) => n + 1);
+        },
+      ),
+    [account],
+  );
 
   useEffect(() => {
     if (!buckets) return undefined;
@@ -47,7 +62,7 @@ export function useAgentDefinitions(buckets: string[] | undefined): AgentDefinit
     };
     // `key` carries the bucket list.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [account, key, tick]);
+  }, [account, key, tick, storageRev]);
 
   const reload = useCallback(() => setTick((n) => n + 1), []);
   if (!buckets) return { agents: [], failed: [], loading: true, error: null, reload };

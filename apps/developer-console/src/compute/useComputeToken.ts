@@ -3,23 +3,31 @@
  * compute-gateway route (sandboxes, agents) and the inference gateway's usage
  * reads take as `Authorization: Bearer`.
  *
- *   - cached per (account, bucket) in sessionStorage until it nearly expires
- *     (inference/usageToken.ts), so the wallet is not asked again on a reload, and Inference → Usage and Sandboxes share it;
- *   - minted on mount when none is cached (the wallet shows its own consent),
- *     with one mint per (account, bucket) in flight across the app, so React's
- *     double-run effects never pop the wallet twice;
+ *   - cached per (account, bucket) in localStorage until it nearly expires
+ *     (inference/usageToken.ts), so the wallet is not asked again on a reload or
+ *     in another tab, and Inference → Usage, Billing and Sandboxes share it;
+ *   - minted on mount when none is cached, but only while the wallet holds its
+ *     keys (signs without a prompt). A wallet resumed after a reload holds none:
+ *     the state is then `needs-signing`, and the page's Continue (`retry`) mints
+ *     from the click, when the wallet may ask for the passkey;
+ *   - one mint per (account, bucket) in flight across the app, so React's
+ *     double-run effects never pop the wallet twice, and a token minted by one
+ *     page reaches every other page waiting on it;
  *   - re-minted once when a gateway rejects it (`onAuthError`); a token
  *     rejected soon after it was minted is an error, not a loop of prompts.
  *
- * It is a 24h bearer for the bucket, cleared on sign-out (wallet/session.tsx).
+ * It is a 30-day bearer for the bucket, cleared on sign-out (wallet/session.tsx).
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { useAccount } from '~/hooks';
+import { useSignsSilently } from '~/wallet/session';
 import { dropUsageToken, readUsageTokenEntry, USAGE_TOKEN_TTL_MS, writeUsageToken } from '~/inference/usageToken';
 
 export type ComputeToken =
   | { kind: 'minting' }
+  /** None cached, and the wallet can't sign without a prompt: mint from a click (`retry`). */
+  | { kind: 'needs-signing' }
   /** `expiresAt`: when the token stops working (ms since the epoch), as it was minted. */
   | { kind: 'ready'; key: string; expiresAt: number }
   | { kind: 'error'; message: string; detail: string };
@@ -33,6 +41,8 @@ export interface TokenMessages {
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 const inFlight = new Map<string, Promise<{ token: string; expiresAt: number }>>();
+/** Hooks waiting in `needs-signing`: told when any of them mints, so they read the cache. */
+const minted = new Set<() => void>();
 
 /** A token rejected within this long of its mint is not re-minted again. */
 const FRESH_MS = 10 * 60 * 1000;
@@ -47,6 +57,9 @@ export function useComputeToken(
   const messagesRef = useRef(messages);
   messagesRef.current = messages;
   const owner = account.account;
+  const canSign = useSignsSilently();
+  /** Set by `retry` (a click): the next mint may prompt for the passkey. */
+  const interactive = useRef(false);
   /** Which (account, bucket) the state is for: another's token is never handed out, not even for one render. */
   const source = `${owner}:${bucketId}`;
   const [tagged, setTagged] = useState<{ for: string; value: ComputeToken }>({
@@ -66,14 +79,26 @@ export function useComputeToken(
       setState({ kind: 'ready', key: cached.token, expiresAt: cached.expiresAt });
       return undefined;
     }
-    setState({ kind: 'minting' });
     const id = `${owner}:${bucketId}`;
     let mint = inFlight.get(id);
+    if (!mint && !canSign && !interactive.current) {
+      // No background signature on a keyless wallet: it would put up the passkey prompt.
+      setState({ kind: 'needs-signing' });
+      const wake = () => setAttempt((n) => n + 1);
+      minted.add(wake);
+      return () => {
+        dead = true;
+        minted.delete(wake);
+      };
+    }
+    interactive.current = false;
+    setState({ kind: 'minting' });
     if (!mint) {
       const expiresAt = Date.now() + USAGE_TOKEN_TTL_MS;
       mintedAt.current = Date.now();
       mint = accountRef.current.createInferenceApiKey(BigInt(bucketId), USAGE_TOKEN_TTL_MS).then((token) => {
         writeUsageToken(owner, bucketId, token, expiresAt);
+        minted.forEach((wake) => wake());
         return { token, expiresAt };
       });
       inFlight.set(id, mint);
@@ -91,7 +116,7 @@ export function useComputeToken(
     return () => {
       dead = true;
     };
-  }, [owner, bucketId, attempt, setState]);
+  }, [owner, bucketId, attempt, canSign, setState]);
 
   const onAuthError = useCallback(() => {
     if (!bucketId || !owner) return;
@@ -109,6 +134,7 @@ export function useComputeToken(
 
   const retry = useCallback(() => {
     mintedAt.current = 0;
+    interactive.current = true;
     setAttempt((n) => n + 1);
   }, []);
 

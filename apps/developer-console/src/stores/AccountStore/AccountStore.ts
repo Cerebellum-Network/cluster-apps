@@ -3,7 +3,7 @@ import Reporting from '@cluster-apps/reporting';
 
 import { CERE_DECIMALS } from '~/constants';
 import { createChainClient } from '~/storage/ddc/chainClient';
-import { createBucketStorage } from '~/storage/ddc/bucketStorage';
+import { createBucketStorage, isSigningNeeded } from '~/storage/ddc/bucketStorage';
 import { createDdcSigner } from '~/storage/ddc/signer';
 import { createGatewayClient } from '~/storage/ddc/gatewayClient';
 import { gatewayPubKeyToSs58, registerGatewayCredential } from '~/storage/ddc/gatewayCredential';
@@ -14,6 +14,8 @@ import { buildCliGrant } from '~/compute/cliGrant';
 import type { CefSigner } from '@cef-ai/wallet';
 import type { BucketStorage } from '~/storage/ddc/types';
 import type { Account, AccountStatus, Bucket, ReadyAccount, SessionInput } from './types';
+import { knownGatewayAuthorized, rememberGatewayAuthorized } from './gatewayAuthorized';
+import { readCachedBuckets, writeCachedBuckets } from './bucketsCache';
 
 const toCere = (units: bigint | null | undefined) =>
   units == null ? undefined : parseFloat((Number(units) / 10 ** CERE_DECIMALS).toFixed(2));
@@ -24,12 +26,16 @@ const toCere = (units: bigint | null | undefined) =>
  * created through the gateway (addressed by name, after a one-time Proxy
  * authorization). The bucket list and each bucket's public/private flag are read
  * from the gateway itself (ListBuckets / GetBucketAcl), and the proxy state from
- * `/auth/status` -- nothing is tracked in localStorage. Deposit is read from chain.
+ * `/auth/status` (remembered per account once seen, since asking needs a warm
+ * wallet: see gatewayAuthorized.ts). Deposit is read from chain.
  */
 export class AccountStore implements Account {
   private chain = createChainClient();
   private gateway = createGatewayClient();
-  readonly storage: BucketStorage = createBucketStorage(() => this.requireSigner());
+  readonly storage: BucketStorage = createBucketStorage(
+    () => this.requireSigner(),
+    () => !!this.session?.hasKeys,
+  );
 
   private session: SessionInput | null = null;
   private _buckets?: Bucket[];
@@ -38,6 +44,7 @@ export class AccountStore implements Account {
   private _deposit?: bigint;
   private _balance?: bigint;
   private _gatewayAuthorized = false;
+  private _storageNeedsSigning = false;
 
   constructor() {
     makeAutoObservable<AccountStore, 'chain' | 'gateway'>(this, { storage: false, chain: false, gateway: false });
@@ -57,6 +64,10 @@ export class AccountStore implements Account {
     if (prevAcc && nextAcc && prevAcc !== nextAcc) this.storage.resetCredentials();
     if (connected && prevAcc !== nextAcc) {
       void this.bootstrap();
+    } else if (connected && next?.hasKeys && !prev?.hasKeys) {
+      // The wallet turned warm (the user signed something): what waited for it runs now, at no prompt.
+      if (!this._gatewayAuthorized) this.probeGateway();
+      if (this._storageNeedsSigning) void this.refreshBuckets();
     } else if (!connected) {
       this.cleanup();
     }
@@ -84,14 +95,31 @@ export class AccountStore implements Account {
   private async bootstrap() {
     const acc = this.session?.account;
     if (acc && !this.session?.walletless) {
-      // Read the proxy state from the gateway, not a local flag, so a returning
-      // device doesn't get a needless re-grant prompt.
-      this.storage
-        .isGatewayAuthorized()
-        .then((ok) => runInAction(() => (this._gatewayAuthorized = ok)))
-        .catch((e) => Reporting.error(e));
+      if (knownGatewayAuthorized(acc)) {
+        runInAction(() => (this._gatewayAuthorized = true));
+      } else if (this.session?.hasKeys) {
+        this.probeGateway();
+      }
+      // A cold wallet (every page reload) is not asked: /auth/status is signed,
+      // and that signature would put up the passkey prompt on every refresh.
+      // Storage's Authorize asks it first, inside the click.
     }
     await Promise.all([this.refreshBuckets(), this.refreshDeposit(), this.refreshBalance()]);
+  }
+
+  /** Read the proxy state from the gateway (a signed request: only with a warm wallet or in a click). */
+  private probeGateway() {
+    const acc = this.session?.account;
+    if (!acc) return;
+    this.storage
+      .isGatewayAuthorized()
+      .then((ok) => {
+        // The wallet may have signed out or switched while this was asking.
+        if (this.session?.account !== acc) return;
+        rememberGatewayAuthorized(acc, ok);
+        runInAction(() => (this._gatewayAuthorized = ok));
+      })
+      .catch((e) => Reporting.error(e));
   }
 
   private cleanup() {
@@ -102,7 +130,9 @@ export class AccountStore implements Account {
       this._deposit = undefined;
       this._balance = undefined;
       this._gatewayAuthorized = false;
+      this._storageNeedsSigning = false;
     });
+    this.storage.resetCredentials();
   }
 
   get status(): AccountStatus {
@@ -141,6 +171,23 @@ export class AccountStore implements Account {
   get bucketsError() {
     return this._bucketsError;
   }
+  /**
+   * Storage reads need a new gateway credential, and minting it would put up the
+   * wallet's passkey prompt (a keyless wallet, after a reload): the page offers
+   * Continue (`connectStorage`) instead of signing on its own. `buckets` is then
+   * the list as last read on this device.
+   */
+  get storageNeedsSigning() {
+    return this._storageNeedsSigning;
+  }
+
+  /** From a click: get the gateway credential (the wallet may ask for the passkey), then read the buckets again. */
+  async connectStorage() {
+    await this.storage.connect();
+    runInAction(() => (this._storageNeedsSigning = false));
+    await this.refreshBuckets();
+  }
+
   /** Whether this wallet has authorized the storage gateway (observable). */
   get gatewayAuthorized() {
     return this._gatewayAuthorized;
@@ -163,6 +210,9 @@ export class AccountStore implements Account {
       });
       return;
     }
+    const acc = this.session.account;
+    // A sign-out or account switch while a read is in flight: its answer is for the old account.
+    const stale = () => this.session?.account !== acc;
     runInAction(() => {
       this._bucketsLoading = true;
     });
@@ -174,16 +224,33 @@ export class AccountStore implements Account {
           try {
             isPublic = (await this.storage.getBucketAcl(name)) === 'public-read';
           } catch (e) {
-            Reporting.error(e); // an ACL read failure defaults to private, not a broken list
+            // A lapsed credential is not "private": the whole read waits for Continue (below).
+            if (isSigningNeeded(e)) throw e;
+            Reporting.error(e); // another ACL read failure defaults to private, not a broken list
           }
           return { name, isPublic } satisfies Bucket;
         }),
       );
+      if (stale()) return;
+      writeCachedBuckets(acc, buckets);
       runInAction(() => {
         this._buckets = buckets;
         this._bucketsError = null;
+        this._storageNeedsSigning = false;
       });
     } catch (e) {
+      if (stale()) return;
+      if (isSigningNeeded(e)) {
+        // The credential lapsed and the wallet can't sign without a prompt: show
+        // the list as last read here, and let the page offer Continue.
+        const cached = readCachedBuckets(acc);
+        runInAction(() => {
+          this._storageNeedsSigning = true;
+          this._buckets = this._buckets ?? cached ?? [];
+          this._bucketsError = cached ? null : (e as Error).message;
+        });
+        return;
+      }
       Reporting.error(e);
       // Keep whatever we had rather than flipping a populated list to empty,
       // and say that the listing failed so pages don't read [] as "no buckets".
@@ -192,9 +259,11 @@ export class AccountStore implements Account {
         this._bucketsError = e instanceof Error ? e.message : String(e);
       });
     } finally {
-      runInAction(() => {
-        this._bucketsLoading = false;
-      });
+      if (!stale()) {
+        runInAction(() => {
+          this._bucketsLoading = false;
+        });
+      }
     }
   }
 
@@ -226,10 +295,11 @@ export class AccountStore implements Account {
 
   /** Authorize the DDC storage gateway to act for this wallet (addProxy, once). */
   async authorizeGateway() {
-    this.requireAccount();
+    const acc = this.requireAccount();
     // Ask the gateway whether the proxy already exists (new device, or a prior
     // grant) before prompting -- avoids a needless add_proxy popup and fee.
     if (await this.storage.isGatewayAuthorized()) {
+      rememberGatewayAuthorized(acc, true);
       runInAction(() => {
         this._gatewayAuthorized = true;
       });
@@ -254,6 +324,7 @@ export class AccountStore implements Account {
       // i.e. already authorized — not an error. Anything else is real.
       if (!/duplicate/i.test((e as Error)?.message ?? '')) throw e;
     }
+    rememberGatewayAuthorized(acc, true);
     runInAction(() => {
       this._gatewayAuthorized = true;
     });
@@ -262,7 +333,7 @@ export class AccountStore implements Account {
   /**
    * Revoke the storage gateway's authorization: remove its on-chain proxy AND
    * delete the gateway credential (removeProxy alone leaves the credential working
-   * -- data ops for up to 24h, index ops indefinitely). After this the gateway can
+   * -- data ops for up to 30 days, index ops indefinitely). After this the gateway can
    * no longer act for the wallet; the next create re-authorizes.
    */
   async revokeGateway() {
@@ -280,6 +351,7 @@ export class AccountStore implements Account {
     } catch (e) {
       Reporting.error(e); // best-effort: the proxy is already gone, which is the main effect
     }
+    if (this.session?.account) rememberGatewayAuthorized(this.session.account, false);
     runInAction(() => {
       this._gatewayAuthorized = false;
     });

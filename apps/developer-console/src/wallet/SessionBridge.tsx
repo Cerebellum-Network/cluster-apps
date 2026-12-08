@@ -21,6 +21,7 @@ export function SessionBridge() {
       email: session.email,
       getSigner: session.getSigner,
       walletless: session.devView,
+      hasKeys: session.hasKeys,
     });
   }, [
     accountStore,
@@ -30,6 +31,7 @@ export function SessionBridge() {
     session.email,
     session.getSigner,
     session.devView,
+    session.hasKeys,
   ]);
 
   return null;

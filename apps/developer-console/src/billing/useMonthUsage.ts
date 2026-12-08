@@ -99,12 +99,14 @@ export interface MeterKey {
   down: Part<never> | null;
   /** The wallet has no bucket yet: nothing can have been used, so it is $0, not "not on this network". */
   noBucket?: boolean;
+  /** Set when the token needs the wallet to sign (it would ask for the passkey): call it from a click. */
+  signIn?: () => void;
   onAuthError: () => void;
 }
 
 export function useMeterKey(): MeterKey {
   const compute = useCompute();
-  const { state, onAuthError } = useUsageKey(compute.status === 'not-configured' ? null : compute.bucketId);
+  const { state, onAuthError, retry } = useUsageKey(compute.status === 'not-configured' ? null : compute.bucketId);
   if (compute.status === 'not-configured')
     return {
       key: null,
@@ -125,6 +127,13 @@ export function useMeterKey(): MeterKey {
       onAuthError,
     };
   if (state.kind === 'ready') return { key: state.key, down: null, onAuthError };
+  if (state.kind === 'needs-signing')
+    return {
+      key: null,
+      down: { kind: 'unavailable', message: 'Press Continue to read your usage.' },
+      onAuthError,
+      signIn: retry,
+    };
   if (state.kind === 'error')
     return { key: null, down: { kind: 'error', message: state.message, detail: state.detail }, onAuthError };
   return { key: null, down: { kind: 'loading' }, onAuthError };

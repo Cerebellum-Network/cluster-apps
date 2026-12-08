@@ -114,7 +114,7 @@ export const Row = ({
       setDownloadingNodeId(element.id);
       // Reads through the gateway with the wallet's credential, so it works for
       // both public and private objects.
-      const blob = await account.storage.readObject(bucketId, keyOf(element));
+      const blob = await account.storage.readObject(bucketId, keyOf(element), true);
       const url = window.URL.createObjectURL(blob);
 
       const link = document.createElement('a');

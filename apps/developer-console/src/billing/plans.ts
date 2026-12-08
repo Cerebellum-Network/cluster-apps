@@ -1,7 +1,7 @@
 // Plans (D30): the catalogue from payment-service GET /v1/plans and the
 // account's plan, in the words the console shows. Pure functions, unit-tested.
 // Shapes follow ddc-node's cluster/payment-service/openapi.yaml.
-import { money } from './format';
+import { brandName, money } from './format';
 
 /** A plan's caps; an absent key is no limit. `inference` is the inference gateway's profile. */
 export interface PlanLimits {
@@ -9,6 +9,9 @@ export interface PlanLimits {
   inference_max_in_flight?: number;
   /** A cap per model under that ("*" for every model the plan doesn't name). */
   inference?: { models: Record<string, { maxInFlight: number }> };
+  /** Sandboxes at once: vCPU (may be fractional) and GiB of RAM. */
+  sandbox_vcpu?: number;
+  sandbox_ram_gib?: number;
   storage_gb?: number;
   delivery_gb_month?: number;
 }
@@ -34,14 +37,29 @@ export interface Plan {
 export interface CustomPlan {
   id: string;
   name: string;
-  /** The cluster team's e-mail address. */
-  contact: string;
+  /** The cluster team's e-mail address; null when the cluster has set none. */
+  contact: string | null;
+}
+
+/** The Custom plan the cluster always offers (its seeded id), when /v1/plans lists none. */
+export const DEFAULT_CUSTOM: CustomPlan = { id: 'custom', name: 'Custom', contact: null };
+
+/** The Custom cards to show: the cluster's, or the default one; never none. */
+export function customOffers(custom: CustomPlan[] | null | undefined): CustomPlan[] {
+  return custom && custom.length > 0 ? custom : [DEFAULT_CUSTOM];
+}
+
+/** The Custom card's text. */
+export function customBlurb(cluster: string): string {
+  return `Higher limits on inference, sandboxes, storage and delivery, agreed with the ${cluster} team.`;
 }
 
 /** The credits to try the cluster gives (GET /v1/plans `trials`); 0 is none. */
 export interface Trials {
   signup_cents: number;
   card_cents: number;
+  /** What a new account can have in all, once it has added a card (absent before payment-service reports it). */
+  full_cents?: number;
 }
 
 /**
@@ -253,7 +271,7 @@ export function planState(
     );
   }
   if (priced && isPaid(priced) && (listed ? account.plan_paid_by_card !== false : true)) {
-    const to = card?.last4 ? ` to card ···· ${card.last4}` : '';
+    const to = card?.last4 ? `, to ${brandName(card.brand)} •••• ${card.last4}` : '';
     return out(`Next fee on ${dayLabel(nextPeriod(now))}${to}`);
   }
   return out(null);
@@ -264,6 +282,8 @@ export function planState(
 /** "Pro plan, December" (or "Pro plan, 11–30 Nov"), paid by card on a day, and what it cost. */
 export interface PlanFeeLine {
   item: string;
+  /** The plan's name. */
+  plan: string;
   sub: string;
   /** USD. */
   amount: number;
@@ -293,10 +313,27 @@ export function planFees(
     .filter((p) => p.kind === 'plan_fee' && p.status === 'succeeded' && (p.created_at ?? '').slice(0, 7) === month)
     .sort((a, b) => a.created_at.localeCompare(b.created_at))
     .map((p) => ({
+      plan: p.reason ? nameOf(p.reason) : 'plan',
       item: `${p.reason ? nameOf(p.reason) : 'Plan'} plan, ${periodLabel(p.created_at)}`,
       sub: `paid by card, ${dayLabel(p.created_at)}`,
       amount: p.amount_cents / 100,
     }));
+}
+
+/**
+ * The month's included use (a succeeded `credit` with reason `included`),
+ * as USD: what the plan put on the balance, the board's "Included with Pro".
+ */
+export function includedUse(payments: PaymentLike[] | null | undefined, month: string): number {
+  return (payments ?? [])
+    .filter(
+      (p) =>
+        p.kind === 'credit' &&
+        p.reason === 'included' &&
+        p.status === 'succeeded' &&
+        (p.created_at ?? '').slice(0, 7) === month,
+    )
+    .reduce((sum, p) => sum + p.amount_cents / 100, 0);
 }
 
 /**

@@ -3,26 +3,30 @@ import { Dialog, DialogTitle, DialogContent, DialogActions } from '@mui/material
 import { Close, LockOutlined } from '@mui/icons-material';
 import { useEffect, useRef, useState } from 'react';
 
-import { Pill } from '~/components';
+import { PlanCard } from '~/components/PlanCard';
+import { TalkToUsButton } from '~/components/TalkToUsButton';
+import { DDC_CLUSTER_NAME } from '~/constants';
 import { ApiError, newIdempotencyKey, type Account } from '~/billing/api';
 import { savePlanCheckout, type PlanMark } from '~/billing/checkout';
 import { money } from '~/billing/format';
 import {
   termsInForce,
   byFee,
+  customBlurb,
+  customOffers,
   dayLabel,
+  feeText,
   isPaid,
   nextPeriod,
   planChangeError,
-  planLines,
   restOfMonth,
   restOfMonthLabel,
-  trialLines,
   type CustomPlan,
   type Plan,
   type Trials,
 } from '~/billing/plans';
 import { usePaymentApi } from '~/billing/useBilling';
+import { planRows } from '~/billing/welcome';
 import { color, text } from '~/theme/tokens';
 
 /**
@@ -206,102 +210,80 @@ export function ChangePlanDialog({
     );
   };
 
-  const card = (p: Plan) => {
-    const mine = p.id === current;
-    return (
-      <Box
-        key={p.id}
-        sx={{
-          display: 'flex',
-          flexDirection: 'column',
-          gap: '12px',
-          padding: '20px',
-          borderRadius: '12px',
-          border: `${mine ? 2 : 1}px solid ${mine ? color.primary : color.border}`,
-          backgroundColor: color.surface,
-        }}
-      >
-        <Stack direction="row" alignItems="center" justifyContent="space-between">
-          <Typography sx={text.title}>{p.name}</Typography>
-          {mine && <Pill tone="primary">Your plan</Pill>}
-        </Stack>
-        <Typography sx={text.amount}>
-          {money(p.fee_cents / 100)}
-          <Typography component="span" sx={{ ...text.secondary, marginLeft: '6px' }}>
-            a month
-          </Typography>
-        </Typography>
-        <Stack spacing="6px" sx={{ flex: 1 }}>
-          {[...trialLines(p, trials, !!profile?.card), ...planLines(p)].map((l) => (
-            <Typography key={l} sx={text.body}>
-              {l}
-            </Typography>
-          ))}
-        </Stack>
-        {action(p)}
-      </Box>
-    );
-  };
+  const card = (p: Plan) => (
+    <PlanCard
+      key={p.id}
+      plan={p}
+      mine={p.id === current}
+      rows={planRows(p, trials, !!profile?.card)}
+      action={action(p)}
+    />
+  );
 
-  const agreed = custom ?? [];
+  const agreed = customOffers(custom);
   const customCard = (c: CustomPlan) => (
-    <Box
+    <Stack
       key={c.id}
+      gap="8px"
       sx={{
-        display: 'flex',
-        flexDirection: 'column',
-        gap: '12px',
-        padding: '20px',
-        borderRadius: '12px',
-        border: `1px dashed ${color.border}`,
+        flex: 0.8,
+        minWidth: 0,
+        padding: '20px 24px',
+        borderRadius: '16px',
+        backgroundColor: color.primaryTint,
+        ...(c.id === current && { border: `2px solid ${color.primary}`, padding: '18px 22px' }),
       }}
     >
-      <Typography sx={text.title}>{c.name}</Typography>
-      <Typography sx={text.secondary}>price agreed with you</Typography>
-      <Typography sx={{ ...text.body, flex: 1 }}>More than any plan here, with limits set for you.</Typography>
-      {c.id === current ? (
-        <Button variant="outlined" color="secondary" fullWidth disabled>
-          Your plan
-        </Button>
-      ) : (
-        <Button variant="outlined" color="secondary" fullWidth href={`mailto:${c.contact}`}>
-          Talk to us
-        </Button>
-      )}
-    </Box>
+      <Stack direction="row" flexWrap="wrap" alignItems="baseline" justifyContent="space-between" columnGap="12px">
+        <Typography sx={{ fontSize: 20, fontWeight: 700 }}>{c.name}</Typography>
+        <Typography sx={{ fontSize: 15, fontWeight: 500, color: color.textSecondary }}>
+          price agreed with you
+        </Typography>
+      </Stack>
+      <Typography sx={{ ...text.secondary, fontSize: 14, margin: '-4px 0 4px' }}>
+        More than Pro, with limits set for you.
+      </Typography>
+      <Typography sx={{ fontSize: 15, lineHeight: '22px', color: color.textSecondary, flex: 1 }}>
+        {customBlurb(DDC_CLUSTER_NAME)}
+      </Typography>
+      <Box sx={{ paddingTop: '8px' }}>
+        {c.id === current ? (
+          <Button variant="outlined" color="secondary" fullWidth disabled>
+            Your plan
+          </Button>
+        ) : (
+          <TalkToUsButton />
+        )}
+      </Box>
+    </Stack>
   );
   // A plan off the catalogue and not offered as Custom (retired, or set for
   // this account): marked as theirs, by its name and what it gives, with no
   // price claim (a fee agreed one to one is not the console's to state).
   const ownCard =
     current != null && !listed && !agreed.some((c) => c.id === current) ? (
-      <Box
+      <Stack
         key="own"
-        sx={{
-          display: 'flex',
-          flexDirection: 'column',
-          gap: '12px',
-          padding: '20px',
-          borderRadius: '12px',
-          border: `2px solid ${color.primary}`,
-          backgroundColor: color.surface,
-        }}
+        gap="8px"
+        sx={{ flex: 1, minWidth: 0, padding: '19px 23px', borderRadius: '16px', border: `2px solid ${color.primary}` }}
       >
-        <Stack direction="row" alignItems="center" justifyContent="space-between">
-          <Typography sx={text.title}>{currentPlan?.name ?? current}</Typography>
-          <Pill tone="primary">Your plan</Pill>
-        </Stack>
-        <Stack spacing="6px" sx={{ flex: 1 }}>
-          {(currentPlan ? planLines(currentPlan) : []).map((l) => (
-            <Typography key={l} sx={text.body}>
-              {l}
-            </Typography>
+        <Typography sx={{ fontSize: 20, fontWeight: 700 }}>Your plan</Typography>
+        <Typography sx={{ ...text.secondary, fontSize: 14 }}>{currentPlan?.name ?? current}</Typography>
+        <Stack>
+          {(currentPlan ? planRows(currentPlan, null) : []).map((r) => (
+            <Stack
+              key={r.label}
+              direction="row"
+              justifyContent="space-between"
+              gap="12px"
+              sx={{ padding: '7px 0', borderTop: `1px solid ${color.border}`, fontSize: 15 }}
+            >
+              <Box sx={{ color: color.textSecondary }}>{r.label}</Box>
+              <Box sx={{ fontWeight: 500 }}>{r.value}</Box>
+            </Stack>
           ))}
         </Stack>
-        <Button variant="outlined" color="secondary" fullWidth disabled>
-          Your plan
-        </Button>
-      </Box>
+      </Stack>
     ) : null;
   const customCards = [...(ownCard ? [ownCard] : []), ...agreed.map(customCard)];
   // A move down: from the period's end when the plan is paid by card, else now.
@@ -316,7 +298,7 @@ export function ChangePlanDialog({
     : 0;
 
   return (
-    <Dialog open={open} onClose={close} maxWidth={confirm || down ? 'xs' : 'lg'} fullWidth>
+    <Dialog open={open} onClose={close} maxWidth={down ? 'xs' : confirm ? 'md' : 'lg'} fullWidth>
       <DialogTitle sx={{ paddingBottom: 1 }}>
         <Stack direction="row" alignItems="center" justifyContent="space-between">
           {confirm
@@ -333,41 +315,72 @@ export function ChangePlanDialog({
       </DialogTitle>
       <DialogContent>
         {confirm ? (
-          <Stack spacing="14px">
-            <Stack direction="row" justifyContent="space-between" alignItems="baseline">
-              <Typography sx={text.body}>
-                {base
-                  ? `${confirm.name} instead of ${base.name} for ${restOfMonthLabel(now)}, today`
-                  : `${confirm.name} for ${restOfMonthLabel(now)}, today`}
+          <Stack direction={{ xs: 'column', md: 'row' }} gap="24px">
+            {/* The plan and its limits, as the checkout board (dv_03) shows them. */}
+            <Stack
+              gap="4px"
+              sx={{
+                width: { md: 300 },
+                flex: 'none',
+                backgroundColor: '#20235E',
+                color: '#fff',
+                borderRadius: '18px',
+                padding: '24px',
+              }}
+            >
+              <Typography sx={{ fontSize: 14, color: 'rgba(255,255,255,0.7)' }}>Your plan</Typography>
+              <Typography sx={{ fontSize: 26, lineHeight: '32px', fontWeight: 700, letterSpacing: '-0.02em' }}>
+                {`${confirm.name}, ${feeText(confirm)}`}
               </Typography>
-              <Typography sx={text.value}>{money(todayFee / 100)}</Typography>
+              {planRows(confirm, null, true).map((r) => (
+                <Stack
+                  key={r.label}
+                  direction="row"
+                  justifyContent="space-between"
+                  gap="12px"
+                  sx={{ padding: '8px 0', borderTop: '1px solid rgba(255,255,255,0.14)', fontSize: 14 }}
+                >
+                  <Box sx={{ color: 'rgba(255,255,255,0.7)' }}>{r.label}</Box>
+                  <Box sx={{ fontWeight: 500, textAlign: 'right' }}>{r.value}</Box>
+                </Stack>
+              ))}
             </Stack>
-            <Stack direction="row" justifyContent="space-between" alignItems="baseline">
-              <Typography sx={text.secondary}>Then on the 1st of each month</Typography>
-              <Typography sx={text.secondary}>{money(confirm.fee_cents / 100)}</Typography>
+            <Stack spacing="14px" sx={{ flex: 1, minWidth: 0 }}>
+              <Stack direction="row" justifyContent="space-between" alignItems="baseline">
+                <Typography sx={text.body}>
+                  {base
+                    ? `${confirm.name} instead of ${base.name} for ${restOfMonthLabel(now)}, today`
+                    : `${confirm.name} for ${restOfMonthLabel(now)}, today`}
+                </Typography>
+                <Typography sx={text.value}>{money(todayFee / 100)}</Typography>
+              </Stack>
+              <Stack direction="row" justifyContent="space-between" alignItems="baseline">
+                <Typography sx={text.secondary}>Then on the 1st of each month</Typography>
+                <Typography sx={text.secondary}>{money(confirm.fee_cents / 100)}</Typography>
+              </Stack>
+              {todayIncluded > 0 && (
+                <Typography sx={text.secondary}>
+                  {base
+                    ? `${confirm.name} adds ${money(todayIncluded / 100)} of use for the rest of this month, added to your balance once the difference is paid.`
+                    : `${confirm.name} includes ${money(todayIncluded / 100)} of use for the rest of this month, added to your balance once the fee is paid.`}
+                </Typography>
+              )}
+              <Stack direction="row" spacing={1} alignItems="center">
+                <LockOutlined sx={{ fontSize: 16, color: color.textSecondary }} />
+                <Typography sx={text.secondary}>
+                  {base
+                    ? 'Charged now to the card your plan uses. Stripe works out the exact difference. If the card is declined, your plan stays as it is.'
+                    : 'You enter your card on Stripe; it is kept for the monthly fee. Stripe works out the exact first amount.'}
+                </Typography>
+              </Stack>
+              {bankUrl && (
+                <Alert severity="info">
+                  Your bank wants to confirm this payment. Confirm it on Stripe’s page; your plan moves to{' '}
+                  {confirm.name} once it is paid, and stays as it is until then.
+                </Alert>
+              )}
+              {error && <Alert severity="error">{error}</Alert>}
             </Stack>
-            {todayIncluded > 0 && (
-              <Typography sx={text.secondary}>
-                {base
-                  ? `${confirm.name} adds ${money(todayIncluded / 100)} of use for the rest of this month, added to your balance once the difference is paid.`
-                  : `${confirm.name} includes ${money(todayIncluded / 100)} of use for the rest of this month, added to your balance once the fee is paid.`}
-              </Typography>
-            )}
-            <Stack direction="row" spacing={1} alignItems="center">
-              <LockOutlined sx={{ fontSize: 16, color: color.textSecondary }} />
-              <Typography sx={text.secondary}>
-                {base
-                  ? 'Charged now to the card your plan uses. Stripe works out the exact difference. If the card is declined, your plan stays as it is.'
-                  : 'You enter your card on Stripe; it is kept for the monthly fee. Stripe works out the exact first amount.'}
-              </Typography>
-            </Stack>
-            {bankUrl && (
-              <Alert severity="info">
-                Your bank wants to confirm this payment. Confirm it on Stripe’s page; your plan moves to {confirm.name}{' '}
-                once it is paid, and stays as it is until then.
-              </Alert>
-            )}
-            {error && <Alert severity="error">{error}</Alert>}
           </Stack>
         ) : down ? (
           <Stack spacing="14px">
@@ -377,7 +390,10 @@ export function ChangePlanDialog({
                 : `From now you are on ${down.name}:`}
             </Typography>
             <Stack spacing="4px">
-              {(planLines(down).length ? planLines(down) : ['No use included']).map((l) => (
+              {(planRows(down, null).length
+                ? planRows(down, null).map((r) => `${r.label}: ${r.value}`)
+                : ['No use included']
+              ).map((l) => (
                 <Typography key={l} sx={text.secondary}>
                   {l}
                 </Typography>
@@ -408,23 +424,14 @@ export function ChangePlanDialog({
             ) : !plans ? (
               <Typography sx={text.secondary}>Loading plans…</Typography>
             ) : (
-              <Box
-                sx={{
-                  display: 'grid',
-                  gridTemplateColumns: {
-                    xs: 'minmax(0, 1fr)',
-                    md: `repeat(${sorted.length + customCards.length}, minmax(0, 1fr))`,
-                  },
-                  gap: '16px',
-                }}
-              >
+              <Stack direction={{ xs: 'column', md: 'row' }} gap="20px" alignItems="stretch">
                 {sorted.map(card)}
                 {customCards}
-              </Box>
+              </Stack>
             )}
             <Typography sx={text.secondary}>
-              Moving up starts once the fee, or the difference, for the rest of the month is paid by card. Moving down
-              starts on the 1st. On every plan you pay for what you use.
+              Moving up starts today, and the fee for the rest of the month goes on your card. Moving to Free starts on
+              the 1st. On every plan you pay for what you use.
             </Typography>
             {error && <Alert severity="error">{error}</Alert>}
           </Stack>

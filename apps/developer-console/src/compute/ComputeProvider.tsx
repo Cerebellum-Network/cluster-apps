@@ -17,6 +17,8 @@ export type ComputeStatus =
   | 'buckets-error'
   | 'no-bucket'
   | 'minting'
+  /** The wallet must sign the token, and it would ask for the passkey: wait for Continue (`retry`). */
+  | 'needs-signing'
   | 'token-error'
   | 'ready';
 
@@ -92,6 +94,7 @@ export function ComputeProvider({ children }: { children: ReactNode }) {
       status = 'buckets-error';
       error = { message: 'Couldn’t read your buckets from the blockchain index.', detail: bucketsError };
     } else if (!bucketId) status = loading ? 'buckets-loading' : 'no-bucket';
+    else if (state.kind === 'needs-signing') status = 'needs-signing';
     else if (state.kind === 'error') {
       status = 'token-error';
       error = { message: state.message, detail: state.detail };

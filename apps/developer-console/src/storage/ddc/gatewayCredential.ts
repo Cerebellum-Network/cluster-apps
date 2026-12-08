@@ -23,14 +23,16 @@ import { createDdcSigner } from './signer';
 const CREDENTIAL_LABEL = 'developer-console';
 
 /**
- * Lifetime of the wallet-wide gateway delegation token. The SDK default is 30
- * days (`AUTH_TOKEN_EXPIRATION_TIME`); a full-access, delegable token that lives
- * that long is a broad bearer credential, so bound it to 24h (#185 review). The
- * token is re-minted transparently on next use once it lapses; `bucketStorage`
- * refreshes the S3 credential near expiry. Per-bucket scoping is not available —
- * the gateway credential is wallet-wide — so a short lifetime is the mitigation.
+ * Lifetime of the wallet-wide gateway delegation token: 30 days, the SDK
+ * default (`AUTH_TOKEN_EXPIRATION_TIME`). It was 24h (#185 review: a
+ * full-access, delegable, wallet-wide bearer), but minting it signs, and a
+ * wallet resumed after a reload can only sign behind its passkey prompt: a
+ * short lifetime meant a prompt every day. The product choice is a 30-day
+ * sign-in. The credential persists in localStorage and is revoked from Content
+ * Storage; it is re-registered (from a click when the wallet is keyless) once
+ * it lapses.
  */
-const DELEGATION_TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
+export const DELEGATION_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
 /**
  * SDK 3.x decodes an AuthToken subject as SS58 only; the gateway advertises its
@@ -144,7 +146,7 @@ export async function ensureWalletFundedForProxy(getSigner: () => CefSigner, gat
 
 /**
  * Revoke a specific gateway credential (DELETE /auth/credentials), so it stops
- * working at once rather than lapsing in up to 24h. Signed by the wallet ('data'
+ * working at once rather than lapsing in up to 30 days. Signed by the wallet ('data'
  * intent: a plain message signature, no consent screen); the signature covers the
  * exact `{"access_key_id":...}` body bytes, which the gateway binds to the wallet.
  */
