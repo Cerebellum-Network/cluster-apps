@@ -18,16 +18,9 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link as RouterLink, useParams } from 'react-router-dom';
 
 import type { AdminAccount } from '~/api/accounts';
-import { PaymentError } from '~/api/accounts';
-import {
-  assignPlan,
-  clearLimits,
-  explain,
-  listPlans,
-  putLimits,
-  type AdminPlan,
-  type CustomerAccount,
-} from '~/api/customer';
+import { PaymentError } from '~/api/payment';
+import { plansApi, type AdminPlan } from '~/api/plans';
+import { assignPlan, clearLimits, explain, putLimits, type CustomerAccount } from '~/api/customer';
 import type { CustomerBucket, CustomersView } from '~/api/types';
 import { useFilters } from '~/components/Filters';
 import {
@@ -47,7 +40,8 @@ import {
 } from '~/components/ui';
 import { ago, compact, gibHours, num, plural, shortKey, time, usd, vcpuHours } from '~/format';
 import { usePrices } from '~/hooks/useAccounts';
-import { useCustomer, usePayment, useTransactions, type Customer } from '~/hooks/useCustomer';
+import { useCustomer, useTransactions, type Customer } from '~/hooks/useCustomer';
+import { usePaymentApi } from '~/hooks/usePaymentApi';
 import { useView } from '~/hooks/useView';
 
 import {
@@ -86,7 +80,7 @@ export function CustomerPage() {
   const period = hours === 24 ? 'last 24 h' : 'last 7 days';
   const v = useView<CustomersView>('/customers', { hours }, 60_000);
   const c = useCustomer(account);
-  const pay = usePayment();
+  const pay = usePaymentApi();
   const { prices } = usePrices();
 
   const buckets = useMemo(() => (v.data?.buckets ?? []).filter((b) => ownerKey(b) === key), [v.data, key]);
@@ -280,7 +274,7 @@ function planSub(a: CustomerAccount): string {
  * that pays its plan by card changes it itself, in the Developer Console.
  */
 function ChangePlan({ c, account, current }: { c: Customer; account: string; current: CustomerAccount }) {
-  const pay = usePayment();
+  const pay = usePaymentApi();
   const [open, setOpen] = useState(false);
   const [plans, setPlans] = useState<AdminPlan[] | null>(null);
   const [pick, setPick] = useState(current.plan);
@@ -290,17 +284,18 @@ function ChangePlan({ c, account, current }: { c: Customer; account: string; cur
   const idem = useRef<{ sig: string; key: string } | null>(null);
 
   useEffect(() => {
-    if (!open || !pay.call) return;
+    if (!open || !pay.api) return;
     const ctl = new AbortController();
     idem.current = null;
     setPlans(null);
     setErr(null);
     setPick(current.plan);
-    listPlans({ ...pay.call, signal: ctl.signal })
-      .then(setPlans)
+    plansApi(pay.api)
+      .list(ctl.signal)
+      .then((r) => setPlans(r.plans ?? []))
       .catch((e: unknown) => !ctl.signal.aborted && setErr(`Could not read the plans: ${explain(e).message}`));
     return () => ctl.abort();
-  }, [open, pay.call, current.plan]);
+  }, [open, pay.api, current.plan]);
 
   if (current.plan_paid_by_card) {
     return (
@@ -310,12 +305,12 @@ function ChangePlan({ c, account, current }: { c: Customer; account: string; cur
     );
   }
   const save = async () => {
-    if (!pay.call) return;
+    if (!pay.api) return;
     setBusy(true);
     setErr(null);
     try {
       idem.current = idempotencyFor(idem.current, pick);
-      c.setLimits(await assignPlan(pay.call, account, pick, idem.current.key));
+      c.setLimits(await assignPlan({ api: pay.api }, account, pick, idem.current.key));
       c.reload();
       setOpen(false);
     } catch (e) {
@@ -397,7 +392,7 @@ function ChangePlan({ c, account, current }: { c: Customer; account: string; cur
 
 /** The account's limits: its plan's, its own (set here), and what applies. */
 function LimitsPanel({ c, account, planName }: { c: Customer; account: string; planName: string }) {
-  const pay = usePayment();
+  const pay = usePaymentApi();
   const limits = c.limits!;
   const rows = useMemo(() => limitRows(limits), [limits]);
   const initial = useMemo(() => Object.fromEntries(rows.map((r) => [r.key, draftOf(r)])), [rows]);
@@ -413,7 +408,7 @@ function LimitsPanel({ c, account, planName }: { c: Customer; account: string; p
   const hasOwn = limits.override !== null;
 
   const run = async (what: 'save' | 'clear') => {
-    if (!pay.call) return;
+    if (!pay.api) return;
     if (what === 'save' && 'error' in parsed) return setNote({ tone: 'error', text: parsed.error });
     setBusy(true);
     setNote(null);
@@ -422,8 +417,8 @@ function LimitsPanel({ c, account, planName }: { c: Customer; account: string; p
       idem.current = idempotencyFor(idem.current, JSON.stringify([account, what === 'clear' ? null : own]));
       const next =
         what === 'clear' || own === null
-          ? await clearLimits(pay.call, account, idem.current.key)
-          : await putLimits(pay.call, account, own, idem.current.key);
+          ? await clearLimits({ api: pay.api }, account, idem.current.key)
+          : await putLimits({ api: pay.api }, account, own, idem.current.key);
       idem.current = null;
       c.setLimits(next);
       setNote({

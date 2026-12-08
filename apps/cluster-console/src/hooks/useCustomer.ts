@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 import {
   explain,
@@ -11,22 +11,11 @@ import {
   type CustomerAccount,
   type TransactionsPage,
 } from '~/api/customer';
-import { config } from '~/config';
 import { clearDelegation } from '~/session/delegation';
 
 import type { AccountsState } from './useAccounts';
-import { useDelegation } from './useDelegation';
+import { usePaymentApi } from './usePaymentApi';
 import { cursorsFor, readFor, retryable, type Paging } from './transactionsPaging';
-
-/** How to call the Payment Service as the manager, or why it cannot be. */
-export function usePayment(): { call: { baseUrl: string; token: string } | null; state: 'off' | 'no-token' | 'ok' } {
-  const d = useDelegation();
-  return useMemo(() => {
-    if (!config.paymentUrl) return { call: null, state: 'off' as const };
-    if (!d) return { call: null, state: 'no-token' as const };
-    return { call: { baseUrl: config.paymentUrl, token: d.token }, state: 'ok' as const };
-  }, [d]);
-}
 
 export interface Customer {
   /** null: not registered. */
@@ -45,7 +34,7 @@ export interface Customer {
 
 /** One customer's account and limits from the Payment Service. */
 export function useCustomer(key: string | null): Customer {
-  const pay = usePayment();
+  const pay = usePaymentApi();
   const [account, setAccount] = useState<CustomerAccount | null>(null);
   const [limits, setLimits] = useState<AccountLimits | null>(null);
   const [state, setState] = useState<AccountsState>('loading');
@@ -54,14 +43,14 @@ export function useCustomer(key: string | null): Customer {
   const [tick, setTick] = useState(0);
 
   useEffect(() => {
-    if (pay.state !== 'ok' || !pay.call) return setState(pay.state);
+    if (pay.state !== 'ok' || !pay.api) return setState(pay.state);
     if (!key) {
       setAccount(null);
       setLimits(null);
       return setState('ok');
     }
     const ctl = new AbortController();
-    const c = { ...pay.call, signal: ctl.signal };
+    const c = { api: pay.api, signal: ctl.signal };
     setState((s) => (s === 'ok' ? s : 'loading'));
     readCustomer(c, key)
       .then(async (a) => {
@@ -113,7 +102,7 @@ export interface Transactions {
 
 /** A customer's transactions, a page at a time; a new filter or customer starts from the newest. */
 export function useTransactions(key: string | null, type: 'topup' | 'charge' | null): Transactions {
-  const pay = usePayment();
+  const pay = usePaymentApi();
   const scope = `${key ?? ''}|${type ?? ''}`;
   const [paging, setPaging] = useState<Paging>({ scope, cursors: [null] });
   const [read, setRead] = useState<{ scope: string; value: TransactionsPage } | null>(null);
@@ -125,11 +114,11 @@ export function useTransactions(key: string | null, type: 'topup' | 'charge' | n
   const page = readFor(read, scope);
 
   useEffect(() => {
-    if (pay.state !== 'ok' || !pay.call) return setState(pay.state);
+    if (pay.state !== 'ok' || !pay.api) return setState(pay.state);
     if (!key) return setState('ok');
     const ctl = new AbortController();
     setState('loading');
-    listTransactions({ ...pay.call, signal: ctl.signal }, key, { type: type ?? undefined, cursor })
+    listTransactions({ api: pay.api, signal: ctl.signal }, key, { type: type ?? undefined, cursor })
       .then((p) => {
         setRead({ scope, value: p });
         setError(null);
@@ -168,14 +157,14 @@ const DEPOSIT_READS_AT_ONCE = 5;
  * time its page is shown.
  */
 export function useDeposits(keys: string[]): { deposits: Map<string, Deposit>; refresh: () => void } {
-  const pay = usePayment();
+  const pay = usePaymentApi();
   const [deposits, setDeposits] = useState<Map<string, Deposit>>(new Map());
   const [tick, setTick] = useState(0);
   const joined = keys.join(',');
 
   useEffect(() => {
-    if (pay.state !== 'ok' || !pay.call || !joined) return;
-    const call = pay.call;
+    if (pay.state !== 'ok' || !pay.api || !joined) return;
+    const api = pay.api;
     const todo = joined.split(',').filter((k) => retryable(deposits.get(k)));
     if (!todo.length) return;
     const ctl = new AbortController();
@@ -185,7 +174,7 @@ export function useDeposits(keys: string[]): { deposits: Map<string, Deposit>; r
         const k = todo[i++];
         let d: Deposit;
         try {
-          const a = await readCustomer({ ...call, signal: ctl.signal }, k);
+          const a = await readCustomer({ api, signal: ctl.signal }, k);
           d = { balance: a?.balance ?? null };
         } catch (e) {
           if (ctl.signal.aborted) return;

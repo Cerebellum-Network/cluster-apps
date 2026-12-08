@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { PaymentError } from '../api/accounts';
+import { PaymentError } from '../api/payment';
 import type { AccountLimits, Balance, Transaction } from '../api/customer';
 
 import {

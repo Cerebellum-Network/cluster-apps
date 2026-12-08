@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
-import { PaymentError } from './accounts';
+import { PaymentApi, PaymentError } from './payment';
+import { plansApi } from './plans';
 import {
   assignPlan,
   clearLimits,
   explain,
   isUnauthorized,
-  listPlans,
   listTransactions,
   putLimits,
   readCustomer,
@@ -30,7 +30,7 @@ function fake(status: number, body: unknown) {
     });
     return new Response(JSON.stringify(body), { status });
   }) as unknown as typeof fetch;
-  return { seen, c: { baseUrl: 'https://pay.test', token: 'tok', fetchImpl } };
+  return { seen, c: { api: new PaymentApi('https://pay.test', 'tok', fetchImpl) } };
 }
 
 const KEY = 'AB'.repeat(32);
@@ -90,8 +90,7 @@ describe('the Payment Service for one customer', () => {
 
   it('lists the plans, and puts the account on one with an idempotency key', async () => {
     const f = fake(200, { plans: [{ id: 'pro', name: 'Pro' }] });
-    expect((await listPlans(f.c)).map((p) => p.id)).toEqual(['pro']);
-    expect(await listPlans(fake(200, { plans: null }).c)).toEqual([]);
+    expect((await plansApi(f.c.api).list()).plans.map((p) => p.id)).toEqual(['pro']);
     await assignPlan(f.c, `0x${KEY}`, 'custom-acme', 'k3');
     expect(f.seen[0].url).toBe('https://pay.test/v1/admin/plans');
     expect([f.seen[1].method, f.seen[1].url, f.seen[1].headers['Idempotency-Key'], f.seen[1].body]).toEqual([
