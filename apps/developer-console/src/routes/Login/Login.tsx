@@ -41,7 +41,7 @@ import {
 } from '~/constants';
 import { useSession } from '~/wallet/session';
 import { returnPath } from '../authGate';
-import { forgetPlan, recalledPlan, rememberPlan } from './chosenPlan';
+import { forgetPlan, forgetTry, recalledPlan, recalledTry, rememberPlan, rememberTry } from './chosenPlan';
 
 /** Where a signed-in visitor lands after "Get started" or "Try it". */
 const INFERENCE_PATH = '/inference';
@@ -234,8 +234,8 @@ const Login = observer(function Login() {
   // step on Billing (?plan=<id>), a free one lands on Inference.
   const [chosenId, setChosenId] = useState<string | null>(recalledPlan);
   const chosen = plans.data?.find((p) => p.id === chosenId) ?? null;
-  // Get started and Try it sign in, then land on Inference.
-  const [toInference, setToInference] = useState(false);
+  // Get started and Try it sign in, then land on Inference ('' = no model in particular; else that model's id).
+  const [tryTarget, setTryTarget] = useState<string | null>(recalledTry);
   const [filter, setFilter] = useState<ModelFilter>('all');
   const [query, setQuery] = useState('');
   const [showAll, setShowAll] = useState(false);
@@ -249,9 +249,17 @@ const Login = observer(function Login() {
       wasBusy.current = false;
       setChosenId(null);
       forgetPlan();
-      setToInference(false);
+      setTryTarget(null);
+      forgetTry();
     }
   }, [busy, session.state]);
+  // Signed in: the stored choices are spent (cleared here, not while rendering).
+  useEffect(() => {
+    if (session.state === 'connected') {
+      forgetPlan();
+      forgetTry();
+    }
+  }, [session.state]);
 
   if (session.state === 'connected') {
     // A plan picked before sign-in (possibly across a reload) needs the catalogue to know if it is paid.
@@ -261,27 +269,38 @@ const Login = observer(function Login() {
     // comes first; else the plan chosen here.
     const back = returnPath(location.state);
     const to =
-      back !== '/' || !(chosen || toInference)
+      back !== '/' || !(chosen || tryTarget !== null)
         ? back
         : chosen && isPaid(chosen)
           ? `/billing?plan=${encodeURIComponent(chosen.id)}`
-          : INFERENCE_PATH;
-    forgetPlan();
+          : tryTarget
+            ? `${INFERENCE_PATH}?quickstart=1&model=${encodeURIComponent(tryTarget)}`
+            : INFERENCE_PATH;
     return <Navigate to={to} replace />;
   }
 
   // Choose goes straight to the wallet sign-in (it offers create too); the plan
   // is remembered, and once signed in Billing opens its confirm step.
   const choose = (p: Plan) => {
-    setChosenId(p.id);
-    rememberPlan(p.id);
-    signIn();
+    start({ plan: p.id });
   };
 
-  const signIn = (inference = false) => {
-    setToInference(inference);
-    session.connect();
+  /**
+   * Every way in sets what happens after sign-in and drops what an earlier,
+   * abandoned attempt left: a plain sign-in never lands on a plan or model
+   * picked before.
+   */
+  const start = ({ plan, model }: { plan?: string; model?: string }, how: 'connect' | 'create' = 'connect') => {
+    setChosenId(plan ?? null);
+    if (plan) rememberPlan(plan);
+    else forgetPlan();
+    setTryTarget(model ?? null);
+    if (model !== undefined) rememberTry(model);
+    else forgetTry();
+    if (how === 'create') session.createWallet();
+    else session.connect();
   };
+  const signIn = () => start({});
 
   const sorted = plans.data ? byFee(plans.data) : [];
   const custom = customOffers(plans.custom);
@@ -357,7 +376,7 @@ const Login = observer(function Login() {
             Call AI models, store files and serve them to your users, from one account. Pay for what you use.
           </Typography>
           <Stack direction="row" gap="12px" flexWrap="wrap">
-            <LoadingButton variant="contained" size="large" loading={busy} onClick={() => signIn(true)}>
+            <LoadingButton variant="contained" size="large" loading={busy} onClick={() => start({ model: '' })}>
               Get started
             </LoadingButton>
             <Button variant="outlined" size="large" href="#plans">
@@ -370,7 +389,7 @@ const Login = observer(function Login() {
               component="button"
               type="button"
               disabled={busy}
-              onClick={() => session.createWallet()}
+              onClick={() => start({}, 'create')}
               sx={{ ...link, background: 'none', border: 0, padding: 0, font: 'inherit', cursor: 'pointer' }}
             >
               New here? Create a wallet
@@ -633,7 +652,7 @@ const Login = observer(function Login() {
               <Box sx={{ padding: '16px 24px', ...text.secondary }}>No models match.</Box>
             )}
             {shown.map((m) => (
-              <ModelRow key={m.id} m={m} busy={busy} onTry={() => signIn(true)} />
+              <ModelRow key={m.id} m={m} busy={busy} onTry={() => start({ model: m.id })} />
             ))}
             {listed.length > MODELS_COLLAPSED && (
               <Stack

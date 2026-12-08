@@ -331,7 +331,7 @@ export function includedUse(payments: PaymentLike[] | null | undefined, month: s
         p.kind === 'credit' &&
         p.reason === 'included' &&
         p.status === 'succeeded' &&
-        p.created_at.slice(0, 7) === month,
+        (p.created_at ?? '').slice(0, 7) === month,
     )
     .reduce((sum, p) => sum + p.amount_cents / 100, 0);
 }

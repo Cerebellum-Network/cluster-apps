@@ -33,7 +33,7 @@ const S3_LABEL = 'cere-cli';
  * A DDC S3 gateway credential for `cere agent list|show|push|pull|delete`,
  * which keep agent definitions in one of the wallet's buckets. Its own label
  * at the gateway (never the console's cached credential); wallet-wide; lives
- * as long as its 24-hour delegation token.
+ * as long as its 30-day delegation token.
  */
 const BucketAccess = observer(() => {
   const account = useAccount();

@@ -52,7 +52,7 @@ describe('planRows', () => {
   it('states the trial credits on a free plan', () => {
     expect(planRows(free, { signup_cents: 0, card_cents: 1000 })[0]).toEqual({
       label: 'Included use',
-      value: '$10 once',
+      value: '$10 with a card',
     });
   });
   it('states a signup credit alone once', () => {
@@ -78,8 +78,14 @@ describe('feeAmount / heroNote', () => {
       'Free has no monthly fee. You sign in with a passkey.',
     );
     expect(heroNote([free], { signup_cents: 0, card_cents: 1000 })).toBe(
-      'Free has no monthly fee. Add a card or CERE and get $10 to try; you sign in with a passkey.',
+      'Free has no monthly fee. Add a card and get $10 to try; you sign in with a passkey.',
     );
+  });
+  it('follows the Free plan card when both a signup and a card trial are given', () => {
+    const trials = { signup_cents: 500, card_cents: 2000, full_cents: 2200 };
+    expect(heroNote([free], trials)).toContain('$5 to start, $22 with a card');
+    expect(planRows(free, trials)[0].value).toBe('$5 to start, $22 with a card');
+    expect(heroNote([free], { signup_cents: 500, card_cents: 0 })).toContain('Get $5 to try');
   });
 });
 

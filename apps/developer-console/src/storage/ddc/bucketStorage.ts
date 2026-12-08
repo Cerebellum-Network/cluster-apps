@@ -190,8 +190,8 @@ export function createBucketStorage(getSigner: () => CefSigner, canSign: () => b
       );
     },
 
-    readObject(bucketName, key): Promise<Blob> {
-      return withCreds((c) => gateway.getObject(c, bucketName, key));
+    readObject(bucketName, key, interactive = false): Promise<Blob> {
+      return withCreds((c) => gateway.getObject(c, bucketName, key), interactive);
     },
 
     setBucketAcl(bucketName, acl): Promise<void> {

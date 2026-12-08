@@ -114,6 +114,8 @@ export class AccountStore implements Account {
     this.storage
       .isGatewayAuthorized()
       .then((ok) => {
+        // The wallet may have signed out or switched while this was asking.
+        if (this.session?.account !== acc) return;
         rememberGatewayAuthorized(acc, ok);
         runInAction(() => (this._gatewayAuthorized = ok));
       })
@@ -208,6 +210,9 @@ export class AccountStore implements Account {
       });
       return;
     }
+    const acc = this.session.account;
+    // A sign-out or account switch while a read is in flight: its answer is for the old account.
+    const stale = () => this.session?.account !== acc;
     runInAction(() => {
       this._bucketsLoading = true;
     });
@@ -219,22 +224,26 @@ export class AccountStore implements Account {
           try {
             isPublic = (await this.storage.getBucketAcl(name)) === 'public-read';
           } catch (e) {
-            Reporting.error(e); // an ACL read failure defaults to private, not a broken list
+            // A lapsed credential is not "private": the whole read waits for Continue (below).
+            if (isSigningNeeded(e)) throw e;
+            Reporting.error(e); // another ACL read failure defaults to private, not a broken list
           }
           return { name, isPublic } satisfies Bucket;
         }),
       );
-      writeCachedBuckets(this.session.account, buckets);
+      if (stale()) return;
+      writeCachedBuckets(acc, buckets);
       runInAction(() => {
         this._buckets = buckets;
         this._bucketsError = null;
         this._storageNeedsSigning = false;
       });
     } catch (e) {
+      if (stale()) return;
       if (isSigningNeeded(e)) {
         // The credential lapsed and the wallet can't sign without a prompt: show
         // the list as last read here, and let the page offer Continue.
-        const cached = this.session?.account ? readCachedBuckets(this.session.account) : null;
+        const cached = readCachedBuckets(acc);
         runInAction(() => {
           this._storageNeedsSigning = true;
           this._buckets = this._buckets ?? cached ?? [];
@@ -250,9 +259,11 @@ export class AccountStore implements Account {
         this._bucketsError = e instanceof Error ? e.message : String(e);
       });
     } finally {
-      runInAction(() => {
-        this._bucketsLoading = false;
-      });
+      if (!stale()) {
+        runInAction(() => {
+          this._bucketsLoading = false;
+        });
+      }
     }
   }
 
@@ -322,7 +333,7 @@ export class AccountStore implements Account {
   /**
    * Revoke the storage gateway's authorization: remove its on-chain proxy AND
    * delete the gateway credential (removeProxy alone leaves the credential working
-   * -- data ops for up to 24h, index ops indefinitely). After this the gateway can
+   * -- data ops for up to 30 days, index ops indefinitely). After this the gateway can
    * no longer act for the wallet; the next create re-authorizes.
    */
   async revokeGateway() {

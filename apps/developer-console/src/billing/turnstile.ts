@@ -33,34 +33,63 @@ function loadScript(): Promise<TurnstileApi> {
   return loading;
 }
 
+/** How long the challenge may take before the call goes on without a token. */
+export const TURNSTILE_TIMEOUT_MS = 20_000;
+
 /**
  * A fresh Turnstile token, or null when no site key is set or the challenge
- * could not be completed (the service then decides whether to accept the call).
+ * could not be completed in time (the service then decides whether to accept
+ * the call). The widget's box is always removed, whatever the outcome.
  */
-export async function turnstileToken(siteKey: string | undefined): Promise<string | null> {
+export async function turnstileToken(
+  siteKey: string | undefined,
+  timeoutMs = TURNSTILE_TIMEOUT_MS,
+): Promise<string | null> {
   if (!siteKey) return null;
   try {
     const turnstile = await loadScript();
     return await new Promise<string>((resolve, reject) => {
       const box = document.createElement('div');
       document.body.appendChild(box);
-      const done = (id: string | undefined) => {
-        if (id) turnstile.remove(id);
+      // Declared before render: Turnstile may call back before render returns.
+      let id: string | undefined;
+      let finished = false;
+      const finish = (settle: () => void) => {
+        if (finished) return;
+        finished = true;
+        clearTimeout(timer);
+        if (id) {
+          try {
+            turnstile.remove(id);
+          } catch {
+            // already gone
+          }
+        }
         box.remove();
+        settle();
       };
-      const id: string = turnstile.render(box, {
-        sitekey: siteKey,
-        size: 'invisible',
-        callback: (token: string) => {
-          done(id);
-          resolve(token);
-        },
-        'error-callback': () => {
-          done(id);
-          reject(new Error('Turnstile challenge failed'));
-        },
-      });
-      turnstile.execute(id);
+      const fail = (why: string) => () => finish(() => reject(new Error(why)));
+      const timer = setTimeout(fail('Turnstile timed out'), timeoutMs);
+      try {
+        id = turnstile.render(box, {
+          sitekey: siteKey,
+          size: 'invisible',
+          // Run on `execute`, below: the default runs inside `render`, and a second run would error.
+          execution: 'execute',
+          callback: (token: string) => finish(() => resolve(token)),
+          'error-callback': fail('Turnstile challenge failed'),
+          'timeout-callback': fail('Turnstile challenge timed out'),
+          'expired-callback': fail('Turnstile token expired'),
+        });
+        if (finished) {
+          // A callback fired inside render, before the id was known.
+          turnstile.remove(id);
+        } else {
+          turnstile.execute(id);
+        }
+      } catch (e) {
+        finish(() => reject(e));
+      }
     });
   } catch {
     return null;

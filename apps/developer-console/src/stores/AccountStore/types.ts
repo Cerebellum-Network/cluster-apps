@@ -76,7 +76,7 @@ export interface Account {
   /**
    * Register a separate DDC S3 gateway credential (its own label) to hand to
    * another client, e.g. the `cere` CLI for agent definitions. Wallet-wide,
-   * lives as long as its 24h delegation token. Shown once by the caller.
+   * lives as long as its 30-day delegation token. Shown once by the caller.
    */
   createS3Credential(label: string): Promise<GatewayCredentials>;
   /** Revoke the storage gateway's on-chain proxy authorization for this wallet. */

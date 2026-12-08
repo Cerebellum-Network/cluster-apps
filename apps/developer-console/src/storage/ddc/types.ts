@@ -72,8 +72,11 @@ export interface BucketStorage {
   /** Create the bucket at the gateway (mints on-chain + the gateway row). Idempotent. */
   createBucket(bucketName: string): Promise<void>;
   uploadObject(input: UploadInput): Promise<void>;
-  /** Download object bytes (private objects require the wallet's gateway credential). */
-  readObject(bucketName: string, key: string): Promise<Blob>;
+  /**
+   * Download object bytes (private objects require the wallet's gateway credential).
+   * `interactive`: from a click, so a lapsed credential is registered (the wallet may prompt) instead of failing.
+   */
+  readObject(bucketName: string, key: string, interactive?: boolean): Promise<Blob>;
   setBucketAcl(bucketName: string, acl: Acl): Promise<void>;
   /** Read a bucket's ACL (public/private) from the gateway. */
   getBucketAcl(bucketName: string): Promise<Acl>;

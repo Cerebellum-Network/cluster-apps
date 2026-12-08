@@ -26,7 +26,20 @@ vi.mock('~/billing/useBilling', () => {
   };
 });
 vi.mock('~/inference/useInference', () => ({
-  useModels: () => ({ cards: [], loading: false, error: null }),
+  useModels: () => ({
+    cards: [
+      {
+        id: 'm-7',
+        name: 'Gemma',
+        task: 'chat',
+        capacity: { status: 'available' },
+        hosting: { external: false, label: '' },
+        pricePerMillion: null,
+      },
+    ],
+    loading: false,
+    error: null,
+  }),
 }));
 // A real hook inside, as the real one has: a render that skips it is React error #300.
 vi.mock('~/cluster/useClusterStats', async () => {
@@ -115,6 +128,52 @@ describe('Choose a plan, signed out', () => {
     // A later plain sign-in does not land on the plan picked before.
     await render('connected');
     expect(where()).not.toContain('plan=pro');
+  });
+});
+
+describe('Try it and Get started', () => {
+  it('opens the call for that model once signed in, and survives a reload mid sign-in', async () => {
+    await render('idle');
+    await act(async () => button('Try it').click());
+    expect(connect).toHaveBeenCalledTimes(1);
+    expect(sessionStorage.getItem('console.tryTarget')).toBe('m-7');
+    // The page reloads during sign-in: a fresh mount, signed in.
+    act(() => root.unmount());
+    root = createRoot(host);
+    await render('connected');
+    expect(where()).toBe('/inference?quickstart=1&model=m-7');
+    expect(sessionStorage.getItem('console.tryTarget')).toBeNull();
+  });
+
+  it('Get started lands on Inference with no model', async () => {
+    await render('idle');
+    await act(async () => button('Get started').click());
+    await render('connected');
+    expect(where()).toBe('/inference');
+  });
+});
+
+describe('A plain sign-in after an abandoned attempt', () => {
+  it('Sign in drops a stale chosen plan and model', async () => {
+    sessionStorage.setItem('console.chosenPlan', 'pro');
+    sessionStorage.setItem('console.tryTarget', 'm-7');
+    await render('idle');
+    await act(async () => button('Sign in').click());
+    expect(connect).toHaveBeenCalledTimes(1);
+    expect(sessionStorage.getItem('console.chosenPlan')).toBeNull();
+    expect(sessionStorage.getItem('console.tryTarget')).toBeNull();
+    await render('connected');
+    expect(where()).toBe('/');
+  });
+
+  it('Create a wallet drops a stale chosen plan too', async () => {
+    sessionStorage.setItem('console.chosenPlan', 'pro');
+    await render('idle');
+    await act(async () => button('New here? Create a wallet').click());
+    expect(createWallet).toHaveBeenCalledTimes(1);
+    expect(sessionStorage.getItem('console.chosenPlan')).toBeNull();
+    await render('connected');
+    expect(where()).toBe('/');
   });
 });
 

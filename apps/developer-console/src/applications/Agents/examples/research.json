@@ -11,17 +11,24 @@
     "model": "glm-5.3",
     "credential": "ddc-inference"
   },
-  "tools": ["Read", "Grep", "Glob", "WebFetch"],
+  "tools": [
+    "Read",
+    "Grep",
+    "Glob",
+    "WebFetch"
+  ],
   "policy": "read-only",
   "deny": [],
   "max_turns": 20,
-  "resources": { "cpu": 0.5, "memory": 512, "cpu_limit": 2, "memory_limit": 2048 },
+  "resources": {"cpu": 0.5, "memory": 512, "cpu_limit": 2, "memory_limit": 2048},
   "timeout_s": 600,
   "egress": {
     "allow": [
       {
         "host": "gvisor.dev",
-        "methods": ["GET"]
+        "methods": [
+          "GET"
+        ]
       }
     ]
   },

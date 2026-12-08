@@ -244,7 +244,7 @@ export interface GatewayClient {
   }): Promise<{ nativeTransferred: boolean }>;
   /**
    * Revoke this wallet's gateway credentials (so they stop working at once, not in
-   * up to 24h). Signed DELETE (`/auth/credentials`) over `body`
+   * up to 30 days). Signed DELETE (`/auth/credentials`) over `body`
    * (`{"access_key_id":"<key>"}` for a specific credential, or empty for the
    * legacy row). The signature must cover these exact `body` bytes.
    */

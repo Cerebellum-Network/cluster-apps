@@ -146,7 +146,7 @@ export async function ensureWalletFundedForProxy(getSigner: () => CefSigner, gat
 
 /**
  * Revoke a specific gateway credential (DELETE /auth/credentials), so it stops
- * working at once rather than lapsing in up to 24h. Signed by the wallet ('data'
+ * working at once rather than lapsing in up to 30 days. Signed by the wallet ('data'
  * intent: a plain message signature, no consent screen); the signature covers the
  * exact `{"access_key_id":...}` body bytes, which the gateway binds to the wallet.
  */

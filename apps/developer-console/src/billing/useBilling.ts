@@ -12,7 +12,6 @@ import {
   paymentApi,
   normalizeAccount,
   accountLoadError,
-  ApiError,
   type Account,
   type Payment,
   type PaymentApi,
@@ -23,7 +22,7 @@ import {
 import type { CustomPlan, Plan, Trials } from './plans';
 import { billingConfig } from './billingConfig';
 import { turnstileToken } from './turnstile';
-import { shouldRegister } from './register';
+import { registrationRefusal, shouldRegister } from './register';
 import { resourceState } from './resourceState';
 
 export interface Loadable<T> {
@@ -249,9 +248,9 @@ export function useEnsureRegistered(
         },
         (e: unknown) => {
           registeredFor.current = null; // deps unchanged → no re-run now; a later reload retries
-          // The cluster takes no new accounts (its default plan is at its cap):
-          // say so, instead of a top-up failing later with not_registered.
-          if (e instanceof ApiError && e.code === 'sold_out') setRefused(SIGNUPS_CLOSED);
+          // Say why (no new accounts, or the browser check failed), instead of a top-up failing later with not_registered.
+          const why = registrationRefusal(e, SIGNUPS_CLOSED);
+          if (why) setRefused(why);
         },
       );
   }, [pubkey, settled, error, data, reload, api, email, onRegistered]);

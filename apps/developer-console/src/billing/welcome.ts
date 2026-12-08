@@ -32,7 +32,7 @@ export const planTagline = (p: Pick<Plan, 'fee_cents'>): string =>
 
 /**
  * The plan card's rows (Included use, Inference, Storage, Delivery), only the
- * ones the plan sets. Sandboxes have no limit in the catalogue yet, so no row.
+ * ones the plan sets (Sandboxes only when it sets both vCPU and GiB).
  * A visitor has no card, so a free plan shows the credits to try.
  */
 export function planRows(p: Plan, trials: Trials | null, hasCard = false): PlanRow[] {
@@ -43,8 +43,10 @@ export function planRows(p: Plan, trials: Trials | null, hasCard = false): PlanR
     if (signup > 0 && card > 0) {
       const full = trials.full_cents ?? signup + card;
       rows.push({ label: 'Included use', value: `${feeAmount(signup)} to start, ${feeAmount(full)} with a card` });
-    } else if (signup > 0 || card > 0) {
-      rows.push({ label: 'Included use', value: `${feeAmount(Math.max(signup, card))} once` });
+    } else if (card > 0) {
+      rows.push({ label: 'Included use', value: `${feeAmount(card)} with a card` });
+    } else if (signup > 0) {
+      rows.push({ label: 'Included use', value: `${feeAmount(signup)} once` });
     }
   }
   const a = atOnce(p);
@@ -66,16 +68,26 @@ export function planRows(p: Plan, trials: Trials | null, hasCard = false): PlanR
   return rows;
 }
 
-/** The sentence under the hero buttons, from the free plan and the trial the cluster gives. */
+/**
+ * The sentence under the hero buttons, from the free plan and the trial the
+ * cluster gives: the same amounts as the Free plan card (planRows), and only
+ * what the service grants (the card trial needs a card; no CERE route).
+ */
 export function heroNote(plans: Plan[] | null, trials: Trials | null): string {
   const out: string[] = [];
   if (plans?.some((p) => !isPaid(p))) out.push('Free has no monthly fee.');
-  const credit = trials && trials.card_cents > 0 ? trials.card_cents : 0;
-  out.push(
-    credit > 0
-      ? `Add a card or CERE and get ${feeAmount(credit)} to try; you sign in with a passkey.`
-      : 'You sign in with a passkey.',
-  );
+  const signup = trials && trials.signup_cents > 0 ? trials.signup_cents : 0;
+  const card = trials && trials.card_cents > 0 ? trials.card_cents : 0;
+  if (signup > 0 && card > 0) {
+    const full = trials?.full_cents ?? signup + card;
+    out.push(`Get ${feeAmount(signup)} to start, ${feeAmount(full)} with a card; you sign in with a passkey.`);
+  } else if (card > 0) {
+    out.push(`Add a card and get ${feeAmount(card)} to try; you sign in with a passkey.`);
+  } else if (signup > 0) {
+    out.push(`Get ${feeAmount(signup)} to try; you sign in with a passkey.`);
+  } else {
+    out.push('You sign in with a passkey.');
+  }
   return out.join(' ');
 }
 
