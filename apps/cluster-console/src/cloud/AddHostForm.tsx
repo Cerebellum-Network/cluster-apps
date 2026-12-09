@@ -4,7 +4,7 @@ import { Button, Radio, TextField, ToggleButton, ToggleButtonGroup } from '@mui/
 
 import type { ConsoleApi } from '~/api/client';
 import { startHost, type CloudConfig } from '~/api/cloud';
-import { color, text } from '~/components/ui';
+import { color, Pill, text } from '~/components/ui';
 import { ErrorNote } from '~/modelControl/ConfirmDialog';
 
 import {
@@ -14,9 +14,16 @@ import {
   defaultOffer,
   initialTtl,
   money,
+  isRentable,
+  gpuLine,
+  knownPrice,
+  showSpotTag,
   offersUnavailable,
+  startWords,
   ttlLabel,
   ttlOptions,
+  unavailableWords,
+  weightsNote,
 } from './hosts';
 
 const refKey = (m: { bucket: string; name: string; version: string }) => `${m.bucket}/${m.name}/${m.version}`;
@@ -98,10 +105,8 @@ export function AddHostForm({
           </>
         )}
 
-        {accountLine(provider, offer?.price_per_hour ?? null) && (
-          <Typography sx={{ ...text.caption, marginTop: 1 }}>
-            {accountLine(provider, offer?.price_per_hour ?? null)}
-          </Typography>
+        {accountLine(provider, knownPrice(offer)) && (
+          <Typography sx={{ ...text.caption, marginTop: 1 }}>{accountLine(provider, knownPrice(offer))}</Typography>
         )}
 
         {offersUnavailable(provider) && (
@@ -116,7 +121,8 @@ export function AddHostForm({
         >
           {(provider?.offers ?? []).map((o) => {
             const on = o.id === offerId;
-            const gone = o.available === false;
+            const gone = !isRentable(o);
+            const start = startWords(o.weights);
             return (
               <Box
                 key={o.id}
@@ -140,21 +146,34 @@ export function AddHostForm({
                   disabled={gone}
                   onChange={() => setOfferId(o.id)}
                   value={o.id}
-                  inputProps={{ 'aria-label': `${o.label}, ${money(o.price_per_hour)} per hour` }}
+                  inputProps={{
+                    'aria-label': knownPrice(o) ? `${o.label}, ${money(o.price_per_hour)} per hour` : o.label,
+                  }}
                   sx={{ padding: '2px 6px' }}
                 />
                 <Box minWidth={0} sx={{ flex: 1 }}>
                   <Stack direction="row" justifyContent="space-between" gap={1}>
                     <Typography sx={{ fontSize: 13, fontWeight: 600 }}>{o.label}</Typography>
                     <Typography sx={{ fontSize: 13, fontWeight: 600, whiteSpace: 'nowrap' }}>
-                      {money(o.price_per_hour)}/h
+                      {knownPrice(o) ? `${money(o.price_per_hour)}/h` : '—'}
                     </Typography>
                   </Stack>
+                  {gpuLine(o) && <Typography sx={text.caption}>{gpuLine(o)}</Typography>}
                   <Typography sx={text.caption}>
-                    {o.gpu_count} × {o.gpu} · {o.vram_gb} GB VRAM each
+                    {[o.region, showSpotTag(o) ? 'spot' : ''].filter(Boolean).join(' · ')}
                   </Typography>
-                  <Typography sx={text.caption}>{o.region}</Typography>
-                  {gone && <Typography sx={{ ...text.caption, color: color.danger }}>No capacity right now</Typography>}
+                  {gone ? (
+                    <Typography sx={{ ...text.caption, color: color.danger }}>{unavailableWords(o)}</Typography>
+                  ) : (
+                    start && (
+                      <Box sx={{ marginTop: 0.5 }}>
+                        <Pill tone={o.weights?.start === 'warm' ? 'success' : 'neutral'}>{start}</Pill>
+                      </Box>
+                    )
+                  )}
+                  {!gone && weightsNote(o.weights) && (
+                    <Typography sx={text.caption}>{weightsNote(o.weights)}</Typography>
+                  )}
                 </Box>
               </Box>
             );
@@ -211,13 +230,13 @@ export function AddHostForm({
         sx={{ marginTop: 2.5, paddingTop: 1.5, borderTop: `1px solid ${color.border}` }}
       >
         <Typography sx={{ ...text.secondary, flex: 1 }}>
-          {offer ? (
+          {!offer ? (
+            'Choose a machine.'
+          ) : knownPrice(offer) ? (
             <>
               <b>≈ {money(estimateCost(offer.price_per_hour, ttl))}</b> for {ttl / 60} h
             </>
-          ) : (
-            'Choose a machine.'
-          )}
+          ) : null}
         </Typography>
         <Button variant="outlined" color="secondary" onClick={onCancel} disabled={busy}>
           Cancel

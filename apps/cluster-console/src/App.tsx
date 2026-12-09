@@ -15,6 +15,7 @@ import { Login } from '~/pages/Login';
 import { ModelSettings } from '~/pages/ModelSettings';
 import { ProviderAdd } from '~/pages/ProviderAdd';
 import { ProviderNodes } from '~/pages/ProviderNodes';
+import { ProviderVolumes } from '~/pages/ProviderVolumes';
 import { Nodes } from '~/pages/Nodes';
 import { Overview } from '~/pages/Overview';
 import { Plans } from '~/pages/Plans';
@@ -85,6 +86,7 @@ const router = createBrowserRouter([
               { index: true, element: <Navigate to="nodes" replace /> },
               { path: 'nodes', element: <ProviderNodes /> },
               { path: 'add', element: <ProviderAdd /> },
+              { path: 'volumes', element: <ProviderVolumes /> },
             ],
           },
           {
