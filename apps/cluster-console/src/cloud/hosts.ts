@@ -124,7 +124,18 @@ const isLive = (h: Pick<CloudHost, 'status'>) =>
   h.status === 'provisioning' || h.status === 'booting' || h.status === 'running';
 
 /** "$14.23/h": the host's rate, the chip under its name. */
-export const rateChip = (h: Pick<CloudHost, 'price_per_hour'>) => `${money(h.price_per_hour)}/h`;
+export const rateChip = (h: Pick<CloudHost, 'price_per_hour'>) =>
+  h.price_per_hour > 0 ? `${money(h.price_per_hour)}/h` : '—';
+
+/** "4 × H200 · 1128 GB VRAM": the GPU line of an offer card. Zero count or zero VRAM is unknown and left out; null when nothing is known. */
+export function gpuLine(o: Pick<CloudOffer, 'gpu' | 'gpu_count' | 'vram_gb'>): string | null {
+  const gpus = o.gpu_count > 0 ? [o.gpu_count, o.gpu].filter(Boolean).join(' × ') : '';
+  const vram = o.vram_gb > 0 ? `${o.vram_gb} GB VRAM` : '';
+  return [gpus, vram].filter(Boolean).join(' · ') || null;
+}
+
+/** Whether to tag the offer "spot": it is spot and its label does not already say so. */
+export const showSpotTag = (o: Pick<CloudOffer, 'spot' | 'label'>): boolean => !!o.spot && !/\bspot\b/i.test(o.label);
 
 /** The chip under a host's status: time to auto-stop and cost while it runs, what it cost once stopped. */
 export function statusChip(
@@ -345,5 +356,5 @@ export function gbWords(gb: number): string {
 
 /** "120 of 500 GB used" when the cloud says how much is used, else "500 GB". */
 export function sizeWords(v: Pick<CloudVolume, 'size_gb' | 'used_gb'>): string {
-  return v.used_gb === undefined ? gbWords(v.size_gb) : `${v.used_gb} of ${gbWords(v.size_gb)} used`;
+  return v.used_gb === undefined ? gbWords(v.size_gb) : `${gbWords(v.used_gb)} of ${gbWords(v.size_gb)} used`;
 }

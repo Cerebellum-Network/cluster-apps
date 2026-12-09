@@ -61,7 +61,21 @@ describe('AddHostForm offers', () => {
     expect(out).not.toContain('$0.00');
     expect(out).not.toContain('≈');
     expect(out).not.toMatch(/\/h</);
-    expect(out).not.toContain('spot');
+  });
+
+  it('tags spot once: not when the label says it, yes when it does not', () => {
+    expect(html([offer({ label: 'H200 spot', spot: true })])).not.toMatch(/ · spot/);
+    expect(html([offer({ label: 'H200', spot: true })])).toMatch(/ · spot/);
+    expect(html([offer({ label: 'H200', spot: false })])).not.toContain('spot');
+  });
+
+  it('leaves unknown GPU count and VRAM off the card, and VRAM is not "each"', () => {
+    const out = html([offer({ label: 'Stub', gpu_count: 0, vram_gb: 0, gpu: '' })]);
+    expect(out).not.toContain('VRAM');
+    expect(out).not.toContain('0 ×');
+    expect(html([offer({ label: 'Big', gpu_count: 8, gpu: 'H200', vram_gb: 1128 })])).toContain(
+      '8 × H200 · 1128 GB VRAM<',
+    );
   });
 
   it('prices an offer with a known price, estimate included', () => {

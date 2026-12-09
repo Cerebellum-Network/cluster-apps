@@ -49,7 +49,7 @@ function CreateDialog({
   const [size, setSize] = useState('500');
   const [region, setRegion] = useState('');
   const change = useChange(onDone);
-  const ok = !!provider && name.trim() !== '' && region.trim() !== '' && positive(size);
+  const ok = !!provider && name.trim() !== '' && positive(size);
   return (
     <ConfirmDialog
       open
@@ -97,7 +97,7 @@ function CreateDialog({
           label="Region"
           value={region}
           onChange={(e) => setRegion(e.target.value)}
-          helperText="Machines must run in the same region to use it."
+          helperText="Machines must run in the same region to use it. Leave empty if the cloud has one region."
         />
       </Stack>
     </ConfirmDialog>
@@ -168,9 +168,7 @@ function DeleteDialog({
       onCancel={onClose}
       onConfirm={() => change.run(() => deleteVolume(api, volume))}
     >
-      <Typography sx={text.secondary}>
-        The volume and the models on it are deleted. The next machine downloads its models again.
-      </Typography>
+      <Typography sx={text.secondary}>The volume and the models on it are deleted. Nothing uses it now.</Typography>
     </ConfirmDialog>
   );
 }
@@ -194,21 +192,23 @@ export function VolumesTable({
       render: (v) => (
         <>
           <Typography sx={{ fontSize: 13, fontWeight: 600 }}>{v.name}</Typography>
-          <Typography sx={text.caption}>
-            {nameOf(v.provider)} · {v.region}
-          </Typography>
+          <Typography sx={text.caption}>{[nameOf(v.provider), v.region].filter(Boolean).join(' · ')}</Typography>
         </>
       ),
     },
     { label: 'Size', render: (v) => sizeWords(v) },
     {
       label: 'Used by',
-      render: (v) =>
-        v.attached_host ? (
-          <Pill tone="primary">{v.attached_host.label}</Pill>
-        ) : (
-          <Typography sx={text.caption}>Not attached</Typography>
-        ),
+      render: (v) => (
+        <>
+          {v.attached_host ? (
+            <Pill tone="primary">{v.attached_host.label}</Pill>
+          ) : (
+            <Typography sx={text.caption}>Not attached</Typography>
+          )}
+          {v.configured && <Pill tone="neutral">Used by offers</Pill>}
+        </>
+      ),
     },
     {
       label: 'Models on it',
@@ -262,6 +262,7 @@ export function VolumesPanel({ api, onUnauthorized }: { api: ConsoleApi; onUnaut
   if (!volumes.data) {
     return <ErrorNote error={describeCloudError(volumes.error)} />;
   }
+  const refreshError = volumes.error ? describeCloudError(volumes.error) : null;
   const { providers, errors } = volumes.data;
   const creatable = providers.filter((p) => p.supported);
   const nameOf = (id: string) => providers.find((p) => p.id === id)?.name ?? id;
@@ -282,6 +283,7 @@ export function VolumesPanel({ api, onUnauthorized }: { api: ConsoleApi; onUnaut
           </Button>
         )}
       </Stack>
+      {refreshError && <ErrorNote error={refreshError} />}
       {Object.entries(errors ?? {}).map(([id, why]) => (
         <Typography key={id} sx={{ ...text.secondary, color: color.danger, marginBottom: 1 }}>
           Couldn’t read volumes from {nameOf(id)}: {why}

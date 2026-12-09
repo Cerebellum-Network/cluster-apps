@@ -42,7 +42,7 @@ describe('VolumesTable', () => {
         models: [{ bucket: '1', name: 'gemma4', version: 'v1' }],
       }),
     );
-    expect(full).toContain('120 of 500 GB used');
+    expect(full).toContain('120 GB of 500 GB used');
     expect(full).toContain('$40.00/mo');
     expect(full).toContain('H100 host');
     expect(full).toContain('gemma4');
@@ -56,5 +56,15 @@ describe('VolumesTable', () => {
     const none = html(volume({ actions: undefined }));
     expect(none).not.toContain('Grow');
     expect(none).not.toContain('Delete');
+  });
+});
+
+describe('VolumesTable details', () => {
+  it('shows no dangling separator without a region, and marks configured volumes', () => {
+    const out = html(volume({ region: '', configured: true, actions: ['grow'] }));
+    expect(out).toContain('Cloud P<');
+    expect(out).not.toContain('·');
+    expect(out).toContain('Used by offers');
+    expect(html(volume())).not.toContain('Used by offers');
   });
 });

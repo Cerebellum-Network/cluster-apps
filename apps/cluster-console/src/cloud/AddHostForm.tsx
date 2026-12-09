@@ -15,7 +15,9 @@ import {
   initialTtl,
   money,
   isRentable,
+  gpuLine,
   knownPrice,
+  showSpotTag,
   offersUnavailable,
   startWords,
   ttlLabel,
@@ -156,10 +158,10 @@ export function AddHostForm({
                       {knownPrice(o) ? `${money(o.price_per_hour)}/h` : '—'}
                     </Typography>
                   </Stack>
+                  {gpuLine(o) && <Typography sx={text.caption}>{gpuLine(o)}</Typography>}
                   <Typography sx={text.caption}>
-                    {o.gpu_count} × {o.gpu} · {o.vram_gb} GB VRAM each
+                    {[o.region, showSpotTag(o) ? 'spot' : ''].filter(Boolean).join(' · ')}
                   </Typography>
-                  <Typography sx={text.caption}>{o.region}</Typography>
                   {gone ? (
                     <Typography sx={{ ...text.caption, color: color.danger }}>{unavailableWords(o)}</Typography>
                   ) : (
