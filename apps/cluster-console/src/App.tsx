@@ -14,6 +14,7 @@ import { Inference } from '~/pages/Inference';
 import { Login } from '~/pages/Login';
 import { ModelSettings } from '~/pages/ModelSettings';
 import { ProviderAdd } from '~/pages/ProviderAdd';
+import { ProviderJoin } from '~/pages/ProviderJoin';
 import { ProviderNodes } from '~/pages/ProviderNodes';
 import { Nodes } from '~/pages/Nodes';
 import { Overview } from '~/pages/Overview';
@@ -85,6 +86,8 @@ const router = createBrowserRouter([
               { index: true, element: <Navigate to="nodes" replace /> },
               { path: 'nodes', element: <ProviderNodes /> },
               { path: 'add', element: <ProviderAdd /> },
+              // T30 join test page, reached by an invite link; not in the menu.
+              { path: 'join', element: <ProviderJoin /> },
             ],
           },
           {

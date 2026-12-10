@@ -1,0 +1,128 @@
+import { ApiError, type ConsoleApi } from './client';
+
+/**
+ * A provider's way into the cluster (T30), as the console backend serves it:
+ * invite → join code → machine report → checks from outside → allowlist (the
+ * cluster puts down the deposit and fees) → signature 1 `create_node` →
+ * signature 2 `join_cluster`. The backend never signs for the provider: both
+ * signatures are the wallet's.
+ */
+
+/** open, claimed, machine_registered, revoked, expired. */
+export type InviteStatus = 'open' | 'claimed' | 'machine_registered' | 'revoked' | 'expired';
+/** The node on the chain (P8): none, taken (another account's), created, staked, joined, leaving, left. */
+export type JoinStageName = 'none' | 'taken' | 'created' | 'staked' | 'joined' | 'leaving' | 'left';
+
+export interface JoinCodeState {
+  status: string;
+  issued_at: string;
+  expires_at: string;
+  redeemed_at: string | null;
+  node_key: string | null;
+}
+
+export interface MachineReport {
+  v: number;
+  cluster: string;
+  node_key: string;
+  sent_at: string;
+  stage: string;
+  mode: string;
+  installer: string;
+  node_version?: string;
+  host?: string;
+  ports?: Record<string, number>;
+  hardware?: { cpus: number; memory_mb: number; disk_free_gb: number; gpus?: string[] };
+  problems?: string[];
+}
+
+export interface Machine {
+  node_key: string;
+  registered_at: string;
+  last_report_at: string;
+  skew_ms: number;
+  reports: number;
+  stage: string;
+  report: MachineReport;
+  online: boolean;
+}
+
+export interface CheckResult {
+  name: string;
+  status: string;
+  detail: string;
+  ms: number;
+}
+
+export interface ChecksRun {
+  checked_at: string;
+  node_key: string;
+  host: string;
+  address: string;
+  passed: boolean;
+  results: CheckResult[];
+}
+
+/** requested (waiting for the chain checks and the add), added (waiting for join_cluster), removed. */
+export interface Allowlist {
+  node_key: string;
+  state: 'requested' | 'added' | 'removed';
+  reason: string | null;
+  requests: number;
+  requested_at: string;
+  added_at: string | null;
+  added_in: string | null;
+  removed_at: string | null;
+  removed_in: string | null;
+  note: string;
+  /** After a revoke: the cluster taking its deposit back. */
+  reclaim_note?: string;
+  reclaimed_at?: string;
+  /** When an added key comes off the list if the node has not joined. */
+  join_by: string | null;
+}
+
+export interface JoinStage {
+  stage: JoinStageName;
+  since: number;
+  read_in: number;
+  /** The account that holds the node's deposit: the cluster's, when it put it down. */
+  stash: string | null;
+  updated_at: string;
+}
+
+export interface ProviderInvite {
+  id: string;
+  status: InviteStatus;
+  expires_at: string;
+  claimed_at: string | null;
+  revoked_at: string | null;
+  join_code: JoinCodeState | null;
+  cluster: { id: string; name: string };
+  allowlist?: Allowlist;
+  machine?: Machine;
+  checks?: ChecksRun;
+  join: JoinStage | null;
+}
+
+export interface IssuedCode {
+  code: string;
+  invite_id: string;
+  expires_at: string;
+}
+
+export const joinApi = (api: ConsoleApi) => ({
+  claim: (token: string) => api.post<ProviderInvite>('/invites/claim', { token }),
+  /** The invite the wallet holds, else the one it held last (revoked); null when it never held one. */
+  mine: async (signal?: AbortSignal): Promise<ProviderInvite | null> => {
+    try {
+      return await api.get<ProviderInvite>('/invites/mine', undefined, signal);
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 404) return null;
+      throw e;
+    }
+  },
+  issueCode: () => api.post<IssuedCode>('/join-codes', {}),
+  runChecks: () => api.post<ChecksRun>('/machines/checks', {}),
+  askToJoin: () => api.post<Allowlist>('/join/allowlist', {}),
+});
