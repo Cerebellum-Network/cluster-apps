@@ -15,15 +15,23 @@ export interface Step {
 /** The node is registered on the chain as the wallet's (signature 1 went through). */
 const REGISTERED: JoinStageName[] = ['created', 'staked', 'joined', 'leaving', 'left'];
 
+/** The node is in the cluster, or was and is leaving or left it. */
+const MEMBER: JoinStageName[] = ['joined', 'leaving', 'left'];
+
+/** The cluster's manager adds the node (add_node): the provider signs once. */
+export const managerAdds = (inv: ProviderInvite | null) => (inv?.joins_by ?? inv?.allowlist?.joins_by) === 'add_node';
+
 /**
  * Each step of the join, from what the backend says of the wallet's invite.
  * One step is `now` (the provider's move) or `waiting` (the machine's or the
  * cluster's); those before it are done. A revoked or expired invite ends
- * every step not done.
+ * every step not done. With add_node there is no signature 2: the cluster's
+ * step ends with the node in.
  */
 export function joinSteps(inv: ProviderInvite | null): Step[] {
   const stage = inv?.join?.stage ?? 'none';
   const al = inv?.allowlist;
+  const adds = managerAdds(inv);
   const done: Record<StepId, boolean> = {
     invite: !!inv,
     code: !!inv?.join_code,
@@ -32,8 +40,10 @@ export function joinSteps(inv: ProviderInvite | null): Step[] {
     // A key taken off the list before the node joined (its reason says why) is asked for again.
     ask: !!al && (al.state !== 'removed' || stage === 'joined' || stage === 'leaving' || stage === 'left'),
     sign1: REGISTERED.includes(stage),
-    deposit: (al?.state === 'added' || stage === 'joined') && REGISTERED.includes(stage) && stage !== 'created',
-    sign2: stage === 'joined' || stage === 'leaving' || stage === 'left',
+    deposit: adds
+      ? MEMBER.includes(stage)
+      : (al?.state === 'added' || stage === 'joined') && REGISTERED.includes(stage) && stage !== 'created',
+    sign2: MEMBER.includes(stage),
   };
   const steps: Omit<Step, 'state'>[] = [
     { id: 'invite', title: 'Accept the invite', who: 'you' },
@@ -42,8 +52,10 @@ export function joinSteps(inv: ProviderInvite | null): Step[] {
     { id: 'checks', title: 'Checks from outside', who: 'you' },
     { id: 'ask', title: 'Ask to join: the cluster sends the fees', who: 'you' },
     { id: 'sign1', title: 'Signature 1: register the node (create_node)', who: 'you' },
-    { id: 'deposit', title: 'The cluster puts down the deposit and allowlists the node', who: 'cluster' },
-    { id: 'sign2', title: 'Signature 2: join the cluster (join_cluster)', who: 'you' },
+    adds
+      ? { id: 'deposit', title: 'The cluster puts down the deposit and adds the node (add_node)', who: 'cluster' }
+      : { id: 'deposit', title: 'The cluster puts down the deposit and allowlists the node', who: 'cluster' },
+    ...(adds ? [] : [{ id: 'sign2', title: 'Signature 2: join the cluster (join_cluster)', who: 'you' } as const]),
   ];
   const ended = inv?.status === 'revoked' || inv?.status === 'expired';
   let current = false;

@@ -14,7 +14,7 @@ import { config } from '~/config';
 import { ago, shortKey, time } from '~/format';
 import { useSession } from '~/session/SessionProvider';
 
-import { joinSteps, nodeKeyOf, nodeParams, type Step, type StepId, type StepState } from './joinModel';
+import { joinSteps, managerAdds, nodeKeyOf, nodeParams, type Step, type StepId, type StepState } from './joinModel';
 
 /**
  * A test page for the provider's way into the cluster (T30), without design:
@@ -157,7 +157,8 @@ export function ProviderJoin() {
   if (inv === undefined && !readError) return <PageHeader title="Join the cluster (test)" subtitle="Reading…" />;
   const steps = joinSteps(inv ?? null);
   const at = (id: StepId) => steps.find((s) => s.id === id)!;
-  const can = (id: StepId) => ['now', 'failed'].includes(at(id).state) && busy === null;
+  const has = (id: StepId) => steps.some((s) => s.id === id);
+  const can = (id: StepId) => has(id) && ['now', 'failed'].includes(at(id).state) && busy === null;
   const al = inv?.allowlist;
   const clusterId = inv ? '0x' + inv.cluster.id.replace(/^0x/, '') : '';
   const clusterName = inv?.cluster.name || clusterId;
@@ -166,7 +167,7 @@ export function ProviderJoin() {
     <>
       <PageHeader
         title="Join the cluster (test)"
-        subtitle="A test page for the T30 join, without design. Each button calls the real console backend; both signatures go from your wallet to the chain."
+        subtitle={`A test page for the T30 join, without design. Each button calls the real console backend; ${managerAdds(inv ?? null) ? 'your one signature goes' : 'both signatures go'} from your wallet to the chain.`}
       />
       <Stack spacing={2} sx={{ maxWidth: 900 }}>
         {readError && <Alert severity="error">Cannot read your invite: {readError}</Alert>}
@@ -369,21 +370,23 @@ export function ProviderJoin() {
           />
         </StepPanel>
 
-        <StepPanel step={at('sign2')} error={errors.sign2} block={blocks.sign2}>
-          <Button
-            size="small"
-            variant="contained"
-            disabled={!can('sign2') || !walletKey || !chain.api}
-            onClick={() => void sign('sign2', 'Join the cluster (join_cluster)')}
-          >
-            Sign: join the cluster
-          </Button>
-          {inv?.join?.stage === 'joined' && inv.status !== 'revoked' && (
-            <Alert severity="success" sx={{ mt: 1 }}>
-              Node {shortKey(inv.machine?.node_key)} is a member of {clusterName}.
-            </Alert>
-          )}
-        </StepPanel>
+        {has('sign2') && (
+          <StepPanel step={at('sign2')} error={errors.sign2} block={blocks.sign2}>
+            <Button
+              size="small"
+              variant="contained"
+              disabled={!can('sign2') || !walletKey || !chain.api}
+              onClick={() => void sign('sign2', 'Join the cluster (join_cluster)')}
+            >
+              Sign: join the cluster
+            </Button>
+          </StepPanel>
+        )}
+        {inv?.join?.stage === 'joined' && inv.status !== 'revoked' && (
+          <Alert severity="success">
+            Node {shortKey(inv.machine?.node_key)} is a member of {clusterName}.
+          </Alert>
+        )}
       </Stack>
     </>
   );

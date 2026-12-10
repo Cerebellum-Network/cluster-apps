@@ -63,8 +63,16 @@ export interface ChecksRun {
   results: CheckResult[];
 }
 
-/** requested (waiting for the chain checks and the add), added (waiting for join_cluster), removed. */
+/**
+ * How a ready node gets into the cluster: the provider's join_cluster
+ * (signature 2) once the allowlist holds its key, or the cluster manager's
+ * add_node, with no signature 2.
+ */
+export type JoinsBy = 'join_cluster' | 'add_node';
+
+/** requested (waiting for the chain checks and the add), added (on the allowlist, or with add_node in the cluster), removed. */
 export interface Allowlist {
+  joins_by: JoinsBy;
   node_key: string;
   state: 'requested' | 'added' | 'removed';
   reason: string | null;
@@ -78,7 +86,7 @@ export interface Allowlist {
   /** After a revoke: the cluster taking its deposit back. */
   reclaim_note?: string;
   reclaimed_at?: string;
-  /** When an added key comes off the list if the node has not joined. */
+  /** When an added key comes off the list if the node has not joined; null with add_node. */
   join_by: string | null;
 }
 
@@ -99,6 +107,8 @@ export interface ProviderInvite {
   revoked_at: string | null;
   join_code: JoinCodeState | null;
   cluster: { id: string; name: string };
+  /** Known before asking; absent when the backend runs no allowlist queue. */
+  joins_by?: JoinsBy;
   allowlist?: Allowlist;
   machine?: Machine;
   checks?: ChecksRun;

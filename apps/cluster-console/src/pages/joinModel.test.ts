@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { ProviderInvite } from '~/api/join';
 
-import { joinSteps, nodeParams, nodeKeyOf } from './joinModel';
+import { joinSteps, managerAdds, nodeParams, nodeKeyOf } from './joinModel';
 
 const base: ProviderInvite = {
   id: 'i1',
@@ -37,7 +37,8 @@ const machine = {
 };
 const code = { status: 'redeemed', issued_at: '', expires_at: '', redeemed_at: '', node_key: 'aa'.repeat(32) };
 const checks = (passed: boolean) => ({ checked_at: '', node_key: '', host: '', address: '', passed, results: [] });
-const al = (state: 'requested' | 'added' | 'removed') => ({
+const al = (state: 'requested' | 'added' | 'removed', joinsBy: 'join_cluster' | 'add_node' = 'join_cluster') => ({
+  joins_by: joinsBy,
   node_key: 'aa'.repeat(32),
   state,
   reason: null,
@@ -84,6 +85,25 @@ describe('joinSteps', () => {
     expect(states(added).slice(5)).toEqual(['sign1:done', 'deposit:done', 'sign2:now']);
     const joined = { ...passed, allowlist: al('removed'), join: stage('joined') };
     expect(states(joined).every((s) => s.endsWith(':done'))).toBe(true);
+  });
+
+  it('has no signature 2 when the cluster manager adds the node', () => {
+    const passed = { ...base, joins_by: 'add_node' as const, join_code: code, machine, checks: checks(true) };
+    expect(managerAdds(passed)).toBe(true);
+    expect(states(passed).map((s) => s.split(':')[0])).not.toContain('sign2');
+    expect(joinSteps(passed).at(-1)?.title).toMatch(/add_node/);
+    const ask = { ...passed, allowlist: al('requested', 'add_node') };
+    expect(states({ ...ask, join: stage('staked') }).slice(5)).toEqual(['sign1:done', 'deposit:waiting']);
+    const added = { ...passed, allowlist: al('added', 'add_node'), join: stage('staked') };
+    expect(states(added).at(-1)).toBe('deposit:waiting');
+    const joined = { ...passed, allowlist: al('removed', 'add_node'), join: stage('joined') };
+    expect(states(joined).every((s) => s.endsWith(':done'))).toBe(true);
+  });
+
+  it('reads the mode from the queue entry when the invite does not carry it', () => {
+    expect(managerAdds({ ...base, allowlist: al('requested', 'add_node') })).toBe(true);
+    expect(managerAdds({ ...base, allowlist: al('requested') })).toBe(false);
+    expect(managerAdds(base)).toBe(false);
   });
 
   it('ends what is left when the invite is revoked', () => {
