@@ -1,8 +1,6 @@
 import type { ChecksRun, JoinStageName, ProviderInvite } from '~/api/join';
 import { shortKey } from '~/format';
 
-import { managerAdds } from './joinModel';
-
 /**
  * The provider's "Connect a machine" page (T30), as three steps: set up a node
  * (one command, then the checks), sign in (already done: the page needs a
@@ -41,8 +39,8 @@ export interface ConnectView {
   checksPassed: boolean;
   /** Fees, registration, deposit, joining. */
   earn: Row[];
-  /** The provider's wallet must confirm now: registration, or with join_cluster joining. */
-  confirm: 'register' | 'join' | null;
+  /** The provider's wallet must confirm the registration now. */
+  confirm: 'register' | null;
 }
 
 export interface PageState {
@@ -189,7 +187,6 @@ export function connectView(inv: ProviderInvite | null, page: PageState): Connec
   const setup = [machineRow(inv), ...checkRows(inv?.checks, !!inv?.machine, page.checking, !!page.starting)];
   const checksPassed = !!inv?.checks?.passed && !page.checking;
   const registered = REGISTERED.includes(stage);
-  const adds = managerAdds(inv);
 
   const ended = inv?.status === 'revoked' || inv?.status === 'expired';
   const member = MEMBER.includes(stage) && stage !== 'left';
@@ -232,17 +229,14 @@ export function connectView(inv: ProviderInvite | null, page: PageState): Connec
   const join: Row = {
     key: 'join',
     title: 'Join the cluster',
-    detail: adds ? 'The cluster adds it.' : 'Your wallet asks you to confirm joining.',
+    detail: 'The cluster adds it.',
     state: 'wait',
   };
   if (MEMBER.includes(stage))
     Object.assign(join, { detail: `${cap(name)} is a member of ${clusterName(inv)}.`, state: 'ok' });
-  else if (STAKED.includes(stage)) {
-    if (adds) join.state = 'run';
-    else if (inv?.allowlist?.state === 'added') join.state = page.signing ? 'run' : 'act';
-  }
+  else if (STAKED.includes(stage)) join.state = 'run';
 
-  const confirm = register.state === 'act' ? 'register' : join.state === 'act' ? 'join' : null;
+  const confirm = register.state === 'act' ? 'register' : null;
   const steps: ConnectView['steps'] = [
     phase === 'setup' ? 'now' : 'done',
     'done',

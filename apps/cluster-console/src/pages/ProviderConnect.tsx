@@ -24,7 +24,7 @@ import {
   type Row,
   type StepState,
 } from './connectModel';
-import { nodeKeyOf, nodeParams } from './joinModel';
+import { nodeKeyOf, nodeParams } from './nodeParams';
 
 /**
  * Connect a machine (T30): one page, three steps, outside the console's
@@ -247,7 +247,7 @@ export function ProviderConnect() {
       .catch((e: unknown) => setError(`Cannot reserve the place: ${message(e)}`));
   }, [inviteId, view.checksPassed, inv?.allowlist, stage, join, read]);
 
-  // The one confirmation: register the node as the wallet's (create_node), or with join_cluster, join.
+  // The one confirmation: register the node as the wallet's (create_node); the cluster adds it.
   const walletKey = wallet.wallet ? normalizeKey(wallet.wallet.publicKeyHex) : null;
   const confirm = useCallback(async () => {
     setError(null);
@@ -263,31 +263,21 @@ export function ProviderConnect() {
     if (!key || !inv?.machine) return setError('The machine has not reported yet.');
     setSigning(true);
     try {
-      if (view.confirm === 'register') {
-        const owner = await registeredBy(chain.api, inv.machine.node_key);
-        if (owner === account) {
-          setSentAt(Date.now()); // already on the chain: wait for the backend to read it
-          return;
-        }
-        if (owner) throw new Error('Another account already registered a node with this key.');
-        const p = nodeParams(inv.machine.report);
-        if (p.error !== null) throw new Error(p.error);
-        await submit(
-          chain.api,
-          chain.api.tx.ddcNodes.createNode(key, p.params),
-          account,
-          w.signer,
-          `Register ${view.name} as yours`,
-        );
-      } else {
-        await submit(
-          chain.api,
-          chain.api.tx.ddcClusters.joinCluster('0x' + inv.cluster.id.replace(/^0x/, ''), key),
-          account,
-          w.signer,
-          `Join ${clusterName(inv)} with ${view.name}`,
-        );
+      const owner = await registeredBy(chain.api, inv.machine.node_key);
+      if (owner === account) {
+        setSentAt(Date.now()); // already on the chain: wait for the backend to read it
+        return;
       }
+      if (owner) throw new Error('Another account already registered a node with this key.');
+      const p = nodeParams(inv.machine.report);
+      if (p.error !== null) throw new Error(p.error);
+      await submit(
+        chain.api,
+        chain.api.tx.ddcNodes.createNode(key, p.params),
+        account,
+        w.signer,
+        `Register ${view.name} as yours`,
+      );
       setSentAt(Date.now());
     } catch (e) {
       setError(message(e));
@@ -295,7 +285,7 @@ export function ProviderConnect() {
       setSigning(false);
       await read();
     }
-  }, [chain.api, wallet, account, inv, view.confirm, view.name, read]);
+  }, [chain.api, wallet, account, inv, view.name, read]);
 
   // After "Start earning": confirm as soon as the fees are there and the wallet is connected.
   const autoAt = useRef<string | null>(null);

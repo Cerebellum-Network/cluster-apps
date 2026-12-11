@@ -13,7 +13,6 @@ const base: ProviderInvite = {
   revoked_at: null,
   join_code: null,
   cluster: { id: 'ce1eaa', name: '' },
-  joins_by: 'add_node',
   join: null,
 };
 const machine = (online = true) => ({
@@ -48,7 +47,6 @@ const checks = (results: CheckResult[]) => ({
   results,
 });
 const al = (state: 'requested' | 'added' | 'removed') => ({
-  joins_by: 'add_node' as const,
   node_key: KEY,
   state,
   reason: null,
@@ -59,7 +57,6 @@ const al = (state: 'requested' | 'added' | 'removed') => ({
   removed_at: null,
   removed_in: null,
   note: '',
-  join_by: null,
 });
 const stage = (s: NonNullable<ProviderInvite['join']>['stage']) => ({
   stage: s,
@@ -157,18 +154,17 @@ describe('connectView', () => {
     expect(v.phase).toBe('earn');
   });
 
-  it('asks for the second confirmation with join_cluster', () => {
+  it('asks for one confirmation only: the cluster adds the staked node', () => {
     const inv = {
       ...base,
-      joins_by: 'join_cluster' as const,
       machine: machine(),
       checks: checks(ALL.map(pass)),
-      allowlist: { ...al('added'), joins_by: 'join_cluster' as const },
+      allowlist: al('added'),
       join: stage('staked'),
     };
     const v = connectView(inv, page());
-    expect(v.earn[3]).toMatchObject({ state: 'act', detail: 'Your wallet asks you to confirm joining.' });
-    expect(v.confirm).toBe('join');
+    expect(v.earn[3]).toMatchObject({ state: 'run', detail: 'The cluster adds it.' });
+    expect(v.confirm).toBeNull();
   });
 
   it('ends on a revoked invite, even for a member', () => {

@@ -2,10 +2,10 @@ import { ApiError, type ConsoleApi } from './client';
 
 /**
  * A provider's way into the cluster (T30), as the console backend serves it:
- * invite → join code → machine report → checks from outside → allowlist (the
- * cluster puts down the deposit and fees) → signature 1 `create_node` →
- * signature 2 `join_cluster`. The backend never signs for the provider: both
- * signatures are the wallet's.
+ * invite → join code → machine report → checks from outside → the cluster
+ * sends the fees → the provider's one signature `create_node` → the cluster
+ * puts down the deposit and adds the node (`add_node`). The backend never
+ * signs for the provider: `create_node` is the wallet's.
  */
 
 /** open, claimed, machine_registered, revoked, expired. */
@@ -63,16 +63,8 @@ export interface ChecksRun {
   results: CheckResult[];
 }
 
-/**
- * How a ready node gets into the cluster: the provider's join_cluster
- * (signature 2) once the allowlist holds its key, or the cluster manager's
- * add_node, with no signature 2.
- */
-export type JoinsBy = 'join_cluster' | 'add_node';
-
-/** requested (waiting for the chain checks and the add), added (on the allowlist, or with add_node in the cluster), removed. */
+/** The cluster's queue for the node: requested (waiting for the chain checks and add_node), added (in the cluster), removed. */
 export interface Allowlist {
-  joins_by: JoinsBy;
   node_key: string;
   state: 'requested' | 'added' | 'removed';
   reason: string | null;
@@ -86,8 +78,6 @@ export interface Allowlist {
   /** After a revoke: the cluster taking its deposit back. */
   reclaim_note?: string;
   reclaimed_at?: string;
-  /** When an added key comes off the list if the node has not joined; null with add_node. */
-  join_by: string | null;
 }
 
 export interface JoinStage {
@@ -111,8 +101,6 @@ export interface ProviderInvite {
   cluster: { id: string; name: string };
   /** The provider took this invite itself, for another machine. */
   by_provider?: boolean;
-  /** Known before asking; absent when the backend runs no allowlist queue. */
-  joins_by?: JoinsBy;
   allowlist?: Allowlist;
   machine?: Machine;
   checks?: ChecksRun;
