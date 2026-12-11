@@ -1,8 +1,9 @@
 import { ReactNode } from 'react';
-import { Alert, Box, Button, Stack, Typography, styled } from '@cluster-apps/ui';
+import { Alert, Box, Button, MenuItem, Stack, TextField, Typography, styled } from '@cluster-apps/ui';
 import { keyframes } from '@mui/material';
 import { NavLink } from 'react-router-dom';
 
+import { useCompute } from '~/compute/ComputeProvider';
 import { exitReasonInfo, type ExitContext } from '~/compute/exitReasons';
 import { endedBadly, type EgressDecision, type Sandbox, type SandboxStatus } from '~/compute/types';
 import { color, mono, text } from '~/theme/tokens';
@@ -361,6 +362,35 @@ export const BucketChip = ({ bucketId }: { bucketId: string | null }) =>
       Compute bucket {bucketId}
     </Box>
   ) : null;
+
+/**
+ * The compute pages' bucket: a picker when the wallet owns more than one bucket (the pick is remembered for the
+ * account in this browser), else the plain chip.
+ */
+export const ComputeBucketChip = () => {
+  const { bucketId, buckets = [], selectBucket } = useCompute();
+  if (!bucketId || buckets.length < 2 || !selectBucket) return <BucketChip bucketId={bucketId} />;
+  return (
+    <TextField
+      select
+      size="small"
+      label="Compute bucket"
+      value={bucketId}
+      onChange={(e) => selectBucket(e.target.value)}
+      title="The bucket your access token is for: sandboxes, secrets and usage on these pages belong to it, and usage is metered to it."
+      sx={{ minWidth: 150, '& .MuiInputBase-input': { fontSize: 13, fontWeight: 600, py: '4px' } }}
+      inputProps={{ 'aria-label': 'Compute bucket' }}
+    >
+      {buckets.map((b) => (
+        <MenuItem key={b} value={b}>
+          <Box component="span" sx={{ fontFamily: mono, fontSize: 13 }}>
+            {b}
+          </Box>
+        </MenuItem>
+      ))}
+    </TextField>
+  );
+};
 
 /** Where a developer tops up: Billing, where the balance is shown and added to. */
 export const TOP_UP_PATH = '/billing';

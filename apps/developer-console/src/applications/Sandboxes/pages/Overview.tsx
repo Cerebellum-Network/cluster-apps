@@ -19,7 +19,7 @@ import {
   QUICKSTART_PYTHON_CREDENTIAL,
   QUICKSTART_PYTHON_SETUP,
 } from '../components/quickstart';
-import { BucketChip, Mono, ReadError, StatusDot } from '../components/ui';
+import { ComputeBucketChip, Mono, ReadError, StatusDot } from '../components/ui';
 
 const Subhead = ({ children }: { children: string }) => (
   <Typography component="h3" sx={{ fontSize: 15, fontWeight: 700, marginBottom: '10px' }}>
@@ -141,7 +141,7 @@ const Overview = () => {
           subtitle="Isolated containers on the cluster’s nodes, created through an API: any public image, any command, a default-deny network."
           actions={
             <>
-              <BucketChip bucketId={compute.bucketId} />
+              <ComputeBucketChip />
               <Button component={NavLink} to="/sandboxes/list?new=1" variant="outlined" color="secondary">
                 New sandbox
               </Button>

@@ -1,13 +1,16 @@
 /**
- * Who the Sandboxes and Agents pages call the compute gateway as: the signed-in
- * wallet's first on-chain bucket (the same one Inference bills to) and the
- * console's COMPUTE token for it. Pages read it with `useCompute()`.
+ * Who the Sandboxes and Agents pages call the compute gateway as: one of the
+ * signed-in wallet's on-chain buckets (the one picked, remembered per account,
+ * else the first; see computeBucket.ts) and the console's COMPUTE token for it.
+ * Pages read it with `useCompute()`.
  */
-import { createContext, useCallback, useContext, useMemo, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
 
+import { useAccount } from '~/hooks';
 import { inferenceConfig } from '~/inference/inferenceConfig';
 import { useOwnerBuckets } from '~/inference/useInference';
 import { createComputeClient, type ComputeClient } from './client';
+import { chooseBucket, rememberBucket, rememberedBucket } from './computeBucket';
 import { computeConfig, isComputeConfigured } from './computeConfig';
 import { useComputeToken } from './useComputeToken';
 
@@ -26,6 +29,10 @@ export interface Compute {
   status: ComputeStatus;
   /** The bucket sandboxes bill to; null until known. */
   bucketId: string | null;
+  /** The wallet's buckets, any of which `selectBucket` may switch to. */
+  buckets: string[];
+  /** Act in `bucketId` from now on, remembered for this account in this browser. */
+  selectBucket: (bucketId: string) => void;
   /** Set when `status` is `ready`. */
   client: ComputeClient | null;
   /** Why the client isn't ready, in words (detail: the raw cause). */
@@ -59,8 +66,19 @@ export const ComputeContext = createContext<Compute | null>(null);
 
 export function ComputeProvider({ children }: { children: ReactNode }) {
   const { buckets, loading, error: bucketsError, ensureBucket } = useOwnerBuckets();
+  const owner = useAccount().account ?? null;
   const configured = isComputeConfigured();
-  const bucketId = buckets[0]?.id ?? null;
+  const ids = useMemo(() => buckets.map((b) => String(b.id)), [buckets]);
+  // Tagged with the account it was picked for: after a wallet switch the other account's pick is never used.
+  const [picked, setPicked] = useState<{ for: string | null; id: string | null }>({ for: null, id: null });
+  const bucketId = chooseBucket(ids, picked.for === owner ? picked.id : rememberedBucket(owner));
+  const selectBucket = useCallback(
+    (id: string) => {
+      rememberBucket(owner, id);
+      setPicked({ for: owner, id });
+    },
+    [owner],
+  );
   // No gateway, no token: the wallet is not asked to sign for a gateway that isn't there.
   const { state, onAuthError, retry } = useComputeToken(configured ? bucketId : null, TOKEN_MESSAGES);
   const key = state.kind === 'ready' ? state.key : null;
@@ -103,6 +121,8 @@ export function ComputeProvider({ children }: { children: ReactNode }) {
     return {
       status,
       bucketId,
+      buckets: ids,
+      selectBucket,
       client: status === 'ready' ? client : null,
       error,
       gatewayUrl: computeConfig.gatewayUrl,
@@ -117,6 +137,8 @@ export function ComputeProvider({ children }: { children: ReactNode }) {
     configured,
     bucketsError,
     bucketId,
+    ids,
+    selectBucket,
     loading,
     state,
     client,

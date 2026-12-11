@@ -1,4 +1,5 @@
-import type { Challenge, SessionInfo, SourceError } from './types';
+import { cloudName } from './cloudName';
+import type { Challenge, PublicOperator, SessionInfo, SourceError } from './types';
 
 /** An error answer from the console backend, in its `{error, code}` envelope. */
 export class ApiError extends Error {
@@ -22,6 +23,22 @@ export class ApiError extends Error {
 }
 
 type Fetch = typeof fetch;
+
+/**
+ * What a service's `/auth/verify` takes. With `signed_message` set it is the
+ * sign-once flow: the wallet signed D (`signed_message`) once, and the service
+ * also gets the session key `session_key` and its proof over this service's own
+ * challenge message. Without it, the wallet signed this service's challenge directly.
+ */
+export interface VerifyRequest {
+  challenge_id: string;
+  account: string;
+  signature: string;
+  scheme: 'ed25519' | 'sr25519';
+  signed_message?: string;
+  session_key?: string;
+  session_key_signature?: string;
+}
 
 export type Params = Record<string, string | number | undefined | null>;
 
@@ -90,11 +107,28 @@ export class ConsoleApi {
     return parse<T>(res);
   }
 
+  async del<T>(path: string): Promise<T> {
+    const headers: Record<string, string> = { Accept: 'application/json' };
+    const t = this.token();
+    if (t) headers.Authorization = `Bearer ${t}`;
+    const res = await this.fetchImpl(`${this.baseUrl}/api/v1${path}`, { method: 'DELETE', headers });
+    return parse<T>(res);
+  }
+
   challenge(account: string) {
     return this.post<Challenge>('/auth/challenge', { account });
   }
 
-  verify(req: { challenge_id: string; account: string; signature: string; scheme: 'ed25519' | 'sr25519' }) {
+  verify(req: VerifyRequest) {
     return this.post<SessionInfo>('/auth/verify', req);
+  }
+
+  /** The operators the cluster team admitted (public, no session needed). */
+  async operators(): Promise<PublicOperator[]> {
+    const body = await this.get<PublicOperator[] | { operators?: PublicOperator[] }>('/operators');
+    const list = Array.isArray(body) ? body : (body.operators ?? []);
+    return list
+      .filter((o) => o && typeof o.id === 'string' && typeof o.url === 'string')
+      .map((o) => ({ ...o, name: cloudName(o.name ?? o.id) }));
   }
 }
