@@ -107,12 +107,25 @@ export interface ProviderInvite {
   revoked_at: string | null;
   join_code: JoinCodeState | null;
   cluster: { id: string; name: string };
+  /** The provider took this invite itself, for another machine. */
+  by_provider?: boolean;
   /** Known before asking; absent when the backend runs no allowlist queue. */
   joins_by?: JoinsBy;
   allowlist?: Allowlist;
   machine?: Machine;
   checks?: ChecksRun;
   join: JoinStage | null;
+}
+
+/**
+ * Every machine the wallet has brought in, one invite each, newest first,
+ * revoked ones too. `can_add` says the wallet may take the next invite itself
+ * now: every machine has joined and it is under `max`.
+ */
+export interface MyMachines {
+  invites: ProviderInvite[];
+  can_add: boolean;
+  max: number;
 }
 
 export interface IssuedCode {
@@ -132,6 +145,10 @@ export const joinApi = (api: ConsoleApi) => ({
       throw e;
     }
   },
+  /** Every invite the wallet has held, one per machine; empty when it never held one. */
+  mineAll: (signal?: AbortSignal) => api.get<MyMachines>('/invites/mine/all', undefined, signal),
+  /** The invite for the wallet's next machine, taken by the wallet itself (its machines have all joined). */
+  another: () => api.post<ProviderInvite>('/invites/another', {}),
   issueCode: () => api.post<IssuedCode>('/join-codes', {}),
   runChecks: () => api.post<ChecksRun>('/machines/checks', {}),
   askToJoin: () => api.post<Allowlist>('/join/allowlist', {}),

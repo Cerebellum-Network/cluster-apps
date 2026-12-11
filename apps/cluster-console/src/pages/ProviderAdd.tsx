@@ -29,7 +29,7 @@ function RentAt({ op, access }: { op: Operator; access: OperatorAccess }) {
   );
 }
 
-/** Add a machine: renting at a cloud is the only way today, so the page is just that form. Reached from the button on My nodes. */
+/** Rent a machine: renting at a cloud is the only way today, so the page is just that form. Reached from the button on My nodes. */
 export function ProviderAdd() {
   const { provider } = useOutletContext<ShellContext>();
   const access = useOperatorAccess();
@@ -47,7 +47,7 @@ export function ProviderAdd() {
         ← My nodes
       </Typography>
       <PageHeader
-        title="Add a machine"
+        title="Rent a machine"
         subtitle="Rent a GPU machine at a cloud; it joins as a node and shows under My nodes."
       />
       <Stack spacing={2} sx={{ maxWidth: 820 }}>

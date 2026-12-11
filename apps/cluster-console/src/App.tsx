@@ -14,7 +14,7 @@ import { Inference } from '~/pages/Inference';
 import { Login } from '~/pages/Login';
 import { ModelSettings } from '~/pages/ModelSettings';
 import { ProviderAdd } from '~/pages/ProviderAdd';
-import { ProviderJoin } from '~/pages/ProviderJoin';
+import { ProviderConnect } from '~/pages/ProviderConnect';
 import { ProviderNodes } from '~/pages/ProviderNodes';
 import { Nodes } from '~/pages/Nodes';
 import { Overview } from '~/pages/Overview';
@@ -75,6 +75,8 @@ const router = createBrowserRouter([
   {
     element: <RequireSession />,
     children: [
+      // Connect a machine: one page outside the shell (T30), by an invite link or from My nodes.
+      { path: 'provider/connect', element: <ProviderConnect /> },
       {
         element: <Shell />,
         children: [
@@ -87,7 +89,7 @@ const router = createBrowserRouter([
               { path: 'nodes', element: <ProviderNodes /> },
               { path: 'add', element: <ProviderAdd /> },
               // T30 join test page, reached by an invite link; not in the menu.
-              { path: 'join', element: <ProviderJoin /> },
+              { path: 'join', element: <Moved to="/provider/connect" /> },
             ],
           },
           {

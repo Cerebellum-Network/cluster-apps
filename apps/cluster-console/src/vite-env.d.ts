@@ -21,6 +21,7 @@ interface RuntimeConfig {
   network?: string;
   chainUrl?: string;
   paymentUrl?: string;
+  installCommand?: string;
 }
 
 interface Window {
