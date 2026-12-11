@@ -72,7 +72,7 @@ describe('connectView', () => {
   it('waits for the command before the machine reports', () => {
     const v = connectView(base, page());
     expect(v.phase).toBe('setup');
-    expect(v.steps).toEqual(['now', 'done', 'later']);
+    expect(v.steps).toEqual(['done', 'now', 'later']);
     expect(v.setup[0]).toMatchObject({ key: 'machine', state: 'wait' });
     expect(v.setup.every((r) => r.state === 'wait')).toBe(true);
     expect(v.setup.map((r) => r.key)).not.toContain('gpu_health');

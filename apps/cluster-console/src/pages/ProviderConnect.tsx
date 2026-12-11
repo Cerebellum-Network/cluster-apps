@@ -483,12 +483,16 @@ export function ProviderConnect() {
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
-const STEPS = ['Set up a node', 'Sign in', 'Start earning'];
+const STEPS = ['Sign in', 'Set up a node', 'Start earning'];
 
 /** The three steps, in a row; the current one in the primary colour. */
 function Steps({ states }: { states: StepState[] }) {
   return (
-    <Box component="ol" aria-label="Steps" sx={{ display: 'flex', alignItems: 'center', gap: 1.5, p: 0, m: '24px 0' }}>
+    <Box
+      component="ol"
+      aria-label="Steps"
+      sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 1.5, p: 0, m: '24px 0' }}
+    >
       {STEPS.map((label, i) => {
         const s = states[i];
         return (

@@ -2,11 +2,11 @@ import type { ChecksRun, JoinStageName, ProviderInvite } from '~/api/join';
 import { shortKey } from '~/format';
 
 /**
- * The provider's "Connect a machine" page (T30), as three steps: set up a node
- * (one command, then the checks), sign in (already done: the page needs a
- * session), start earning (the cluster covers the fees and the deposit, the
- * provider's wallet confirms the registration once, the cluster adds the
- * node). Everything here is read from what the backend says of the wallet's
+ * The provider's "Connect a machine" page (T30), as three steps: sign in
+ * (already done: the join code belongs to the wallet that took the invite, so
+ * the page needs a session), set up a node (one command, then the checks),
+ * start earning (the cluster covers the fees and the deposit, the provider's
+ * wallet confirms the registration once, the cluster adds the node). Everything here is read from what the backend says of the wallet's
  * invite; the page only adds what it is doing itself (checking, signing).
  */
 
@@ -30,7 +30,7 @@ export type StepState = 'done' | 'now' | 'later';
 
 export interface ConnectView {
   phase: Phase;
-  /** Set up a node, sign in, start earning. */
+  /** Sign in, set up a node, start earning. */
   steps: [StepState, StepState, StepState];
   /** The node's short name: its key, shortened. */
   name: string;
@@ -238,8 +238,8 @@ export function connectView(inv: ProviderInvite | null, page: PageState): Connec
 
   const confirm = register.state === 'act' ? 'register' : null;
   const steps: ConnectView['steps'] = [
-    phase === 'setup' ? 'now' : 'done',
     'done',
+    phase === 'setup' ? 'now' : 'done',
     phase === 'done' ? 'done' : phase === 'earn' ? 'now' : 'later',
   ];
   return { phase, steps, name, setup, checksPassed, earn: [fees, register, deposit, join], confirm };
