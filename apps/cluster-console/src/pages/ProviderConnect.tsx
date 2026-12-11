@@ -15,7 +15,15 @@ import { shortKey } from '~/format';
 import { PROVIDER_HOME } from '~/session/role';
 import { useSession } from '~/session/SessionProvider';
 
-import { clusterName, connectView, installCommand, type Row, type StepState } from './connectModel';
+import {
+  checksDue,
+  clusterName,
+  connectView,
+  installCommand,
+  mayBeStarting,
+  type Row,
+  type StepState,
+} from './connectModel';
 import { nodeKeyOf, nodeParams } from './joinModel';
 
 /**
@@ -213,20 +221,18 @@ export function ProviderConnect() {
       await read();
     }
   }, [join, read]);
+  // The page reads every READ_EVERY, so this is fresh enough for a 20 s recheck.
+  const now = Date.now();
   const m = inv?.machine;
-  const last = inv?.checks;
-  const due =
-    view.phase === 'setup' &&
-    !!m &&
-    m.online &&
-    (!last || last.node_key !== m.node_key || (!last.passed && m.last_report_at > last.checked_at));
+  const due = view.phase === 'setup' && checksDue(inv, now);
+  const starting = view.phase === 'setup' && mayBeStarting(inv, now);
   const checkedFor = useRef<string | null>(null);
   useEffect(() => {
-    const at = m ? `${m.node_key}@${m.last_report_at}` : null;
+    const at = m ? `${m.node_key}@${m.last_report_at}@${inv?.checks?.checked_at ?? ''}` : null;
     if (!due || checking || !at || checkedFor.current === at) return;
     checkedFor.current = at;
     void runChecks();
-  }, [due, checking, m, runChecks]);
+  }, [due, checking, m, inv?.checks?.checked_at, runChecks]);
 
   // Every check passed: ask the cluster for the fees now, so the wallet need not wait later.
   const askedToJoin = useRef<string | null>(null);
@@ -358,6 +364,12 @@ export function ProviderConnect() {
             expires={code?.expires_at}
             onNewCode={() => void newCode()}
           />
+        )}
+        {starting && (
+          <Typography sx={{ ...text.secondary, mt: 1.5 }}>
+            A new node connects to the blockchain before it opens its ports, which can take a few minutes. This page
+            checks again every 20 seconds.
+          </Typography>
         )}
         <Checklist rows={view.setup} />
         {inv.checks && !inv.checks.passed && !checking && (

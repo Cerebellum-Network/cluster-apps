@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { CheckResult, ProviderInvite } from '~/api/join';
 
-import { connectView, installCommand, type PageState } from './connectModel';
+import { checksDue, connectView, installCommand, mayBeStarting, type PageState } from './connectModel';
 
 const KEY = '7d1746d31cde682bc5f0a409ede5c2740347448238f862e28aa5b42b056b464b';
 const base: ProviderInvite = {
@@ -198,5 +198,40 @@ describe('installCommand', () => {
     expect(installCommand('x -b {backend} -c {cluster} -k {code} {code}', 'jc_1', 'https://b', 'ce1e')).toBe(
       'x -b https://b -c ce1e -k jc_1 jc_1',
     );
+  });
+});
+
+describe('checksDue', () => {
+  const T = Date.parse('2026-12-11T08:19:30Z');
+  const at = (ms: number) => new Date(T + ms).toISOString();
+  const failed = { ...checks([{ ...pass('node_info'), status: 'fail' as const }]), checked_at: at(0) };
+  const inv = (m: ReturnType<typeof machine>, c?: ReturnType<typeof checks>): ProviderInvite => ({
+    ...base,
+    machine: { ...m, registered_at: at(-3_000), last_report_at: at(-3_000) },
+    checks: c,
+  });
+
+  it('checks a machine that reported and was not checked yet, but not one that stopped', () => {
+    expect(checksDue(inv(machine()), T)).toBe(true);
+    expect(checksDue(inv(machine(false)), T)).toBe(false);
+    expect(checksDue({ ...base }, T)).toBe(false);
+  });
+  it('checks again 20 s after a failed run, without waiting for the next report', () => {
+    expect(checksDue(inv(machine(), failed), T + 19_999)).toBe(false);
+    expect(checksDue(inv(machine(), failed), T + 20_000)).toBe(true);
+  });
+  it('checks again at once when the machine reports after a failed run', () => {
+    const i = inv(machine(), failed);
+    i.machine = { ...i.machine!, last_report_at: at(1_000) };
+    expect(checksDue(i, T + 1_000)).toBe(true);
+  });
+  it('does not check again after a passed run', () => {
+    expect(checksDue(inv(machine(), { ...checks([pass('node_info')]), checked_at: at(0) }), T + 60_000)).toBe(false);
+  });
+  it('says the node may still be starting for 3 minutes after its first report, only after a failed run', () => {
+    expect(mayBeStarting(inv(machine(), failed), T)).toBe(true);
+    expect(mayBeStarting(inv(machine(), failed), T - 3_000 + 180_000)).toBe(false);
+    expect(mayBeStarting(inv(machine()), T)).toBe(false);
+    expect(mayBeStarting(inv(machine(false), failed), T)).toBe(false);
   });
 });

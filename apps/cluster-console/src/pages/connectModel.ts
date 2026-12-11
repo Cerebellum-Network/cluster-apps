@@ -248,3 +248,29 @@ export const clusterName = (inv: ProviderInvite | null) =>
 /** The command for the machine: the configured template with the code, the backend and the cluster filled in. */
 export const installCommand = (template: string, code: string, backend: string, cluster: string) =>
   template.split('{code}').join(code).split('{backend}').join(backend).split('{cluster}').join(cluster);
+
+/** How often the page checks a machine again after a failed run: the backend's MACHINE_CHECK_EVERY default. */
+export const RECHECK_EVERY_MS = 20_000;
+/** How long after its first report a machine's node may still be starting: it connects to the blockchain first. */
+export const STARTING_FOR_MS = 3 * 60_000;
+
+/**
+ * Whether the checks are due: the machine reported and has not been checked, or reported again
+ * since a failed run, or a failed run is older than RECHECK_EVERY_MS. The last keeps the page
+ * moving while the node starts, instead of waiting a minute for the next heartbeat.
+ */
+export function checksDue(inv: ProviderInvite | null | undefined, now: number): boolean {
+  const m = inv?.machine;
+  const last = inv?.checks;
+  if (!m || !m.online) return false;
+  if (!last || last.node_key !== m.node_key) return true;
+  if (last.passed) return false;
+  return m.last_report_at > last.checked_at || now - Date.parse(last.checked_at) >= RECHECK_EVERY_MS;
+}
+
+/** Whether a failed run may only mean the node is still starting: the machine first reported moments ago. */
+export function mayBeStarting(inv: ProviderInvite | null | undefined, now: number): boolean {
+  const m = inv?.machine;
+  const last = inv?.checks;
+  return !!m && m.online && !!last && !last.passed && now - Date.parse(m.registered_at) < STARTING_FOR_MS;
+}
