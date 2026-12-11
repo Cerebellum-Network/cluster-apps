@@ -34,7 +34,23 @@ export const config = {
    */
   walletTransport: transport(pick('walletTransport', env.VITE_WALLET_TRANSPORT, '')),
   network: pick('network', env.VITE_NETWORK, 'devnet'),
+  /**
+   * The blockchain the provider's wallet sends its join transactions to (the
+   * join test page): the same chain as the backend's, read and written directly.
+   */
+  chainUrl: trim(pick('chainUrl', env.VITE_CHAIN_URL, 'wss://archive.devnet.cere.network/ws')),
   paymentUrl: paymentUrl ? trim(paymentUrl) : env.DEV ? 'https://payments.compute.dev.ddcdragon.com' : undefined,
+  /**
+   * The command a provider runs on the machine to connect it, with `{code}`,
+   * `{backend}` and `{cluster}` filled in. The console backend serves the
+   * installer (T30 P3, GET /install.sh): it fetches the agent, starts the
+   * storage node in Docker and reports the machine with the code.
+   */
+  installCommand: pick(
+    'installCommand',
+    env.VITE_INSTALL_COMMAND,
+    'curl -fsSL {backend}/install.sh | sudo bash -s -- --code {code}',
+  ),
   /** The console's own wallet app id, never the developer console's. */
   appId: 'cluster-console',
   appName: 'Cluster Console',

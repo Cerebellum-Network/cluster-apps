@@ -24,7 +24,7 @@ const refKey = (m: { bucket: string; name: string; version: string }) => `${m.bu
 /**
  * The form that starts a host at an operator's cloud account: provider, machine
  * (the first with capacity is chosen to begin with), a model to preload and the expiry.
- * It sits inline on the Add a machine page; `onStarted` moves on to My nodes.
+ * It sits inline on the Rent a machine page; `onStarted` moves on to My nodes.
  */
 export function AddHostForm({
   api,

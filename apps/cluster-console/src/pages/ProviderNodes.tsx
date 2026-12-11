@@ -17,6 +17,7 @@ import { useView } from '~/hooks/useView';
 import { useDownRows } from '~/pages/DownRows';
 import { NodeDetail, GpuUse, Instances, Quiet, nodeColumns } from '~/pages/NodesTable';
 import { NoMachines } from '~/pages/NoMachines';
+import { ConnectButton, MyMachinesPanel, useMyMachines } from '~/pages/MyMachines';
 import { nodeRows, type NodeRow } from '~/pages/inferenceNodes';
 import { hostGroup, providerRows, type ProviderRow } from '~/pages/providerRows';
 import { GROUP } from '~/pages/nodeOrder';
@@ -108,7 +109,7 @@ function NodesTable({ operators, clouds, nodes, nodesLoading, onCount }: TablePr
         rowKey={(r) => r.key}
         rowHeight={64}
         tight
-        empty="No machines yet. Use Add a machine to rent one."
+        empty="No rented machines yet. Use Rent a machine to rent one."
         columns={[
           ...nodeColumns<ProviderRow>({
             node: (r) => r.node,
@@ -184,7 +185,9 @@ function WithClusterNodes(props: Omit<TableProps, 'nodes' | 'nodesLoading' | 'on
 
 /** My nodes: the provider's machines, one row per host at every operator it uses. */
 export function ProviderNodes() {
-  const { info } = useSession();
+  const { info, api } = useSession();
+  const mine = useMyMachines(api);
+  const hasConnected = (mine.data?.invites.length ?? 0) > 0;
   const { setNodeCount, provider } = useOutletContext<ShellContext>();
   const access = useOperatorAccess();
   const operators = useMemo(() => provider?.operators ?? [], [provider]);
@@ -206,14 +209,29 @@ export function ProviderNodes() {
     <>
       <PageHeader
         title="My nodes"
-        subtitle={`The machines you run${provider && !provider.self ? ` for ${provider.name}` : ''}: every host at each operator that provider uses.`}
+        subtitle={
+          noOperators && hasConnected
+            ? 'The machines you run in this cluster.'
+            : `The machines you run${provider && !provider.self ? ` for ${provider.name}` : ''}: every host at each operator that provider uses.`
+        }
         actions={
-          <Button component={Link} to="/provider/add" size="small" variant="contained">
-            Add a machine
-          </Button>
+          <>
+            <ConnectButton data={mine.data} />
+            {!noOperators && (
+              <Button
+                component={Link}
+                to="/provider/add"
+                size="small"
+                variant={hasConnected ? 'outlined' : 'contained'}
+              >
+                Rent a machine
+              </Button>
+            )}
+          </>
         }
       />
-      {noOperators && <NoMachines account={provider?.account || info?.account || ''} />}
+      {mine.loaded && <MyMachinesPanel data={mine.data} error={mine.error} onLeave={mine.leave} />}
+      {noOperators && mine.loaded && !hasConnected && <NoMachines account={provider?.account || info?.account || ''} />}
       {signedIn.map((o) => (
         <CloudSource
           key={o.id}
