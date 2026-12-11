@@ -143,6 +143,8 @@ describe('usePolled', () => {
   const compute = (client: ComputeClient | null, onAuthError = vi.fn()): Compute => ({
     status: client ? 'ready' : 'minting',
     bucketId: '7',
+    buckets: ['7'],
+    selectBucket: vi.fn(),
     client,
     error: null,
     gatewayUrl: 'x',

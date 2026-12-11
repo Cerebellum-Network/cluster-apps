@@ -3,15 +3,13 @@ import { Box, Typography } from '@cluster-apps/ui';
 
 import { ExperimentalPill, PageHeader, Section } from '~/components';
 import { AGENT_RUN_KIND, LABEL } from '~/compute/agentRun';
-import { useCompute } from '~/compute/ComputeProvider';
 import { useSandboxes } from '~/compute/hooks';
 import { text } from '~/theme/tokens';
-import { BucketChip, ReadError } from '../../Sandboxes/components/ui';
+import { ComputeBucketChip, ReadError } from '../../Sandboxes/components/ui';
 import RunsTable, { liveRuns, runRows } from '../components/RunsTable';
 
 /** Every agent run of this bucket: the sandboxes labelled `cere.kind=agent-run`, from the console, the CLI or the SDK. */
 const Runs = () => {
-  const { bucketId } = useCompute();
   const runs = useSandboxes({ label: [`${LABEL.kind}=${AGENT_RUN_KIND}`] });
   const rows = runRows(runs.data?.items ?? [], liveRuns());
   return (
@@ -21,7 +19,7 @@ const Runs = () => {
           title="Runs"
           badge={<ExperimentalPill />}
           subtitle="Each run is one sandbox. Runs started from a terminal show here as well."
-          actions={<BucketChip bucketId={bucketId} />}
+          actions={<ComputeBucketChip />}
         />
       </Box>
       <Section flush>

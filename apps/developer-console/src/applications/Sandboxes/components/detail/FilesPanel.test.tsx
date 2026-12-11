@@ -34,6 +34,8 @@ const getFile = vi.fn(async () => new Blob(['{"ok":true}']));
 const compute: Compute = {
   status: 'ready',
   bucketId: '4116',
+  buckets: ['4116'],
+  selectBucket: vi.fn(),
   client: { getFile } as unknown as ComputeClient,
   error: null,
   gatewayUrl: 'x',

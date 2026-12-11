@@ -14,7 +14,6 @@ import { Bar, CartesianGrid, ComposedChart, Legend, Line, ResponsiveContainer, T
 import { NavLink } from 'react-router-dom';
 
 import { PageHeader, Section } from '~/components';
-import { useCompute } from '~/compute/ComputeProvider';
 import { useSandboxes, useUsageRecords } from '~/compute/hooks';
 import { fmtBytes, fmtClock, fmtQty, localZone, shortId, sumRecords } from '~/compute/format';
 import {
@@ -28,7 +27,7 @@ import {
 import { isLive, type UsageRecord } from '~/compute/types';
 import { chartPalette, color, mono, text } from '~/theme/tokens';
 import { BilledCell, CountedLabel } from '../components/detail/RecordsTable';
-import { BucketChip, ReadError } from '../components/ui';
+import { ComputeBucketChip, ReadError } from '../components/ui';
 import { Chip } from './SandboxList';
 
 const WINDOWS = [
@@ -279,7 +278,6 @@ const BilledChart = ({
  * tab. There is no price list for sandboxes yet, so nothing is money.
  */
 const Usage = () => {
-  const { bucketId } = useCompute();
   const [win, setWin] = useState<(typeof WINDOWS)[number]['id']>('24h');
   const w = WINDOWS.find((x) => x.id === win)!;
   const since = useMemo(() => new Date(Date.now() - w.ms).toISOString(), [w.ms]);
@@ -315,7 +313,7 @@ const Usage = () => {
         <PageHeader
           title="Usage"
           subtitle="What your sandboxes are billed: the CPU and memory each one is guaranteed (its request) for as long as it runs, plus any use above that, the burst. Billed to your compute bucket; there is no price list yet."
-          actions={<BucketChip bucketId={bucketId} />}
+          actions={<ComputeBucketChip />}
         />
       </Box>
 
