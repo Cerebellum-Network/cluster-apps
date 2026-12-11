@@ -52,6 +52,8 @@ export interface PageState {
   checking: boolean;
   /** The wallet is asked to confirm, or the transaction is on its way. */
   signing: boolean;
+  /** The machine reported moments ago, so its node may still be starting (see mayBeStarting). */
+  starting?: boolean;
   /** The node deposit, in words ("10 CERE"), once read from the chain. */
   deposit?: string;
 }
@@ -142,7 +144,10 @@ function machineRow(inv: ProviderInvite | null): Row {
 }
 
 /** The checks' rows: those that ran, in a fixed order, with a fix on each that did not pass. */
-function checkRows(run: ChecksRun | undefined, reported: boolean, checking: boolean): Row[] {
+/** The checks that dial the node itself: while it starts, they fail without anything to fix. */
+const NODE_CHECKS = new Set(['node_info', 'grpc_port', 'p2p_tls']);
+
+function checkRows(run: ChecksRun | undefined, reported: boolean, checking: boolean, starting: boolean): Row[] {
   const results = new Map((run?.results ?? []).map((r) => [r.name, r]));
   let running = checking;
   return CHECKS.filter((c) => c.name !== 'gpu_health' || results.has(c.name)).map((c) => {
@@ -154,6 +159,13 @@ function checkRows(run: ChecksRun | undefined, reported: boolean, checking: bool
       return { key: c.name, title: c.title, detail: c.todo, state };
     }
     if (r.status === 'pass') return { key: c.name, title: c.title, detail: sentence(r.detail), state: 'ok' };
+    if (starting && NODE_CHECKS.has(c.name))
+      return {
+        key: c.name,
+        title: c.title,
+        detail: 'Waiting for the node to start. Checking again in 20 seconds.',
+        state: 'wait',
+      };
     if (r.status === 'unknown')
       return {
         key: c.name,
@@ -174,7 +186,7 @@ export function connectView(inv: ProviderInvite | null, page: PageState): Connec
   const stage = inv?.join?.stage ?? 'none';
   const key = inv?.machine?.node_key ?? inv?.join_code?.node_key ?? null;
   const name = key ? `node ${shortKey(key)}` : 'your node';
-  const setup = [machineRow(inv), ...checkRows(inv?.checks, !!inv?.machine, page.checking)];
+  const setup = [machineRow(inv), ...checkRows(inv?.checks, !!inv?.machine, page.checking, !!page.starting)];
   const checksPassed = !!inv?.checks?.passed && !page.checking;
   const registered = REGISTERED.includes(stage);
   const adds = managerAdds(inv);

@@ -178,10 +178,13 @@ export function ProviderConnect() {
   const stage = inv?.join?.stage ?? 'none';
   // Signing stays "under way" until the backend reads the node from the finalized chain.
   const inFlight = signing || (sentAt !== null && stage === 'none' && Date.now() - sentAt < 180_000);
+  // The page reads every READ_EVERY, so this is fresh enough for a 20 s recheck.
+  const now = Date.now();
   const view = connectView(inv ?? null, {
     feesReady: balance !== null && balance >= FEES,
     checking,
     signing: inFlight,
+    starting: mayBeStarting(inv, now),
     deposit: deposit !== null ? cereWords(deposit) : undefined,
   });
 
@@ -221,8 +224,6 @@ export function ProviderConnect() {
       await read();
     }
   }, [join, read]);
-  // The page reads every READ_EVERY, so this is fresh enough for a 20 s recheck.
-  const now = Date.now();
   const m = inv?.machine;
   const due = view.phase === 'setup' && checksDue(inv, now);
   const starting = view.phase === 'setup' && mayBeStarting(inv, now);

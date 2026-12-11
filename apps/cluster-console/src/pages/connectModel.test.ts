@@ -201,6 +201,30 @@ describe('installCommand', () => {
   });
 });
 
+describe('a node that is still starting', () => {
+  it('waits on the node checks instead of asking to fix them, and still fails the others', () => {
+    const fail = (name: string): CheckResult => ({ name, status: 'fail', detail: `${name} failed`, ms: 1 });
+    const inv = {
+      ...base,
+      machine: machine(),
+      checks: checks([pass('address'), fail('node_info'), fail('grpc_port'), fail('p2p_tls'), fail('wallet_funds')]),
+    };
+    const starting = connectView(inv, page({ starting: true })).setup;
+    expect(states(starting)).toMatchObject({
+      node_info: 'wait',
+      grpc_port: 'wait',
+      p2p_tls: 'wait',
+      wallet_funds: 'fail',
+    });
+    expect(starting.find((r) => r.key === 'node_info')?.fix).toBeUndefined();
+    expect(states(connectView(inv, page()).setup)).toMatchObject({
+      node_info: 'fail',
+      grpc_port: 'fail',
+      p2p_tls: 'fail',
+    });
+  });
+});
+
 describe('checksDue', () => {
   const T = Date.parse('2026-12-11T08:19:30Z');
   const at = (ms: number) => new Date(T + ms).toISOString();
