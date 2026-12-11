@@ -15,7 +15,6 @@ import {
 import { useNavigate, useSearchParams } from 'react-router-dom';
 
 import { PageHeader, Pill, Section } from '~/components';
-import { useCompute } from '~/compute/ComputeProvider';
 import { useNow, useSandboxes } from '~/compute/hooks';
 import { fmtCpu, fmtDuration, fmtMib, shortImage, shortNode } from '~/compute/format';
 import { cpuCeiling, memoryCeiling } from '~/compute/resources';
@@ -24,7 +23,7 @@ import { color, mono, text } from '~/theme/tokens';
 import BilledUsage, { billedHeader } from '../components/BilledUsage';
 import { NewSandboxDialog } from '../components/NewSandboxDialog';
 import { fmtCores } from '../components/detail/UsageMeter';
-import { BucketChip, Mono, RangeMeter, ReadError, SandboxStatusLabel, sbColor } from '../components/ui';
+import { ComputeBucketChip, Mono, RangeMeter, ReadError, SandboxStatusLabel, sbColor } from '../components/ui';
 
 type Filter = 'all' | 'live' | 'finished' | 'failed';
 
@@ -91,7 +90,6 @@ export const Chip = ({
 );
 
 const SandboxList = () => {
-  const { bucketId } = useCompute();
   const { data, loading, error } = useSandboxes();
   const now = useNow(1000);
   const navigate = useNavigate();
@@ -110,7 +108,7 @@ const SandboxList = () => {
           title="Sandboxes"
           actions={
             <>
-              <BucketChip bucketId={bucketId} />
+              <ComputeBucketChip />
               <Button variant="contained" onClick={() => setParams({ new: '1' })}>
                 New sandbox
               </Button>

@@ -90,6 +90,8 @@ function fakeClient(setEgress: ComputeClient['setEgress']): ComputeClient {
 const compute = (client: ComputeClient): Compute => ({
   status: 'ready',
   bucketId: '4116',
+  buckets: ['4116'],
+  selectBucket: vi.fn(),
   client,
   error: null,
   gatewayUrl: 'x',

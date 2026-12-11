@@ -20,7 +20,7 @@ import { color, text } from '~/theme/tokens';
 import { CodeBlock } from '../../Sandboxes/components/bits';
 import ComputeGate from '../../Sandboxes/components/ComputeGate';
 import TokenSecretButton, { MODEL_KEY_SECRET } from '../../Sandboxes/components/TokenSecretButton';
-import { BucketChip, Mono, ReadError } from '../../Sandboxes/components/ui';
+import { ComputeBucketChip, Mono, ReadError } from '../../Sandboxes/components/ui';
 import { EXAMPLES_RELEASE } from '../examples';
 import ExampleRunDialog from '../components/ExampleRunDialog';
 import {
@@ -232,7 +232,7 @@ const Overview = () => {
           subtitle="An agent is a definition in your bucket, run in a sandbox. Its model key and tool credentials stay with the bucket or the agent: the egress proxy adds them to the run’s requests, so the agent never holds them."
           actions={
             <>
-              <BucketChip bucketId={compute.bucketId} />
+              <ComputeBucketChip />
               <Button component={NavLink} to={NEW_AGENT_PATH} variant="outlined" color="secondary">
                 Create agent
               </Button>

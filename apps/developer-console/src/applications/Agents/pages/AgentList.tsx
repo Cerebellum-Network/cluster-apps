@@ -7,12 +7,11 @@ import { ExperimentalPill, PageHeader, Pill, Section } from '~/components';
 import { useAccount } from '~/hooks';
 import { useAgentDefinitions } from '~/compute/agentHooks';
 import { bucketList, bucketNames } from '~/compute/agentStore';
-import { useCompute } from '~/compute/ComputeProvider';
 import { useSecrets } from '~/compute/hooks';
 import { useCanSign } from '~/compute/walletSigning';
 import { shortImage } from '~/compute/format';
 import { color, mono, text } from '~/theme/tokens';
-import { BucketChip, CredentialChip, ReadError } from '../../Sandboxes/components/ui';
+import { ComputeBucketChip, CredentialChip, ReadError } from '../../Sandboxes/components/ui';
 import AddDefinitionDialog from '../components/AddDefinitionDialog';
 import { agentPath, missingSecrets, NEW_AGENT_PATH } from '../components/definition';
 
@@ -24,7 +23,6 @@ import { agentPath, missingSecrets, NEW_AGENT_PATH } from '../components/definit
  */
 const AgentList = () => {
   const account = useAccount();
-  const { bucketId } = useCompute();
   const canSign = useCanSign();
   const list = bucketList(account.buckets, account.bucketsError);
   const defs = useAgentDefinitions(bucketNames(list));
@@ -47,7 +45,7 @@ const AgentList = () => {
           subtitle="Each agent is a cere.agent/v1 document in one of your storage buckets, at cere/agents/<name>.json: its harness and image, model, tools and network rules. The CLI and the SDK read the same files."
           actions={
             <>
-              <BucketChip bucketId={bucketId} />
+              <ComputeBucketChip />
               <Button variant="outlined" color="secondary" onClick={() => setImporting(true)}>
                 Import JSON
               </Button>
