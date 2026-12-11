@@ -105,6 +105,8 @@ export interface ProviderInvite {
   expires_at: string;
   claimed_at: string | null;
   revoked_at: string | null;
+  /** The provider took this machine out itself (revoked_at is set too); null when a manager revoked it. */
+  left_at?: string | null;
   join_code: JoinCodeState | null;
   cluster: { id: string; name: string };
   /** The provider took this invite itself, for another machine. */
@@ -149,6 +151,8 @@ export const joinApi = (api: ConsoleApi) => ({
   mineAll: (signal?: AbortSignal) => api.get<MyMachines>('/invites/mine/all', undefined, signal),
   /** The invite for the wallet's next machine, taken by the wallet itself (its machines have all joined). */
   another: () => api.post<ProviderInvite>('/invites/another', {}),
+  /** The wallet takes its own machine out: the cluster removes the node and takes its deposit back. */
+  leave: (id: string) => api.post<ProviderInvite>(`/invites/${encodeURIComponent(id)}/leave`, {}),
   issueCode: () => api.post<IssuedCode>('/join-codes', {}),
   runChecks: () => api.post<ChecksRun>('/machines/checks', {}),
   askToJoin: () => api.post<Allowlist>('/join/allowlist', {}),

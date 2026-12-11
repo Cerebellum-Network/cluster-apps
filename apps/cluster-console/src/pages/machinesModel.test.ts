@@ -60,6 +60,17 @@ describe('machineRows', () => {
     expect(st({ status: 'revoked', machine: machine(), join: { ...joined, stage: 'left' } })).toBe('Removed');
   });
 
+  it('says a machine the provider took out is leaving, then left; only one in the cluster may be taken out', () => {
+    const row = (p: Partial<ProviderInvite>) => machineRows([inv(p)])[0];
+    const out = { status: 'revoked' as const, left_at: '2026-12-11T10:00:00Z', machine: machine() };
+    expect(row({ ...out, join: joined }).status[1]).toBe('Leaving');
+    expect(row({ ...out, join: { ...joined, stage: 'left' } }).status[1]).toBe('Left');
+    expect(row({ machine: machine(), join: joined }).canLeave).toBe(true);
+    expect(row({ machine: machine(false), join: joined }).canLeave).toBe(true);
+    expect(row({ machine: machine() }).canLeave).toBe(false);
+    expect(row({ ...out, join: joined }).canLeave).toBe(false);
+  });
+
   it('drops a revoked invite that never had a machine', () => {
     expect(machineRows([inv({ status: 'revoked' })])).toEqual([]);
   });

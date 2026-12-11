@@ -230,7 +230,7 @@ export function ProviderNodes() {
           </>
         }
       />
-      {mine.loaded && <MyMachinesPanel data={mine.data} error={mine.error} />}
+      {mine.loaded && <MyMachinesPanel data={mine.data} error={mine.error} onLeave={mine.leave} />}
       {noOperators && mine.loaded && !hasConnected && <NoMachines account={provider?.account || info?.account || ''} />}
       {signedIn.map((o) => (
         <CloudSource

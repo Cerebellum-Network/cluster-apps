@@ -19,11 +19,17 @@ export interface MachineRow {
   connecting: boolean;
   /** The provider took this invite itself, for another machine. */
   byProvider: boolean;
+  /** In the cluster (online or not): the provider may take it out. */
+  canLeave: boolean;
 }
 
 function status(inv: ProviderInvite): [Tone, string] {
   const stage = inv.join?.stage ?? 'none';
-  if (inv.status === 'revoked') return stage === 'leaving' ? ['warning', 'Leaving'] : ['neutral', 'Removed'];
+  if (inv.status === 'revoked') {
+    // Until the cluster has removed the node it is still on its way out.
+    if (stage === 'leaving' || stage === 'joined') return ['warning', 'Leaving'];
+    return inv.left_at ? ['neutral', 'Left'] : ['neutral', 'Removed'];
+  }
   if (inv.status === 'expired') return ['neutral', 'Expired'];
   if (stage === 'joined')
     return inv.machine && !inv.machine.online ? ['danger', 'Offline'] : ['success', 'In the cluster'];
@@ -58,6 +64,7 @@ export function machineRows(list: ProviderInvite[]): MachineRow[] {
         lastReport: m?.last_report_at ?? null,
         connecting: st[1] === 'Connecting' || st[1] === 'Waiting for the command',
         byProvider: !!inv.by_provider,
+        canLeave: inv.status !== 'revoked' && inv.status !== 'expired' && inv.join?.stage === 'joined',
       };
     });
 }
