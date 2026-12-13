@@ -368,8 +368,8 @@ export const BucketChip = ({ bucketId }: { bucketId: string | null }) =>
  * account in this browser), else the plain chip.
  */
 export const ComputeBucketChip = () => {
-  const { bucketId, buckets = [], selectBucket } = useCompute();
-  if (!bucketId || buckets.length < 2 || !selectBucket) return <BucketChip bucketId={bucketId} />;
+  const { bucketId, buckets, selectBucket } = useCompute();
+  if (!bucketId || buckets.length < 2) return <BucketChip bucketId={bucketId} />;
   return (
     <TextField
       select
