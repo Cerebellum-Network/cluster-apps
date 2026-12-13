@@ -20,7 +20,8 @@ import { color, text } from '~/theme/tokens';
 import { CodeBlock } from '../../Sandboxes/components/bits';
 import ComputeGate from '../../Sandboxes/components/ComputeGate';
 import TokenSecretButton, { MODEL_KEY_SECRET } from '../../Sandboxes/components/TokenSecretButton';
-import { ComputeBucketChip, Mono, ReadError } from '../../Sandboxes/components/ui';
+import ComputeBucketChip from '../../Sandboxes/components/ComputeBucketChip';
+import { Mono, ReadError } from '../../Sandboxes/components/ui';
 import { EXAMPLES_RELEASE } from '../examples';
 import ExampleRunDialog from '../components/ExampleRunDialog';
 import {

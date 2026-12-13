@@ -27,7 +27,8 @@ import {
 import { isLive, type UsageRecord } from '~/compute/types';
 import { chartPalette, color, mono, text } from '~/theme/tokens';
 import { BilledCell, CountedLabel } from '../components/detail/RecordsTable';
-import { ComputeBucketChip, ReadError } from '../components/ui';
+import ComputeBucketChip from '../components/ComputeBucketChip';
+import { ReadError } from '../components/ui';
 import { Chip } from './SandboxList';
 
 const WINDOWS = [

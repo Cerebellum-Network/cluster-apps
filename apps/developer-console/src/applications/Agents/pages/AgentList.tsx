@@ -11,7 +11,8 @@ import { useSecrets } from '~/compute/hooks';
 import { useCanSign } from '~/compute/walletSigning';
 import { shortImage } from '~/compute/format';
 import { color, mono, text } from '~/theme/tokens';
-import { ComputeBucketChip, CredentialChip, ReadError } from '../../Sandboxes/components/ui';
+import ComputeBucketChip from '../../Sandboxes/components/ComputeBucketChip';
+import { CredentialChip, ReadError } from '../../Sandboxes/components/ui';
 import AddDefinitionDialog from '../components/AddDefinitionDialog';
 import { agentPath, missingSecrets, NEW_AGENT_PATH } from '../components/definition';
 

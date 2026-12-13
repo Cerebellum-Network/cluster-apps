@@ -23,7 +23,8 @@ import { color, mono, text } from '~/theme/tokens';
 import BilledUsage, { billedHeader } from '../components/BilledUsage';
 import { NewSandboxDialog } from '../components/NewSandboxDialog';
 import { fmtCores } from '../components/detail/UsageMeter';
-import { ComputeBucketChip, Mono, RangeMeter, ReadError, SandboxStatusLabel, sbColor } from '../components/ui';
+import ComputeBucketChip from '../components/ComputeBucketChip';
+import { Mono, RangeMeter, ReadError, SandboxStatusLabel, sbColor } from '../components/ui';
 
 type Filter = 'all' | 'live' | 'finished' | 'failed';
 

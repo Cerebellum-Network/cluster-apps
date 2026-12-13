@@ -5,7 +5,7 @@ import { PageHeader, Section } from '~/components';
 import { useCompute } from '~/compute/ComputeProvider';
 import { errorMessage } from '~/compute/client';
 import { text } from '~/theme/tokens';
-import { ComputeBucketChip } from './ui';
+import ComputeBucketChip from './ComputeBucketChip';
 
 const Waiting = ({ children }: { children: ReactNode }) => (
   <Stack direction="row" alignItems="center" gap="12px" padding="8px 0">

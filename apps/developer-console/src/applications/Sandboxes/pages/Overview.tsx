@@ -19,7 +19,8 @@ import {
   QUICKSTART_PYTHON_CREDENTIAL,
   QUICKSTART_PYTHON_SETUP,
 } from '../components/quickstart';
-import { ComputeBucketChip, Mono, ReadError, StatusDot } from '../components/ui';
+import ComputeBucketChip from '../components/ComputeBucketChip';
+import { Mono, ReadError, StatusDot } from '../components/ui';
 
 const Subhead = ({ children }: { children: string }) => (
   <Typography component="h3" sx={{ fontSize: 15, fontWeight: 700, marginBottom: '10px' }}>

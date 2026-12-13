@@ -5,7 +5,8 @@ import { ExperimentalPill, PageHeader, Section } from '~/components';
 import { AGENT_RUN_KIND, LABEL } from '~/compute/agentRun';
 import { useSandboxes } from '~/compute/hooks';
 import { text } from '~/theme/tokens';
-import { ComputeBucketChip, ReadError } from '../../Sandboxes/components/ui';
+import ComputeBucketChip from '../../Sandboxes/components/ComputeBucketChip';
+import { ReadError } from '../../Sandboxes/components/ui';
 import RunsTable, { liveRuns, runRows } from '../components/RunsTable';
 
 /** Every agent run of this bucket: the sandboxes labelled `cere.kind=agent-run`, from the console, the CLI or the SDK. */
