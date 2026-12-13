@@ -69,7 +69,8 @@ export function ComputeProvider({ children }: { children: ReactNode }) {
   const ids = useMemo(() => buckets.map((b) => String(b.id)), [buckets]);
   // Tagged with the account it was picked for: after a wallet switch the other account's pick is never used.
   const [picked, setPicked] = useState<{ for: string | null; id: string | null }>({ for: null, id: null });
-  const bucketId = chooseBucket(ids, picked.for === owner ? picked.id : rememberedBucket(owner));
+  const remembered = useMemo(() => rememberedBucket(owner), [owner]);
+  const bucketId = chooseBucket(ids, picked.for === owner ? picked.id : remembered);
   const selectBucket = useCallback(
     (id: string) => {
       rememberBucket(owner, id);
