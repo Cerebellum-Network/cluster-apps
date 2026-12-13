@@ -5,6 +5,7 @@ import { PageHeader, Section } from '~/components';
 import { useCompute } from '~/compute/ComputeProvider';
 import { errorMessage } from '~/compute/client';
 import { text } from '~/theme/tokens';
+import { ComputeBucketChip } from './ui';
 
 const Waiting = ({ children }: { children: ReactNode }) => (
   <Stack direction="row" alignItems="center" gap="12px" padding="8px 0">
@@ -41,7 +42,7 @@ const ComputeGate = ({ children, title, badge }: { children: ReactNode; title?: 
     <Box maxWidth={720}>
       {title && (
         <Box marginBottom="20px">
-          <PageHeader title={title} badge={badge} />
+          <PageHeader title={title} badge={badge} actions={<ComputeBucketChip />} />
         </Box>
       )}
       <Section
