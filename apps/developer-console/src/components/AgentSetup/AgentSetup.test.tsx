@@ -23,19 +23,25 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  document.body.innerHTML = '';
 });
 
+// The dialog renders in a portal on document.body, so look there, not only in host.
 const button = (label: string) =>
-  [...host.querySelectorAll('button')].find((b) => b.textContent === label) as HTMLButtonElement;
+  [...document.body.querySelectorAll('button')].find((b) => b.textContent === label) as HTMLButtonElement;
 
 describe('AgentSetupCard', () => {
-  it('shows the setup prompt and copies it', async () => {
+  it('shows the prompt, what happens next, and copies the prompt', async () => {
     act(() => root.render(<AgentSetupCard docs={DOCS} />));
     expect(host.textContent).toContain(PROMPT);
-    expect(host.querySelector('a')?.getAttribute('href')).toBe(`${DOCS}/get-started/coding-agent/`);
-    await act(async () => button('Copy').click());
+    expect(host.textContent).toContain('What happens next');
+    expect(host.textContent).toContain('approve the sign-in');
+    const links = [...host.querySelectorAll('a')].map((a) => a.getAttribute('href'));
+    expect(links).toContain(`${DOCS}/get-started/coding-agent/#no-coding-agent-yet`);
+    expect(links).toContain(`${DOCS}/get-started/coding-agent/#by-hand`);
+    await act(async () => button('Copy prompt').click());
     expect(writeText).toHaveBeenCalledWith(PROMPT);
-    expect(host.textContent).toContain('Setup prompt copied');
+    expect(host.textContent).toContain('Prompt copied. Now paste it into your coding agent.');
   });
 
   it('renders nothing on a network without docs', () => {
@@ -45,11 +51,15 @@ describe('AgentSetupCard', () => {
 });
 
 describe('AgentSetupButton', () => {
-  it('copies the prompt and says so', async () => {
+  it('opens a dialog with the prompt and its steps instead of copying silently', async () => {
     act(() => root.render(<AgentSetupButton docs={DOCS} />));
+    expect(document.body.textContent).not.toContain(PROMPT);
     await act(async () => button('Set up your coding agent').click());
+    expect(writeText).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain(PROMPT);
+    expect(document.body.textContent).toContain('What happens next');
+    await act(async () => button('Copy prompt').click());
     expect(writeText).toHaveBeenCalledWith(PROMPT);
-    expect(button('Setup prompt copied')).toBeTruthy();
   });
 
   it('renders nothing on a network without docs', () => {
