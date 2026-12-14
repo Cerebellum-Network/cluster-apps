@@ -15,7 +15,9 @@ import { Login } from '~/pages/Login';
 import { ModelSettings } from '~/pages/ModelSettings';
 import { ProviderAdd } from '~/pages/ProviderAdd';
 import { ProviderConnect } from '~/pages/ProviderConnect';
+import { ProviderEarnings } from '~/pages/ProviderEarnings';
 import { ProviderNodes } from '~/pages/ProviderNodes';
+import { ProviderOverview } from '~/pages/ProviderOverview';
 import { Nodes } from '~/pages/Nodes';
 import { Overview } from '~/pages/Overview';
 import { Plans } from '~/pages/Plans';
@@ -85,8 +87,10 @@ const router = createBrowserRouter([
             path: 'provider',
             element: <RequireArea area="provider" />,
             children: [
-              { index: true, element: <Navigate to="nodes" replace /> },
+              { index: true, element: <Navigate to="overview" replace /> },
+              { path: 'overview', element: <ProviderOverview /> },
               { path: 'nodes', element: <ProviderNodes /> },
+              { path: 'earnings', element: <ProviderEarnings /> },
               { path: 'add', element: <ProviderAdd /> },
               // T30 join test page, reached by an invite link; not in the menu.
               { path: 'join', element: <Moved to="/provider/connect" /> },

@@ -5,6 +5,7 @@ import { Button, Tooltip } from '@mui/material';
 
 import { ApiError, type ConsoleApi } from '~/api/client';
 import { joinApi, type MyMachines as Machines } from '~/api/join';
+import { ReportStrip } from '~/components/providerCharts';
 import { CouldNotRead, Mono, Panel, RowsTable, Status, text } from '~/components/ui';
 import { ConfirmDialog } from '~/modelControl/ConfirmDialog';
 import { ago } from '~/format';
@@ -154,6 +155,16 @@ export function MyMachinesPanel({
               wideOnly: true,
             },
             { label: 'Status', render: (r) => <Status tone={r.status[0]}>{r.status[1]}</Status> },
+            {
+              label: 'Reported in, 30 days',
+              wideOnly: true,
+              render: (r) =>
+                r.reported ? (
+                  <ReportStrip days={r.reported.days} since={r.reported.since} now={Date.now()} />
+                ) : (
+                  <Typography sx={text.caption}>—</Typography>
+                ),
+            },
             {
               label: 'Last report',
               render: (r) => <Typography sx={{ fontSize: 13 }}>{r.lastReport ? ago(r.lastReport) : '—'}</Typography>,

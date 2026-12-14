@@ -54,8 +54,12 @@ export interface ShellContext {
 }
 
 /** The Provider area's menu; what is not built yet is greyed with a "later" tag. */
-const PROVIDE: NavItem[] = [{ to: '/provider/nodes', label: 'My nodes' }];
-const PROVIDE_LATER = ['Performance', 'Cluster', 'Earnings', 'Votes', 'Find clusters'];
+const PROVIDE: NavItem[] = [
+  { to: '/provider/overview', label: 'Overview' },
+  { to: '/provider/nodes', label: 'My nodes' },
+  { to: '/provider/earnings', label: 'Earnings' },
+];
+const PROVIDE_LATER = ['Performance', 'Cluster', 'Votes', 'Find clusters'];
 
 function Later({ label }: { label: string }) {
   return (

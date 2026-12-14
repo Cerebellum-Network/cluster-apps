@@ -421,7 +421,7 @@ export function ProviderConnect() {
           It is a member of {clusterName(inv)} from now on, with the deposit the cluster put down. It shows under My
           nodes with its reports.
         </Typography>
-        <Button variant="contained" sx={{ mt: 2 }} onClick={() => navigate(PROVIDER_HOME)}>
+        <Button variant="contained" sx={{ mt: 2 }} onClick={() => navigate('/provider/nodes')}>
           Open My nodes
         </Button>
       </Box>

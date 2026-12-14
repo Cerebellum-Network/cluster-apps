@@ -45,6 +45,10 @@ export interface Machine {
   stage: string;
   report: MachineReport;
   online: boolean;
+  /** Hours it reported in on each of the last 30 UTC days, oldest first; only in My machines (mine/all). */
+  reported_days?: { day: string; hours: number }[];
+  /** The first hour the backend kept for it: hours before are unknown, not missed. */
+  reported_since?: string;
 }
 
 export interface CheckResult {

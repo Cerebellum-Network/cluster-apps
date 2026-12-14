@@ -2,6 +2,8 @@ import type { MyMachines, ProviderInvite } from '~/api/join';
 import type { Tone } from '~/components/ui';
 import { shortKey } from '~/format';
 
+import { hoursSince } from './providerModel';
+
 /**
  * The provider's own machines (T30) on My nodes: one row per invite that
  * brought one in, and what the header offers next.
@@ -21,6 +23,8 @@ export interface MachineRow {
   byProvider: boolean;
   /** In the cluster (online or not): the provider may take it out. */
   canLeave: boolean;
+  /** Hours reported in per UTC day (My machines only), and when it first reported. */
+  reported?: { days: { day: string; hours: number }[]; since: string };
 }
 
 function status(inv: ProviderInvite): [Tone, string] {
@@ -65,6 +69,10 @@ export function machineRows(list: ProviderInvite[]): MachineRow[] {
         connecting: st[1] === 'Connecting' || st[1] === 'Waiting for the command',
         byProvider: !!inv.by_provider,
         canLeave: inv.status !== 'revoked' && inv.status !== 'expired' && inv.join?.stage === 'joined',
+        reported:
+          m?.reported_days && hoursSince(m) && inv.status !== 'revoked' && inv.join?.stage === 'joined'
+            ? { days: m.reported_days, since: hoursSince(m)! }
+            : undefined,
       };
     });
 }
