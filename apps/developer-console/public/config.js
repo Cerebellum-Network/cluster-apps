@@ -6,4 +6,5 @@
 //   inference { gatewayUrl, modelsCdnUrl },
 //   compute { gatewayUrl }  (the compute gateway: sandboxes and agents, src/compute/computeConfig.ts).
 //   billing { paymentUrl, termsVersion }  (payment-service, src/billing/billingConfig.ts).
+//   docs { url }  (the network's developer docs and the coding-agent setup prompt, src/docs/docsConfig.ts).
 window.__RUNTIME_CONFIG__ = window.__RUNTIME_CONFIG__ || {};

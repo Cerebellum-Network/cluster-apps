@@ -8,3 +8,4 @@ export * from './ComingSoon';
 export * from './Layout';
 export * from './Pill';
 export * from './Experimental';
+export * from './AgentSetup';

@@ -23,6 +23,8 @@ interface ImportMetaEnv {
   readonly VITE_MODELS_CDN_URL?: string;
   // Compute slice: sandboxes and agents (src/compute/computeConfig.ts)
   readonly VITE_COMPUTE_GATEWAY_URL?: string;
+  // Developer docs and the coding-agent setup prompt (src/docs/docsConfig.ts)
+  readonly VITE_DOCS_URL?: string;
 }
 
 interface ImportMeta {
@@ -55,6 +57,10 @@ interface RuntimeConfig {
   /** Compute slice: sandboxes and agents (src/compute/computeConfig.ts). */
   compute?: {
     gatewayUrl?: string;
+  };
+  /** Developer docs, and the coding-agent setup prompt that points into them (src/docs/docsConfig.ts). */
+  docs?: {
+    url?: string;
   };
 }
 

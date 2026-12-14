@@ -17,10 +17,11 @@ import { NavLink, useSearchParams } from 'react-router-dom';
 import { QuickstartDialog } from './Quickstart';
 
 import { useModels } from '~/inference/useInference';
+import { docsConfig } from '~/docs/docsConfig';
 import { useBalance, usePlans, useProfile } from '~/billing/useBilling';
 import { planLine, startNotice } from '~/billing/plans';
 import { usd } from '~/billing/format';
-import { PageHeader, Section, ComingSoon, Pill } from '~/components';
+import { AgentSetupCard, PageHeader, Section, ComingSoon, Pill } from '~/components';
 import { color, text } from '~/theme/tokens';
 import { atCapacityNotice, taskLabel, type ModelCard, type StatusTone } from '~/inference/model';
 import type { GatewayModelStatus } from '~/inference/gateway';
@@ -132,6 +133,13 @@ const Models = () => {
           </Typography>
         </Section>
       </Box>
+
+      {/* Set up a coding agent: the one line for Claude Code, Codex or Cursor (nothing on a network without docs). */}
+      {docsConfig.url && (
+        <Box marginBottom="16px">
+          <AgentSetupCard />
+        </Box>
+      )}
 
       {/* Funds notice (no balance yet). */}
       {!balance.loading && !hasBalance && (
