@@ -5,7 +5,7 @@ import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import { AnalyticsId } from '@cluster-apps/analytics';
 import { ErrorBoundary } from '@cluster-apps/reporting';
 import { Application } from '~/applications';
-import { AgentSetupButton, HomeLayout, Navigation } from '~/components';
+import { HomeLayout, Navigation } from '~/components';
 import { useAccountStore } from '~/hooks';
 import { DISCORD_LINK, DEVELOPER_DOCS_LINK } from '~/constants.ts';
 import { docsConfig } from '~/docs/docsConfig';
@@ -58,7 +58,6 @@ const Home = ({ apps }: HomeProps) => {
       rightElement={<Navigation items={apps} />}
       headerRight={
         <Stack direction="row" spacing={1} alignItems="center">
-          <AgentSetupButton />
           <Button
             variant="text"
             color="secondary"

@@ -3,7 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { AgentSetupButton, AgentSetupCard } from './AgentSetup';
+import { AgentSetupCard } from './AgentSetup';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -26,7 +26,6 @@ afterEach(() => {
   document.body.innerHTML = '';
 });
 
-// The dialog renders in a portal on document.body, so look there, not only in host.
 const button = (label: string) =>
   [...document.body.querySelectorAll('button')].find((b) => b.textContent === label) as HTMLButtonElement;
 
@@ -46,24 +45,6 @@ describe('AgentSetupCard', () => {
 
   it('renders nothing on a network without docs', () => {
     act(() => root.render(<AgentSetupCard docs="" />));
-    expect(host.innerHTML).toBe('');
-  });
-});
-
-describe('AgentSetupButton', () => {
-  it('opens a dialog with the prompt and its steps instead of copying silently', async () => {
-    act(() => root.render(<AgentSetupButton docs={DOCS} />));
-    expect(document.body.textContent).not.toContain(PROMPT);
-    await act(async () => button('Set up your coding agent').click());
-    expect(writeText).not.toHaveBeenCalled();
-    expect(document.body.textContent).toContain(PROMPT);
-    expect(document.body.textContent).toContain('What happens next');
-    await act(async () => button('Copy prompt').click());
-    expect(writeText).toHaveBeenCalledWith(PROMPT);
-  });
-
-  it('renders nothing on a network without docs', () => {
-    act(() => root.render(<AgentSetupButton docs="" />));
     expect(host.innerHTML).toBe('');
   });
 });

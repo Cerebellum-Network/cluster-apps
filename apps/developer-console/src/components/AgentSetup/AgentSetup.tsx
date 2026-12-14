@@ -1,7 +1,5 @@
-import { useState } from 'react';
 import { Box, Button, Stack, Typography, styled } from '@cluster-apps/ui';
-import { Dialog, DialogContent, DialogTitle, IconButton, Link } from '@mui/material';
-import CloseIcon from '@mui/icons-material/Close';
+import { Link } from '@mui/material';
 
 import { useCopy } from '~/applications/Sandboxes/components/bits';
 import { agentSetupGuide, agentSetupPrompt, docsConfig } from '~/docs/docsConfig';
@@ -37,8 +35,9 @@ const Kbd = styled('code')({ font: `12.5px/1.5 ${mono}` });
  * (<docs>/agent-setup.md: install the Cere plugin and the cere CLI, sign in
  * through this console, run one sandbox to check the account, report). The
  * prompt is shown, not only copied, with what happens after the paste: a copy
- * button alone leaves people asking "now what?". Shown only on a network with
- * docs (src/docs/docsConfig.ts).
+ * button alone leaves people asking "now what?". It is a one-time step, so it
+ * sits on the landing page (Inference) only, not in the header of every page.
+ * Shown only on a network with docs (src/docs/docsConfig.ts).
  */
 export const AgentSetupBody = ({ docs = docsConfig.url }: { docs?: string }) => {
   const [copied, copy] = useCopy();
@@ -112,50 +111,5 @@ export const AgentSetupCard = ({ docs = docsConfig.url }: { docs?: string }) => 
     <Section title="Build with your coding agent">
       <AgentSetupBody docs={docs} />
     </Section>
-  );
-};
-
-export const AgentSetupDialog = ({
-  open,
-  onClose,
-  docs = docsConfig.url,
-}: {
-  open: boolean;
-  onClose: () => void;
-  docs?: string;
-}) => (
-  <Dialog open={open} onClose={onClose} maxWidth="sm" fullWidth aria-labelledby="agent-setup-title">
-    <DialogTitle
-      id="agent-setup-title"
-      sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2 }}
-    >
-      <Typography component="span" sx={text.title}>
-        Set up your coding agent
-      </Typography>
-      <IconButton aria-label="Close" onClick={onClose} size="small">
-        <CloseIcon fontSize="small" />
-      </IconButton>
-    </DialogTitle>
-    <DialogContent dividers>{open && <AgentSetupBody docs={docs} />}</DialogContent>
-  </Dialog>
-);
-
-/** The header's button, on every page: opens the dialog (it does not copy on its own). Nothing without docs. */
-export const AgentSetupButton = ({ docs = docsConfig.url }: { docs?: string }) => {
-  const [open, setOpen] = useState(false);
-  if (!agentSetupPrompt(docs)) return null;
-  return (
-    <>
-      <Button
-        variant="outlined"
-        color="secondary"
-        size="small"
-        onClick={() => setOpen(true)}
-        sx={{ borderRadius: '999px', whiteSpace: 'nowrap' }}
-      >
-        Set up your coding agent
-      </Button>
-      <AgentSetupDialog open={open} onClose={() => setOpen(false)} docs={docs} />
-    </>
   );
 };
