@@ -11,7 +11,7 @@
  *
  * The prompt points at `<docs>/agent-setup.md`, the steps a coding agent follows
  * (published with the docs): install the Cere plugin and the cere CLI, sign in,
- * store the inference credential, and check that a sandbox can call a model.
+ * and run one sandbox to check the account.
  */
 import { config } from '~/config';
 

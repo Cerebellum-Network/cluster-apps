@@ -23,7 +23,7 @@ const Prompt = styled('code')(({ theme }) => ({
 /**
  * "Set up your coding agent": the one line a developer pastes into Claude Code,
  * Codex or another coding agent, which fetches the docs' setup steps (the Cere
- * plugin, the cere CLI, the sign-in, a check that a sandbox can call a model).
+ * plugin, the cere CLI, the sign-in, one sandbox to check the account).
  * Shown only on a network with docs (src/docs/docsConfig.ts).
  */
 export const AgentSetupCard = ({ docs = docsConfig.url }: { docs?: string }) => {
@@ -34,7 +34,7 @@ export const AgentSetupCard = ({ docs = docsConfig.url }: { docs?: string }) => 
     <Section title="Build with your coding agent">
       <Typography sx={text.secondary} marginBottom="12px">
         Using Claude Code, Codex or Cursor? Paste this line into it. It installs the Cere plugin and the cere CLI, signs
-        you in here, and checks that your sandboxes can call models. Then ask it for the agent you need, such as a voice
+        you in here, and runs one sandbox to check your account. Then ask it for the agent you need, such as a voice
         agent that transcribes in real time.
       </Typography>
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} alignItems={{ sm: 'center' }}>
