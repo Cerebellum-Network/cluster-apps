@@ -185,3 +185,14 @@ export const minutesText = (min: number) =>
     : min < 48 * 60
       ? `${Math.floor(min / 60)} h ${min % 60} min`
       : `${Math.round(min / 1440)} days`;
+
+/**
+ * The newest eras (polled, so new ones appear on top) and the eras loaded so
+ * far: each era once, newest first. Keep every era shown in `loaded` when a
+ * page comes in, so an era a poll pushed out of the newest stays in the list.
+ */
+export function withOlder<T extends { era: number }>(newest: T[], loaded: T[]): T[] {
+  const byEra = new Map<number, T>();
+  for (const e of [...loaded, ...newest]) byEra.set(e.era, e);
+  return [...byEra.values()].sort((a, b) => b.era - a.era);
+}

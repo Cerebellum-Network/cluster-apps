@@ -17,6 +17,7 @@ import {
   sumDays,
   uptime,
   uptimeText,
+  withOlder,
 } from './providerModel';
 
 const NOW = Date.parse('2026-12-14T10:30:00Z');
@@ -248,5 +249,18 @@ describe('late payouts', () => {
     expect(minutesText(45)).toBe('45 min');
     expect(minutesText(220)).toBe('3 h 40 min');
     expect(minutesText(4320)).toBe('3 days');
+  });
+});
+
+describe('older eras', () => {
+  const e = (era: number, rewarded = '1') => ({ era, rewarded });
+  it('lists the newest and the loaded eras, each once, newest first', () => {
+    expect(withOlder([e(9), e(8), e(7)], [e(9), e(8), e(7), e(6), e(5)]).map((x) => x.era)).toEqual([9, 8, 7, 6, 5]);
+    // A poll pushed era 7 out of the newest: it stays, from what was loaded.
+    expect(withOlder([e(10), e(9), e(8)], [e(9), e(8), e(7), e(6)]).map((x) => x.era)).toEqual([10, 9, 8, 7, 6]);
+    expect(withOlder([], [e(3)]).map((x) => x.era)).toEqual([3]);
+  });
+  it('takes the polled copy of an era it has twice', () => {
+    expect(withOlder([e(9, '2')], [e(9, '1')])[0].rewarded).toBe('2');
   });
 });
