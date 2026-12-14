@@ -9,3 +9,4 @@ export * from './Layout';
 export * from './Pill';
 export * from './Experimental';
 export * from './AgentSetup';
+export * from './FundsNotice';

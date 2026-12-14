@@ -1,7 +1,7 @@
 import { ReactNode, ComponentType } from 'react';
 
-/** Sidebar grouping, from the mockup: core services vs the account area. */
-export type AppGroup = 'services' | 'account';
+/** Sidebar grouping, from the mockup: Home on its own, core services, the account area. */
+export type AppGroup = 'home' | 'services' | 'account';
 
 /** A sub-page shown under an expanded sidebar item (e.g. Inference → Models…). */
 export type SubNavItem = {

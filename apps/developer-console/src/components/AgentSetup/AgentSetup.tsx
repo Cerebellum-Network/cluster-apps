@@ -36,7 +36,7 @@ const Kbd = styled('code')({ font: `12.5px/1.5 ${mono}` });
  * through this console, run one sandbox to check the account, report). The
  * prompt is shown, not only copied, with what happens after the paste: a copy
  * button alone leaves people asking "now what?". It is a one-time step, so it
- * sits on the landing page (Inference) only, not in the header of every page.
+ * sits on the Home page (applications/Start) only, not in every page's header.
  * Shown only on a network with docs (src/docs/docsConfig.ts).
  */
 export const AgentSetupBody = ({ docs = docsConfig.url }: { docs?: string }) => {
@@ -104,7 +104,7 @@ export const AgentSetupBody = ({ docs = docsConfig.url }: { docs?: string }) => 
   );
 };
 
-/** The landing page's card: the prompt and its steps inline. Nothing on a network without docs. */
+/** Home's card: the prompt and its steps inline. Nothing on a network without docs. */
 export const AgentSetupCard = ({ docs = docsConfig.url }: { docs?: string }) => {
   if (!agentSetupPrompt(docs)) return null;
   return (

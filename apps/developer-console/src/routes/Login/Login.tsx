@@ -109,8 +109,7 @@ const Login = observer(() => {
     // parameter), query and hash included: a deep link or a Stripe return
     // comes first; else the plan chosen here.
     const back = returnPath(location.state);
-    const to =
-      back !== '/' || !chosen ? back : isPaid(chosen) ? `/billing?plan=${encodeURIComponent(chosen.id)}` : '/inference';
+    const to = back !== '/' || !chosen ? back : isPaid(chosen) ? `/billing?plan=${encodeURIComponent(chosen.id)}` : '/';
     return <Navigate to={to} replace />;
   }
 
