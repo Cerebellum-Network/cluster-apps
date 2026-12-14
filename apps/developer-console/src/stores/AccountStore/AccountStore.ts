@@ -272,6 +272,7 @@ export class AccountStore implements Account {
     if (!addr) return;
     try {
       const d = await this.chain.getDeposit(addr);
+      if (this.session?.address !== addr) return; // signed out or switched meanwhile
       runInAction(() => {
         this._deposit = d;
       });
@@ -285,6 +286,7 @@ export class AccountStore implements Account {
     if (!addr) return;
     try {
       const b = await this.chain.getBalance(addr);
+      if (this.session?.address !== addr) return; // signed out or switched meanwhile
       runInAction(() => {
         this._balance = b;
       });
