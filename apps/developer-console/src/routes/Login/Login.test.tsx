@@ -109,12 +109,12 @@ describe('Choose a plan, signed out', () => {
     expect(where()).toBe('/billing?plan=pro');
   });
 
-  it('Choose Free signs in, then lands on the dashboard, not billing', async () => {
+  it('Choose Free signs in, then lands on Home, not billing', async () => {
     await render('idle');
     await act(async () => button('Choose Free').click());
     expect(connect).toHaveBeenCalledTimes(1);
     await render('connected');
-    expect(where()).not.toContain('/billing');
+    expect(where()).toBe('/');
   });
 
   it('a cancelled sign-in invokes nothing more and clears the stored plan', async () => {

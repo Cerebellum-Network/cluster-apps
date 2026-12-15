@@ -10,7 +10,8 @@ import { NO_WALLET_HERE, useCanSign } from '~/compute/walletSigning';
 import { useOwnerBuckets } from '~/inference/useInference';
 import { storageConfig } from '~/storage/storageConfig';
 import { color, mono, text } from '~/theme/tokens';
-import { CodeBlock, useCopy } from '../Sandboxes/components/bits';
+import { useCopy } from '~/hooks/useCopy';
+import { CodeBlock } from '../Sandboxes/components/bits';
 import { BucketChip, Mono } from '../Sandboxes/components/ui';
 import { StorageContinue } from '~/components/StorageContinue';
 

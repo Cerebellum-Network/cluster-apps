@@ -28,6 +28,6 @@ const pick = (key: keyof Runtime, fromEnv: string | undefined): string | undefin
 export const clusterConfig = {
   /** This cluster's console backend: GET /api/v1/public/cluster. */
   consoleBackendUrl: pick('consoleBackendUrl', env.VITE_CONSOLE_BACKEND_URL),
-  /** The docs site; Docs and the service cards' "Read the … docs" link into it. */
+  /** The docs site, as configured. Pages read it through src/docs/docsConfig.ts, which falls back to the network's own. */
   docsUrl: pick('docsUrl', env.VITE_DOCS_URL),
 };
