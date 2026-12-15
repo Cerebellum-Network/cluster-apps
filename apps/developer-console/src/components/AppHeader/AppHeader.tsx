@@ -13,8 +13,8 @@ export type AppHeaderProps = {
 
 /**
  * The app's top bar (#192 review): 56px, white with a bottom border, the logo and
- * product name on the left, Docs/Discord + the account menu on the right. Supplied
- * as the shared Layout's `header` override so the shared package is untouched.
+ * product name on the left, Docs/Discord + the account menu on the right. Rendered
+ * by HomeLayout's app shell, which keeps it fixed above the scrolling page.
  */
 const AppHeader = ({ right }: AppHeaderProps) => (
   <Box
