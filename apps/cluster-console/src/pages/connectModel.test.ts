@@ -1,24 +1,38 @@
 import { describe, expect, it } from 'vitest';
 
-import type { CheckResult, ProviderInvite } from '~/api/join';
+import type { CheckResult, ChecksRun, Machine, ProviderInvite } from '~/api/join';
 
-import { checksDue, connectView, installCommand, mayBeStarting, type PageState } from './connectModel';
+import {
+  cap,
+  checksDue,
+  connectView,
+  endedText,
+  installCommand,
+  machineName,
+  mayBeStarting,
+  passedChecks,
+  type PageState,
+  type Row,
+} from './connectModel';
 
 const KEY = '7d1746d31cde682bc5f0a409ede5c2740347448238f862e28aa5b42b056b464b';
-const base: ProviderInvite = {
+const PORTS = { http: 8080, grpc: 9090, p2p: 9070 };
+/** An invite link nobody has claimed. */
+const link: ProviderInvite = {
   id: 'i1',
-  status: 'claimed',
-  expires_at: '2026-12-11T00:00:00Z',
-  claimed_at: '2026-12-10T00:00:00Z',
+  status: 'open',
+  expires_at: '2026-12-17T00:00:00Z',
+  claimed_at: null,
   revoked_at: null,
   join_code: null,
   cluster: { id: 'ce1eaa', name: '' },
   join: null,
 };
-const machine = (online = true) => ({
+const mine: ProviderInvite = { ...link, status: 'machine_registered', claimed_at: '2026-12-10T00:00:00Z' };
+const machine = (p: Partial<Machine['report']> = {}, online = true): Machine => ({
   node_key: KEY,
-  registered_at: '',
-  last_report_at: '',
+  registered_at: '2026-12-10T00:00:00Z',
+  last_report_at: '2026-12-10T00:10:00Z',
   skew_ms: 0,
   reports: 3,
   stage: 'started',
@@ -31,20 +45,25 @@ const machine = (online = true) => ({
     stage: 'started',
     mode: 'storage',
     installer: 't30-machine-0.1',
+    name: 'rhein-02',
     host: '203.0.113.7',
-    ports: { http: 8080, grpc: 9090, p2p: 9070 },
-    hardware: { cpus: 12, memory_mb: 0, disk_free_gb: 21 },
+    ports: PORTS,
+    hardware: { cpus: 12, memory_mb: 65536, disk_free_gb: 1800 },
+    ...p,
   },
 });
 const pass = (name: string): CheckResult => ({ name, status: 'pass', detail: `${name} is fine`, ms: 1 });
+const fail = (name: string): CheckResult => ({ name, status: 'fail', detail: `${name} failed`, ms: 1 });
 const ALL = ['address', 'node_info', 'grpc_port', 'p2p_tls', 'node_key_free', 'wallet_funds'];
-const checks = (results: CheckResult[]) => ({
-  checked_at: '',
+const checks = (results: CheckResult[], p: Partial<ChecksRun> = {}): ChecksRun => ({
+  checked_at: '2026-12-10T00:11:00Z',
   node_key: KEY,
-  host: '',
-  address: '',
+  host: '203.0.113.7',
+  ports: PORTS,
+  address: '203.0.113.7',
   passed: results.every((r) => r.status === 'pass'),
   results,
+  ...p,
 });
 const al = (state: 'requested' | 'added' | 'removed') => ({
   node_key: KEY,
@@ -65,127 +84,227 @@ const stage = (s: NonNullable<ProviderInvite['join']>['stage']) => ({
   stash: null,
   updated_at: '',
 });
-const page = (p: Partial<PageState> = {}): PageState => ({ feesReady: false, checking: false, signing: false, ...p });
-const states = (rows: { key: string; state: string }[]) => Object.fromEntries(rows.map((r) => [r.key, r.state]));
+const page = (p: Partial<PageState> = {}): PageState => ({
+  signedIn: true,
+  spendable: 0n,
+  checking: false,
+  signing: false,
+  words: (n) => `${n} CERE`,
+  ...p,
+});
+const out = page({ signedIn: false });
+const states = (rows: Row[]) => Object.fromEntries(rows.map((r) => [r.key, r.state]));
+const row = (rows: Row[], key: string) => rows.find((r) => r.key === key)!;
+const ROWS = ['system', 'gpu', 'disk', 'network', 'node', 'inference', 'sandboxes', 'storage'];
 
-describe('connectView', () => {
-  it('waits for the command before the machine reports', () => {
-    const v = connectView(base, page());
-    expect(v.phase).toBe('setup');
-    expect(v.steps).toEqual(['done', 'now', 'later']);
-    expect(v.setup[0]).toMatchObject({ key: 'machine', state: 'wait' });
-    expect(v.setup.every((r) => r.state === 'wait')).toBe(true);
-    expect(v.setup.map((r) => r.key)).not.toContain('gpu_health');
-    expect(v.name).toBe('your node');
-  });
-
-  it('shows the machine and spins the first check while checking', () => {
-    const v = connectView({ ...base, machine: machine() }, page({ checking: true }));
-    expect(v.setup[0].state).toBe('ok');
-    expect(v.setup[0].detail).toContain('203.0.113.7 · 12 cores · 21 GB free');
-    expect(v.setup[0].detail).not.toContain('memory'); // no figure is better than 0 GB
-    expect(v.setup[1]).toMatchObject({ key: 'address', state: 'run' });
-    expect(v.setup.slice(2).every((r) => r.state === 'wait')).toBe(true);
-    expect(v.name).toBe('node 7d1746…464b');
-  });
-
-  it('gives a fix for each check that failed, and stays on setup', () => {
-    const results = ALL.map(pass);
-    results[2] = { name: 'grpc_port', status: 'fail', detail: 'port 9090: connection refused', ms: 2 };
-    results[5] = { name: 'wallet_funds', status: 'unknown', detail: '', ms: 2 };
-    const v = connectView({ ...base, machine: machine(), checks: checks(results) }, page());
-    expect(v.phase).toBe('setup');
-    const grpc = v.setup.find((r) => r.key === 'grpc_port')!;
-    expect(grpc).toMatchObject({ state: 'fail', detail: 'Port 9090: connection refused.' });
-    expect(grpc.fix).toMatch(/firewall/);
-    expect(v.setup.find((r) => r.key === 'wallet_funds')).toMatchObject({
-      state: 'fail',
-      detail: 'Could not be checked.',
+describe('the steps', () => {
+  it('sets the machine up first, signed out, then signs in, then earns', () => {
+    expect(connectView(link, out)).toMatchObject({ phase: 'setup', steps: ['now', 'later', 'later'] });
+    const passed = { ...link, machine: machine(), checks: checks(ALL.map(pass)) };
+    expect(connectView(passed, out)).toMatchObject({ phase: 'signin', steps: ['done', 'now', 'later'] });
+    expect(connectView({ ...passed, status: 'machine_registered' }, page())).toMatchObject({
+      phase: 'earn',
+      steps: ['done', 'done', 'now'],
     });
-    expect(v.setup.find((r) => r.key === 'address')!.state).toBe('ok');
   });
 
-  it('says a machine that stopped reporting needs looking at', () => {
-    const v = connectView({ ...base, machine: machine(false) }, page());
-    expect(v.setup[0].state).toBe('fail');
-    expect(v.setup[0].fix).toMatch(/same key/);
+  it('asks for the wallet that took a link when the link is taken', () => {
+    expect(connectView({ ...link, status: 'claimed' }, out).phase).toBe('signin');
   });
 
-  it('shows the GPU check only when the machine has one', () => {
-    const v = connectView({ ...base, machine: machine(), checks: checks([...ALL, 'gpu_health'].map(pass)) }, page());
-    expect(v.setup.map((r) => r.key)).toContain('gpu_health');
+  it('is already signed in for the next machine', () => {
+    expect(connectView({ ...mine, status: 'claimed' }, page())).toMatchObject({
+      phase: 'setup',
+      steps: ['now', 'done', 'later'],
+    });
   });
 
-  it('moves to start earning once every check passed: fees first, then one confirmation', () => {
-    const inv = { ...base, machine: machine(), checks: checks(ALL.map(pass)) };
-    let v = connectView(inv, page());
-    expect(v.phase).toBe('earn');
-    expect(v.steps).toEqual(['done', 'done', 'now']);
+  it('ends on a revoked or expired invite, even for a member', () => {
+    expect(connectView({ ...mine, status: 'revoked', machine: machine(), join: stage('joined') }, page()).phase).toBe(
+      'ended',
+    );
+    expect(connectView({ ...link, status: 'expired' }, out).phase).toBe('ended');
+  });
+});
+
+describe('the checks', () => {
+  it('always shows every row, waiting before the machine reports', () => {
+    const v = connectView(link, out).setup;
+    expect(v.map((r) => r.key)).toEqual(ROWS);
+    expect(states(v)).toMatchObject({ system: 'wait', gpu: 'wait', disk: 'wait', network: 'wait', node: 'wait' });
+    expect(v[0].detail).toMatch(/Waiting for the command/);
+  });
+
+  it('never shows as passed what the cluster does not test', () => {
+    const v = connectView({ ...mine, machine: machine(), checks: checks(ALL.map(pass)) }, page()).setup;
+    expect(v.map((r) => r.key)).toEqual(ROWS);
+    expect(states(v)).toEqual({
+      system: 'ok',
+      gpu: 'none',
+      disk: 'ok',
+      network: 'ok',
+      node: 'ok',
+      inference: 'none',
+      sandboxes: 'none',
+      storage: 'none',
+    });
+    expect(row(v, 'system').detail).toBe('12 cores, 64 GB memory. Node key 7d1746…464b.');
+    expect(row(v, 'disk').detail).toBe('1.8 TB free.');
+    expect(row(v, 'inference').detail).toBe('Needs a GPU.');
+  });
+
+  it('shows the GPU the machine has, and the GPU check when there was one', () => {
+    const hardware = { cpus: 8, memory_mb: 0, disk_free_gb: 21, gpus: ['NVIDIA L4 (23034 MiB)'] };
+    const m = machine({ hardware });
+    expect(row(connectView({ ...mine, machine: m }, page()).setup, 'gpu')).toMatchObject({
+      state: 'ok',
+      detail: 'NVIDIA L4 (23034 MiB).',
+    });
+    expect(row(connectView({ ...mine, machine: m }, page()).setup, 'system').detail).not.toContain('memory'); // no figure is better than 0 GB
+    const v = connectView({ ...mine, machine: m, checks: checks([fail('gpu_health')]) }, page()).setup;
+    expect(row(v, 'gpu')).toMatchObject({ state: 'fail', detail: 'Gpu_health failed.' });
+    expect(row(v, 'gpu').fix).toMatch(/NVIDIA/);
+  });
+
+  it('says every check of a row that failed, with its fix', () => {
+    const results = ALL.map((n) => (n === 'grpc_port' || n === 'p2p_tls' ? fail(n) : pass(n)));
+    const v = connectView({ ...mine, machine: machine(), checks: checks(results) }, page());
+    expect(v.phase).toBe('setup');
+    expect(row(v.setup, 'network')).toMatchObject({ state: 'fail', detail: 'Grpc_port failed. P2p_tls failed.' });
+    expect(row(v.setup, 'network').fix).toMatch(/gRPC port.*P2P port/);
+    expect(row(v.setup, 'node').state).toBe('ok');
+  });
+
+  it('keeps passed rows, and what is wrong with the rest, while it checks again', () => {
+    const inv = {
+      ...mine,
+      machine: machine(),
+      checks: checks(ALL.map((n) => (n === 'grpc_port' ? fail(n) : pass(n)))),
+    };
+    const before = connectView(inv, page()).setup;
+    const during = connectView(inv, page({ checking: true })).setup;
+    expect(states(during)).toMatchObject({ node: 'ok', network: 'run' });
+    expect(row(during, 'network').detail).toBe(row(before, 'network').detail);
+    expect(row(during, 'network').fix).toBe(row(before, 'network').fix);
+  });
+
+  it('never hides a check that did not pass: the wallet’s shows only then', () => {
+    const results = ALL.map((n) => (n === 'wallet_funds' ? fail(n) : pass(n)));
+    const v = connectView({ ...mine, machine: machine(), checks: checks(results) }, page());
+    expect(v.phase).toBe('setup');
+    expect(row(v.setup, 'wallet')).toMatchObject({ state: 'fail', detail: 'Wallet_funds failed.' });
+  });
+
+  it('says a check that could not be made is not the machine’s fault', () => {
+    const r = { name: 'node_key_free', status: 'unknown', detail: '', ms: 1 };
+    const v = connectView({ ...mine, machine: machine(), checks: checks([pass('node_info'), r]) }, page()).setup;
+    expect(row(v, 'node')).toMatchObject({ state: 'fail', detail: 'Could not be checked.' });
+    expect(row(v, 'node').fix).toMatch(/could not check this just now/);
+  });
+
+  it('waits on the node’s own checks while it starts, and still fails the others', () => {
+    const inv = {
+      ...mine,
+      machine: machine(),
+      checks: checks([pass('address'), fail('node_info'), fail('grpc_port'), fail('p2p_tls')]),
+    };
+    const v = connectView(inv, page({ starting: true })).setup;
+    expect(states(v)).toMatchObject({ network: 'wait', node: 'wait' });
+    expect(row(v, 'node').fix).toBeUndefined();
+    const bad = { ...inv, checks: checks([fail('address'), fail('grpc_port')]) };
+    expect(row(connectView(bad, page({ starting: true })).setup, 'network').state).toBe('fail');
+  });
+
+  it('says a machine that stopped needs looking at, and repeats what the machine reports', () => {
+    const off = connectView({ ...mine, machine: machine({}, false) }, page()).setup;
+    expect(off[0].state).toBe('fail');
+    expect(off[0].fix).toMatch(/keeps its key/);
+    const noted = connectView({ ...mine, machine: machine({ problems: ['20 GB of free disk'] }) }, page()).setup;
+    expect(noted[0]).toMatchObject({ state: 'ok', fix: 'The machine reports: 20 GB of free disk.' });
+  });
+});
+
+describe('a machine that moved after it passed', () => {
+  const passed = checks(ALL.map(pass));
+  it.each([{ host: '203.0.113.8' }, { ports: { ...PORTS, http: 8081 } }, { ports: { http: 8080, grpc: 9090 } }])(
+    'is checked again before it can be registered: %j',
+    (moved) => {
+      const inv = { ...mine, machine: machine(moved), checks: passed, allowlist: al('requested') };
+      expect(passedChecks(inv)).toBe(false);
+      expect(checksDue(inv, 0)).toBe(true);
+      expect(connectView(inv, page({ spendable: 100n }))).toMatchObject({ phase: 'setup', confirm: null });
+    },
+  );
+  it('stays in earn once it is registered: the chain has its address', () => {
+    const inv = { ...mine, machine: machine({ host: '203.0.113.8' }), checks: passed, join: stage('created') };
+    expect(connectView(inv, page()).phase).toBe('earn');
+  });
+});
+
+describe('start earning', () => {
+  const ready = { ...mine, machine: machine(), checks: checks(ALL.map(pass)), allowlist: al('requested') };
+  const fees = { needed: '50', sent: true };
+
+  it('waits for the fees the backend names, however small, then registers once', () => {
+    let v = connectView({ ...ready, allowlist: undefined, fees: { ...fees, sent: false } }, page());
     expect(states(v.earn)).toEqual({ fees: 'wait', register: 'wait', deposit: 'wait', join: 'wait' });
+    v = connectView({ ...ready, fees }, page({ spendable: 49n }));
+    expect(states(v.earn)).toMatchObject({ fees: 'run', register: 'wait' });
     expect(v.confirm).toBeNull();
-
-    v = connectView({ ...inv, allowlist: al('requested') }, page());
-    expect(states(v.earn).fees).toBe('run');
-
-    v = connectView({ ...inv, allowlist: al('requested') }, page({ feesReady: true, deposit: '10 CERE' }));
+    v = connectView({ ...ready, fees }, page({ spendable: 50n, deposit: '10 CERE' }));
     expect(states(v.earn)).toMatchObject({ fees: 'ok', register: 'act' });
     expect(v.confirm).toBe('register');
+    expect(v.earn[0].detail).toBe('Covered by the cluster.');
     expect(v.earn[2].detail).toContain('the 10 CERE deposit');
-
-    v = connectView({ ...inv, allowlist: al('requested') }, page({ feesReady: true, signing: true }));
+    v = connectView({ ...ready, fees }, page({ spendable: 50n, signing: true }));
     expect(states(v.earn).register).toBe('run');
     expect(v.confirm).toBeNull();
   });
 
+  it('does not say the cluster paid when the wallet pays itself', () => {
+    const own = connectView({ ...ready, fees: { needed: '50', sent: false } }, page({ spendable: 500n })).earn[0];
+    expect(own.state).toBe('ok');
+    expect(own.detail).toMatch(/About 50 CERE from your wallet/);
+    expect(connectView(ready, page()).earn[0]).toMatchObject({ state: 'ok', detail: 'Your wallet pays them.' });
+  });
+
+  it('says whether the wallet is asked again', () => {
+    expect(connectView(ready, page()).earn[1].detail).toMatch(/asks you to confirm once/);
+    expect(connectView(ready, page({ presigned: true })).earn[1].detail).toMatch(/when you signed in/);
+  });
+
   it('follows the chain: registered, staked, member', () => {
-    const inv = { ...base, machine: machine(), checks: checks(ALL.map(pass)), allowlist: al('requested') };
-    let v = connectView({ ...inv, join: stage('created') }, page());
+    let v = connectView({ ...ready, join: stage('created') }, page());
     expect(states(v.earn)).toEqual({ fees: 'ok', register: 'ok', deposit: 'run', join: 'wait' });
-    v = connectView({ ...inv, join: stage('staked') }, page());
+    v = connectView({ ...ready, join: stage('staked') }, page());
     expect(states(v.earn)).toMatchObject({ deposit: 'ok', join: 'run' });
-    v = connectView({ ...inv, join: stage('joined') }, page());
-    expect(v.phase).toBe('done');
-    expect(v.steps).toEqual(['done', 'done', 'done']);
-    expect(v.earn[3].detail).toBe('Node 7d1746…464b is a member of cluster ce1eaa.');
-  });
-
-  it('stays in earn when the checks are re-run after the node registered', () => {
-    const v = connectView({ ...base, machine: machine(), join: stage('created') }, page({ checking: true }));
-    expect(v.phase).toBe('earn');
-  });
-
-  it('asks for one confirmation only: the cluster adds the staked node', () => {
-    const inv = {
-      ...base,
-      machine: machine(),
-      checks: checks(ALL.map(pass)),
-      allowlist: al('added'),
-      join: stage('staked'),
-    };
-    const v = connectView(inv, page());
-    expect(v.earn[3]).toMatchObject({ state: 'run', detail: 'The cluster adds it.' });
     expect(v.confirm).toBeNull();
-  });
-
-  it('ends on a revoked invite, even for a member', () => {
-    const v = connectView({ ...base, status: 'revoked', machine: machine(), join: stage('joined') }, page());
-    expect(v.phase).toBe('ended');
+    v = connectView({ ...ready, join: stage('joined') }, page());
+    expect(v).toMatchObject({ phase: 'done', steps: ['done', 'done', 'done'] });
+    expect(v.earn[3].detail).toBe('rhein-02 is a member of cluster ce1eaa.');
   });
 });
 
-describe('machine row', () => {
-  it('shows the node version and what the machine reports', () => {
-    const m = machine();
-    const v = connectView(
-      {
-        ...base,
-        machine: { ...m, report: { ...m.report, node_version: 'v1.2.3', problems: ['2 CPU cores, below the 4'] } },
-      },
-      page(),
+describe('names and ends', () => {
+  it('calls a machine by its own name, else by its key', () => {
+    expect(machineName(machine())).toBe('rhein-02');
+    expect(machineName(machine({ name: undefined }))).toBe('node 7d1746…464b');
+    expect(machineName(undefined)).toBe('your machine');
+    expect(['rhein-02', 'node 7d1746…464b', 'your machine'].map(cap)).toEqual([
+      'rhein-02',
+      'Node 7d1746…464b',
+      'Your machine',
+    ]);
+  });
+
+  it('says who ended it', () => {
+    const revoked = { ...mine, status: 'revoked' as const, machine: machine(), allowlist: al('removed') };
+    expect(endedText({ ...revoked, left_at: '2026-12-11T10:00:00Z' }).title).toBe(
+      'You took rhein-02 out of the cluster',
     );
-    expect(v.setup[0].detail).toContain('Node v1.2.3.');
-    expect(v.setup[0].state).toBe('ok');
-    expect(v.setup[0].fix).toBe('The machine reports: 2 CPU cores, below the 4.');
+    expect(endedText(revoked).title).toBe('The cluster removed rhein-02');
+    expect(endedText({ ...revoked, allowlist: { ...al('removed'), reclaimed_at: 'x' } }).body).toMatch(/went back/);
+    expect(endedText({ ...link, status: 'expired' }).title).toBe('This link has expired');
   });
 });
 
@@ -197,61 +316,46 @@ describe('installCommand', () => {
   });
 });
 
-describe('a node that is still starting', () => {
-  it('waits on the node checks instead of asking to fix them, and still fails the others', () => {
-    const fail = (name: string): CheckResult => ({ name, status: 'fail', detail: `${name} failed`, ms: 1 });
-    const inv = {
-      ...base,
-      machine: machine(),
-      checks: checks([pass('address'), fail('node_info'), fail('grpc_port'), fail('p2p_tls'), fail('wallet_funds')]),
-    };
-    const starting = connectView(inv, page({ starting: true })).setup;
-    expect(states(starting)).toMatchObject({
-      node_info: 'wait',
-      grpc_port: 'wait',
-      p2p_tls: 'wait',
-      wallet_funds: 'fail',
-    });
-    expect(starting.find((r) => r.key === 'node_info')?.fix).toBeUndefined();
-    expect(states(connectView(inv, page()).setup)).toMatchObject({
-      node_info: 'fail',
-      grpc_port: 'fail',
-      p2p_tls: 'fail',
-    });
-  });
-});
-
 describe('checksDue', () => {
   const T = Date.parse('2026-12-11T08:19:30Z');
   const at = (ms: number) => new Date(T + ms).toISOString();
-  const failed = { ...checks([{ ...pass('node_info'), status: 'fail' as const }]), checked_at: at(0) };
-  const inv = (m: ReturnType<typeof machine>, c?: ReturnType<typeof checks>): ProviderInvite => ({
-    ...base,
+  const failed = checks([fail('node_info')], { checked_at: at(0) });
+  const inv = (m: Machine, c?: ChecksRun): ProviderInvite => ({
+    ...mine,
     machine: { ...m, registered_at: at(-3_000), last_report_at: at(-3_000) },
     checks: c,
   });
 
   it('checks a machine that reported and was not checked yet, but not one that stopped', () => {
     expect(checksDue(inv(machine()), T)).toBe(true);
-    expect(checksDue(inv(machine(false)), T)).toBe(false);
-    expect(checksDue({ ...base }, T)).toBe(false);
+    expect(checksDue(inv(machine({}, false)), T)).toBe(false);
+    expect(checksDue(mine, T)).toBe(false);
   });
   it('checks again 20 s after a failed run, without waiting for the next report', () => {
     expect(checksDue(inv(machine(), failed), T + 19_999)).toBe(false);
     expect(checksDue(inv(machine(), failed), T + 20_000)).toBe(true);
   });
-  it('checks again at once when the machine reports after a failed run', () => {
+  it('checks again at once when the machine reports after a failed run, by time and not by text', () => {
     const i = inv(machine(), failed);
     i.machine = { ...i.machine!, last_report_at: at(1_000) };
     expect(checksDue(i, T + 1_000)).toBe(true);
+    // Later, though it sorts before as text: 08:19:30.5Z is after 08:19:30Z.
+    i.machine = { ...i.machine!, last_report_at: '2026-12-11T08:19:30.5Z' };
+    i.checks = { ...failed, checked_at: '2026-12-11T08:19:30Z' };
+    expect(checksDue(i, T + 500)).toBe(true);
   });
   it('does not check again after a passed run', () => {
-    expect(checksDue(inv(machine(), { ...checks([pass('node_info')]), checked_at: at(0) }), T + 60_000)).toBe(false);
+    expect(checksDue(inv(machine(), checks(ALL.map(pass), { checked_at: at(0) })), T + 60_000)).toBe(false);
+  });
+  it('asks the wallet after sign-in when the run before it could not', () => {
+    const i = inv(machine(), checks([pass('node_info')], { checked_at: at(0) }));
+    expect(checksDue(i, T, false)).toBe(false);
+    expect(checksDue(i, T, true)).toBe(true);
   });
   it('says the node may still be starting for 3 minutes after its first report, only after a failed run', () => {
     expect(mayBeStarting(inv(machine(), failed), T)).toBe(true);
     expect(mayBeStarting(inv(machine(), failed), T - 3_000 + 180_000)).toBe(false);
     expect(mayBeStarting(inv(machine()), T)).toBe(false);
-    expect(mayBeStarting(inv(machine(false), failed), T)).toBe(false);
+    expect(mayBeStarting(inv(machine({}, false), failed), T)).toBe(false);
   });
 });

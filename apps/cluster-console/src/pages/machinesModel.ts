@@ -1,6 +1,7 @@
 import type { MyMachines, ProviderInvite } from '~/api/join';
 import type { Tone } from '~/components/ui';
-import { shortKey } from '~/format';
+
+import { machineName } from './connectModel';
 
 /**
  * The provider's own machines (T30) on My nodes: one row per invite that
@@ -48,7 +49,7 @@ export function machineRows(list: ProviderInvite[]): MachineRow[] {
       const st = status(inv);
       return {
         id: inv.id,
-        name: m ? `node ${shortKey(m.node_key)}` : 'New machine',
+        name: machineName(m, 'New machine'),
         host: m?.report.host ?? '—',
         hardware: hw
           ? [

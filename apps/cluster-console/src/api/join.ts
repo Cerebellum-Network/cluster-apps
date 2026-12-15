@@ -2,8 +2,8 @@ import { ApiError, type ConsoleApi } from './client';
 
 /**
  * A provider's way into the cluster (T30), as the console backend serves it:
- * invite → join code → machine report → checks from outside → the cluster
- * sends the fees → the provider's one signature `create_node` → the cluster
+ * invite → join code → machine report → checks from outside → the provider
+ * signs in and claims the invite → the cluster sends the fees → the provider's one signature `create_node` → the cluster
  * puts down the deposit and adds the node (`add_node`). The backend never
  * signs for the provider: `create_node` is the wallet's.
  */
@@ -31,6 +31,8 @@ export interface MachineReport {
   installer: string;
   node_version?: string;
   host?: string;
+  /** The machine's own host name. */
+  name?: string;
   ports?: Record<string, number>;
   hardware?: { cpus: number; memory_mb: number; disk_free_gb: number; gpus?: string[] };
   problems?: string[];
@@ -58,6 +60,8 @@ export interface ChecksRun {
   checked_at: string;
   node_key: string;
   host: string;
+  /** The ports it was checked on, as the report named them. */
+  ports?: Record<string, number>;
   address: string;
   passed: boolean;
   results: CheckResult[];
@@ -105,6 +109,11 @@ export interface ProviderInvite {
   machine?: Machine;
   checks?: ChecksRun;
   join: JoinStage | null;
+  /**
+   * What registering costs the wallet (smallest unit) and whether the cluster's sponsor sent it. A
+   * wallet that could already pay is sent nothing. Absent when the cluster has no sponsor.
+   */
+  fees?: { needed: string; sent: boolean };
 }
 
 /**
@@ -125,6 +134,11 @@ export interface IssuedCode {
 }
 
 export const joinApi = (api: ConsoleApi) => ({
+  /** What an invite link is, for whoever holds it: no session. Its machine and checks until a wallet claims it. */
+  open: (token: string) => api.post<ProviderInvite>('/invites/open', { token }),
+  /** The join code of a link nobody has claimed: the machine is set up before anyone signs in. */
+  openCode: (token: string) => api.post<IssuedCode>('/invites/join-code', { token }),
+  openChecks: (token: string) => api.post<ChecksRun>('/invites/checks', { token }),
   claim: (token: string) => api.post<ProviderInvite>('/invites/claim', { token }),
   /** The invite the wallet holds, else the one it held last (revoked); null when it never held one. */
   mine: async (signal?: AbortSignal): Promise<ProviderInvite | null> => {

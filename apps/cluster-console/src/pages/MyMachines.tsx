@@ -74,7 +74,7 @@ export function ConnectButton({ data }: { data: Machines | null }) {
   return null;
 }
 
-/** The provider's machines: node, address, hardware, status, last report. */
+/** The provider's machines: name, address, hardware, status, last report. */
 export function MyMachinesPanel({
   data,
   error,
@@ -107,7 +107,7 @@ export function MyMachinesPanel({
     <>
       <ConfirmDialog
         open={!!leaving}
-        title={`Take ${leaving?.name ?? 'this node'} out of the cluster?`}
+        title={`Take ${leaving?.name ?? 'this machine'} out of the cluster?`}
         confirmLabel="Take it out"
         danger
         busy={busy}
@@ -127,7 +127,7 @@ export function MyMachinesPanel({
         </Typography>
       </ConfirmDialog>
       <Panel
-        title="Connected machines"
+        title="Your machines"
         subtitle="Machines you connected with one command. The cluster put down their deposits."
         flush
       >
@@ -138,7 +138,7 @@ export function MyMachinesPanel({
           empty="No machines yet."
           columns={[
             {
-              label: 'Node',
+              label: 'Machine',
               render: (r) => (
                 <>
                   <Typography sx={{ fontSize: 13, fontWeight: 600 }}>{r.name}</Typography>

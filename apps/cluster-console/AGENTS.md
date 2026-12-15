@@ -8,7 +8,7 @@ the repo root: `npm run lint`, `npm run check-types -w apps/cluster-console`, `n
 ## Provider role: hosts
 
 Why the Provider role manages hosts here: DDC-specific node bring-up (image, pre-bonded key, registration, weights cache,
-preload) hidden behind "Add a machine"; members act without cloud credentials; the autoscaler will make the same call.
+preload) hidden behind "Rent a host"; members act without cloud credentials; the autoscaler will make the same call.
 Everything else about a cloud account stays in the cloud's own UI. The console is not a cloud console.
 
 Rules, do not break:
