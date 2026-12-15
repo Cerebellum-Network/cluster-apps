@@ -1,11 +1,12 @@
 import { useMemo, useRef, useState } from 'react';
 import { NavLink } from 'react-router-dom';
-import { Box, Button, Stack, Typography } from '@cluster-apps/ui';
+import { Box, Button, LoadingButton, Stack, Typography } from '@cluster-apps/ui';
 import { Popover } from '@mui/material';
 
 import { usd } from '~/billing/format';
 import { monthLabel } from '~/billing/format';
 import { creditsSummary, trialCreditsReceived } from '~/billing/plans';
+import { useAddCard } from '~/billing/useAddCard';
 import { useBalance, usePayments, usePlans, useProfile, useStatements } from '~/billing/useBilling';
 import { monthOf } from '~/billing/usage';
 import { color, text } from '~/theme/tokens';
@@ -30,6 +31,7 @@ const CreditsChip = () => {
   const statements = useStatements();
   const anchor = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
+  const addCard = useAddCard();
 
   const month = monthOf(Date.now());
   const statement = useMemo(
@@ -92,16 +94,21 @@ const CreditsChip = () => {
               <Typography sx={text.body}>
                 {`Add a card to unlock ${usd(summary.unlock)} more in credits. Nothing is charged until they are used.`}
               </Typography>
-              <Button
-                component={NavLink}
-                to="/billing?card=1"
-                onClick={close}
+              {/* Straight to Stripe's card page (setup mode), no dialog first. */}
+              <LoadingButton
+                onClick={() => void addCard.start(profile.data?.card ?? null)}
+                loading={addCard.starting}
                 size="small"
                 variant="contained"
                 sx={{ marginTop: '8px' }}
               >
                 Add a card
-              </Button>
+              </LoadingButton>
+              {addCard.error && (
+                <Typography role="alert" sx={{ ...text.secondary, color: color.danger, marginTop: '6px' }}>
+                  {addCard.error}
+                </Typography>
+              )}
             </Box>
           )}
           <Button component={NavLink} to="/billing" onClick={close} size="small" variant="text" color="secondary">

@@ -1,9 +1,10 @@
 import { Box } from '@cluster-apps/ui';
-import { Link } from '@mui/material';
+import { CircularProgress, Link } from '@mui/material';
 import { NavLink } from 'react-router-dom';
 
-import { accountBar, type BarTone } from '~/billing/accountBar';
+import { accountBar, ADD_CARD_TO, type BarTone } from '~/billing/accountBar';
 import { cardCreditStrip, trialCreditsReceived } from '~/billing/plans';
+import { useAddCard } from '~/billing/useAddCard';
 import { monthOf } from '~/billing/usage';
 import { useBalance, usePayments, usePlans, useProfile, useStatements } from '~/billing/useBilling';
 
@@ -27,6 +28,7 @@ export const AccountBarStrip = () => {
   const balance = useBalance();
   const payments = usePayments();
   const statements = useStatements();
+  const addCard = useAddCard();
   const month = monthOf(Date.now());
   const statement = (statements.data ?? []).find((s) => s.month === month) ?? null;
   if (!profile.settled || profile.error || !profile.data) return null;
@@ -38,6 +40,9 @@ export const AccountBarStrip = () => {
   });
   if (!bar) return null;
   const tone = TONES[bar.tone];
+  const linkSx = { color: 'inherit', fontWeight: 600, marginLeft: '6px', textDecorationColor: 'inherit' };
+  // Add a card goes straight to Stripe's card page (no dialog first).
+  const isCard = bar.action.to === ADD_CARD_TO;
   return (
     <Box
       role="status"
@@ -51,13 +56,30 @@ export const AccountBarStrip = () => {
       }}
     >
       {bar.message}{' '}
-      <Link
-        component={NavLink}
-        to={bar.action.to}
-        sx={{ color: 'inherit', fontWeight: 600, marginLeft: '6px', textDecorationColor: 'inherit' }}
-      >
-        {bar.action.label}
-      </Link>
+      {isCard ? (
+        <Link
+          component="button"
+          type="button"
+          disabled={addCard.starting}
+          aria-busy={addCard.starting}
+          onClick={() => void addCard.start(profile.data?.card ?? null)}
+          sx={{ ...linkSx, font: 'inherit', fontWeight: 600, verticalAlign: 'baseline' }}
+        >
+          {bar.action.label}
+          {addCard.starting && (
+            <CircularProgress size={12} color="inherit" sx={{ marginLeft: '6px', verticalAlign: 'middle' }} />
+          )}
+        </Link>
+      ) : (
+        <Link component={NavLink} to={bar.action.to} sx={linkSx}>
+          {bar.action.label}
+        </Link>
+      )}
+      {isCard && addCard.error && (
+        <Box component="span" role="alert" sx={{ display: 'block', marginTop: '4px', color: '#8e1c1c' }}>
+          {addCard.error}
+        </Box>
+      )}
     </Box>
   );
 };

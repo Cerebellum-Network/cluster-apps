@@ -20,6 +20,9 @@ export interface AccountBar {
   action: { label: string; to: string };
 }
 
+/** The bar's Add a card: the bar starts Stripe's card page itself; the link is Billing's fallback. */
+export const ADD_CARD_TO = '/billing?card=1';
+
 /** Days of balance left at which the bar warns. */
 export const LOW_DAYS = 3;
 
@@ -50,7 +53,7 @@ export function accountBar(input: {
   payments: Pick<Payment, 'kind' | 'status' | 'funding_status' | 'amount_cents'>[] | null;
 }): AccountBar | null {
   const billing = { label: 'Add funds', to: '/billing?add=1' };
-  const card = input.cardStrip ? { label: 'Add a card', to: '/billing?card=1' } : null;
+  const card = input.cardStrip ? { label: 'Add a card', to: ADD_CARD_TO } : null;
 
   const stuck = stuckDeposits(input.payments ?? []);
   if (stuck.length) {
