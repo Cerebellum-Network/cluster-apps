@@ -1,5 +1,5 @@
 import { Box, Typography, Stack, Button, IconButton, Alert } from '@cluster-apps/ui';
-import { Dialog, DialogTitle, DialogContent } from '@mui/material';
+import { Dialog, DialogTitle, DialogContent, Link, Popover } from '@mui/material';
 import { Close } from '@mui/icons-material';
 import { observer } from 'mobx-react-lite';
 import { useState, useEffect, useMemo, useRef } from 'react';
@@ -7,7 +7,7 @@ import { useSearchParams } from 'react-router-dom';
 
 import { useAccount } from '~/hooks';
 import { PageHeader, Section } from '~/components';
-import { text } from '~/theme/tokens';
+import { color, text } from '~/theme/tokens';
 import {
   useStatements,
   useProfile,
@@ -44,7 +44,7 @@ import { BillingPayments } from './BillingPayments';
 import { BillingMonths } from './BillingMonths';
 import { BillingTransactions } from './BillingTransactions';
 import { ReplaceCardDialog } from './ReplaceCardDialog';
-import { sandboxLimit } from '~/billing/welcome';
+import { planRows, planSummary } from '~/billing/welcome';
 import { ChangePlanDialog } from './ChangePlanDialog';
 
 /**
@@ -69,6 +69,8 @@ const Billing = () => {
   const registration = useEnsureRegistered(profile);
   const [addOpen, setAddOpen] = useState(false);
   const [planOpen, setPlanOpen] = useState(false);
+  // "What's included": the current plan's rows in a popover, so the card stays one glance.
+  const [includedAt, setIncludedAt] = useState<HTMLElement | null>(null);
   // `?plan=<id>` (the sign-in page's Choose): Change plan opens on that plan's confirm step.
   const [initialPlan, setInitialPlan] = useState<string | null>(null);
   const [planNote, setPlanNote] = useState<string | null>(null);
@@ -286,7 +288,8 @@ const Billing = () => {
   const card = profile.data?.card ?? null;
   const plan = planState(profile.data ?? null, plans.data, card, new Date());
   const mine = accountPlan(profile.data, plans.data);
-  const sandboxes = mine ? sandboxLimit(mine.limits) : null;
+  const summary = mine ? planSummary(mine) : null;
+  const included = mine ? planRows(mine, plans.trials, !!card) : [];
   // The new card shows only once the PSP webhook lands: "saving" until the profile has it.
   const cardStatus = cardReturn && cardReturnStatus(cardReturn.before, profile.data ? card : undefined, pollDone);
   const auto = card ? (profile.data?.auto_topup ?? null) : null;
@@ -389,17 +392,58 @@ const Billing = () => {
           </Stack>
         </Section>
         <Section title="Plan" fill>
-          <Typography sx={text.value}>{plan ? plan.name : profile.loading ? 'Loading…' : '—'}</Typography>
-          {plan?.fee && <Typography sx={{ ...text.secondary, marginTop: '4px' }}>{plan.fee}</Typography>}
-          {sandboxes && (
-            <Typography sx={{ ...text.secondary, marginTop: '4px' }}>{`Sandboxes: ${sandboxes}`}</Typography>
-          )}
+          {/* What the plan is and costs, then what it gives in one line; the
+              full list on demand, so the card reads at a glance. */}
+          <Typography sx={text.value}>
+            {plan ? plan.name : profile.loading ? 'Loading…' : '—'}
+            {plan?.fee && (
+              <Box component="span" sx={{ fontWeight: 400, color: color.textSecondary }}>{` · ${plan.fee}`}</Box>
+            )}
+          </Typography>
+          {summary && <Typography sx={{ ...text.secondary, marginTop: '4px' }}>{summary}</Typography>}
           {plan?.detail && (
             <Typography
               sx={{ ...text.secondary, marginTop: '4px', color: plan.tone === 'warning' ? 'warning.main' : undefined }}
             >
               {plan.detail}
             </Typography>
+          )}
+          {included.length > 0 && (
+            <Box sx={{ marginTop: '6px' }}>
+              <Link
+                component="button"
+                onClick={(e) => setIncludedAt(e.currentTarget)}
+                aria-haspopup="dialog"
+                aria-expanded={!!includedAt}
+                sx={{ ...text.secondary, color: color.primary, verticalAlign: 'baseline' }}
+              >
+                What’s included
+              </Link>
+              <Popover
+                open={!!includedAt}
+                anchorEl={includedAt}
+                onClose={() => setIncludedAt(null)}
+                anchorOrigin={{ vertical: 'bottom', horizontal: 'left' }}
+                transformOrigin={{ vertical: 'top', horizontal: 'left' }}
+                slotProps={{
+                  paper: { sx: { width: 320, padding: '6px 16px', marginTop: '6px', borderRadius: '12px' } },
+                }}
+              >
+                {included.map((r, i) => (
+                  <Stack
+                    key={r.label}
+                    direction="row"
+                    justifyContent="space-between"
+                    alignItems="baseline"
+                    spacing={2}
+                    sx={{ padding: '8px 0', borderTop: i ? `1px solid ${color.border}` : 'none' }}
+                  >
+                    <Typography sx={text.secondary}>{r.label}</Typography>
+                    <Typography sx={{ ...text.body, fontWeight: 600, textAlign: 'right' }}>{r.value}</Typography>
+                  </Stack>
+                ))}
+              </Popover>
+            </Box>
           )}
           <Stack direction="row" spacing={1.5} sx={{ marginTop: 'auto', paddingTop: '16px' }}>
             <Button

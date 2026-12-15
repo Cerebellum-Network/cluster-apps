@@ -13,6 +13,7 @@ import {
   heroNote,
   inferenceFrom,
   planRows,
+  planSummary,
   servicePrices,
 } from './welcome';
 import type { ModelCard } from '~/inference/model';
@@ -36,6 +37,25 @@ const pro: Plan = {
 
 const card = (name: string, task: string, pricing?: ModelCard['pricing']): ModelCard =>
   ({ id: name, name, task, pricing: pricing ?? null }) as ModelCard;
+
+describe('planSummary', () => {
+  it('states requests at once and sandboxes, the limits met first', () => {
+    expect(planSummary({ ...free, limits: { inference_max_in_flight: 2, sandbox_vcpu: 1, sandbox_ram_gib: 2 } })).toBe(
+      '2 model requests at once · 1 vCPU, 2 GiB for sandboxes',
+    );
+  });
+  it('falls back to storage when the plan sets no sandboxes', () => {
+    expect(planSummary(pro)).toBe('20 model requests at once · 500 GB storage');
+  });
+  it('states a cap per model as such', () => {
+    expect(
+      planSummary({ ...free, limits: { inference: { models: { '*': { maxInFlight: 3 } } }, storage_gb: 5 } }),
+    ).toBe('3 requests at once per model · 5 GB storage');
+  });
+  it('is null when the plan sets none of them', () => {
+    expect(planSummary({ ...free, limits: { delivery_gb_month: 10 } })).toBeNull();
+  });
+});
 
 describe('planRows', () => {
   it('lists only what the plan sets, in the board order', () => {

@@ -26,6 +26,21 @@ export function sandboxLimit(l: Pick<Plan['limits'], 'sandbox_vcpu' | 'sandbox_r
   return cpu == null || gib == null ? null : `${+cpu.toFixed(2)} vCPU · ${+gib.toFixed(2)} GiB`;
 }
 
+/**
+ * The Billing plan card's one line: the two limits a developer meets first,
+ * from the same figures as planRows (requests at once, then sandboxes, else
+ * storage); null when the plan sets none of them.
+ */
+export function planSummary(p: Plan): string | null {
+  const parts: string[] = [];
+  const a = atOnce(p);
+  if (a) parts.push(a.across === 'all models' ? `${a.n} model requests at once` : `${a.n} requests at once per model`);
+  const { sandbox_vcpu: cpu, sandbox_ram_gib: gib } = p.limits;
+  if (cpu != null && gib != null) parts.push(`${+cpu.toFixed(2)} vCPU, ${+gib.toFixed(2)} GiB for sandboxes`);
+  if (parts.length < 2 && p.limits.storage_gb != null) parts.push(`${p.limits.storage_gb} GB storage`);
+  return parts.length ? parts.join(' · ') : null;
+}
+
 /** The plan's one-line pitch: the plan has no text of its own, so it follows from its fee. */
 export const planTagline = (p: Pick<Plan, 'fee_cents'>): string =>
   isPaid(p) ? 'Power your apps in production.' : 'Try things out. No commitment, pay as you go.';
