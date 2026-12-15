@@ -11,29 +11,13 @@ import { denials } from '~/compute/egressRules';
 import { EXIT_KIND_LABEL, exitReasonSentence } from '~/compute/exitReasons';
 import { fmtAgo, shortId } from '~/compute/format';
 import { useEgressLog, useNow } from '~/compute/hooks';
-import { isLive, type ExitKind, type Sandbox } from '~/compute/types';
+import { isLive, type EgressEntry, type Sandbox } from '~/compute/types';
+import type { UsageData } from '~/inference/usageReads';
 import { color, text } from '~/theme/tokens';
+import { ACTIONABLE, activityTiles, EGRESS_MAX, type ActivityRange, type Source } from './activity';
+import { Activity } from './ActivityTiles';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-
-/** Endings a developer can act on; a terminate or a clean exit needs nothing. */
-const ACTIONABLE: ExitKind[] = ['oom', 'memory_reclaimed', 'timeout', 'disk_limit', 'insufficient_balance', 'failed'];
-
-const Tile = ({ label, value, note }: { label: string; value: string; note?: string }) => (
-  <Box
-    sx={{
-      padding: '16px 18px',
-      borderRadius: '12px',
-      border: `1px solid ${color.border}`,
-      backgroundColor: color.surface,
-      minWidth: 0,
-    }}
-  >
-    <Typography sx={text.label}>{label}</Typography>
-    <Typography sx={{ ...text.amount, marginTop: '4px' }}>{value}</Typography>
-    {note && <Typography sx={{ ...text.caption, marginTop: '2px' }}>{note}</Typography>}
-  </Box>
-);
 
 const Grid = ({ min, children }: { min: number; children: React.ReactNode }) => (
   <Box sx={{ display: 'grid', gap: '12px', gridTemplateColumns: `repeat(auto-fit, minmax(${min}px, 1fr))` }}>
@@ -42,8 +26,6 @@ const Grid = ({ min, children }: { min: number; children: React.ReactNode }) => 
 );
 
 const partUsd = (p: Part<{ usd: number }>): number | null => (p.kind === 'ready' ? p.data.usd : null);
-const compactTokens = (n: number) =>
-  n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(Math.round(n));
 
 export type AttentionItem = { tone: 'bad' | 'warn'; title: string; detail: string; to: string; action: string };
 
@@ -244,9 +226,10 @@ const RecentSandboxes = ({ items, now }: { items: Sandbox[]; now: number }) => (
 );
 
 /**
- * Home once the account has used something: the month in dollars, the balance
- * and how long it lasts, what needs attention, and the latest sandboxes. Only
- * what spans the services; each service's own page has its details.
+ * Home once the account has used something: what needs attention, the
+ * Activity tiles over a chosen range against the one before, the month's
+ * spend by service, and the latest sandboxes. Only what spans the services;
+ * each service's own page has its details.
  */
 export function Overview({
   balance,
@@ -254,6 +237,11 @@ export function Overview({
   inference,
   sandboxMonth,
   sandboxes,
+  sandboxRead,
+  usage,
+  gpuPrice,
+  range,
+  onRange,
   signIn,
 }: {
   balance: number | null;
@@ -261,13 +249,25 @@ export function Overview({
   inference: Part<InferenceUsage>;
   sandboxMonth: Part<PricedSandboxes>;
   sandboxes: Sandbox[] | null;
+  /** The sandbox list for the tiles, with whether it was cut short, or why there is none. */
+  sandboxRead: Source<{ items: Sandbox[]; truncated: boolean }>;
+  /** Inference usage over `range` and the period before it. */
+  usage: Source<UsageData>;
+  /** Dollars per GPU unit, for the model-spend chart; null while unknown. */
+  gpuPrice: number | null;
+  range: ActivityRange;
+  onRange: (r: ActivityRange) => void;
   /** Set when reading usage needs the wallet to sign (a click). */
   signIn?: () => void;
 }) {
-  const [since] = useState(() => new Date(Date.now() - DAY_MS).toISOString());
-  const log = useEgressLog({ decision: 'denied', since }, { max: 200 });
+  // Two days of refusals: the last 24 hours for Needs attention and the tile, the day before to compare.
+  const [since] = useState(() => new Date(Date.now() - 2 * DAY_MS).toISOString());
+  const log = useEgressLog({ decision: 'denied', since }, { max: EGRESS_MAX });
   const now = useNow(30_000);
-  const refused = useMemo(() => denials(log.data?.items ?? []), [log.data]);
+  const refused = useMemo(
+    () => denials((log.data?.items ?? []).filter((e) => now - Date.parse(e.ts) < DAY_MS)),
+    [log.data, now],
+  );
   const runwayDays = statement?.estimate?.runway_days ?? null;
   const items = attentionItems({ balance, runwayDays, sandboxes: sandboxes ?? [], refused, now });
 
@@ -276,10 +276,22 @@ export function Overview({
   const liveTotal = inferenceUsd != null || sandboxUsd != null ? (inferenceUsd ?? 0) + (sandboxUsd ?? 0) : null;
   const estimate = statement?.estimate?.month_total_cents;
   const spent = liveTotal ?? (estimate != null ? estimate / 100 : null);
-  const tokens = inference.kind === 'ready' ? inference.data.models.reduce((n, m) => n + m.input + m.output, 0) : null;
-  const running = sandboxes?.filter((s) => isLive(s.status)).length ?? null;
-  const monthStart = Date.parse(`${new Date(now).toISOString().slice(0, 7)}-01T00:00:00Z`);
-  const startedThisMonth = sandboxes?.filter((s) => Date.parse(s.created_at) >= monthStart).length ?? null;
+  const spend: Source<number> =
+    spent != null
+      ? { kind: 'ready', data: spent }
+      : inference.kind === 'loading' || sandboxMonth.kind === 'loading'
+        ? { kind: 'loading' }
+        : signIn
+          ? { kind: 'signin' }
+          : { kind: 'nodata', why: 'Couldn’t read this month’s usage.' };
+  const egress: Source<{ items: EgressEntry[]; truncated: boolean }> = log.data
+    ? { kind: 'ready', data: log.data }
+    : sandboxRead.kind !== 'ready' && sandboxRead.kind !== 'loading'
+      ? sandboxRead
+      : log.error
+        ? { kind: 'nodata', why: 'Couldn’t read the egress log.' }
+        : { kind: 'loading' };
+  const tiles = activityTiles({ range, nowMs: now, usage, spend, gpuPrice, sandboxes: sandboxRead, egress });
   const recent = useMemo(
     () => [...(sandboxes ?? [])].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at)).slice(0, 5),
     [sandboxes],
@@ -297,31 +309,8 @@ export function Overview({
           </Button>
         </Stack>
       )}
-      <Grid min={200}>
-        <Tile label="Spent this month" value={spent == null ? '…' : usd(spent)} note="Estimate, updates live" />
-        <Tile
-          label="Balance"
-          value={balance == null ? '…' : usd(balance)}
-          note={
-            runwayDays == null || runwayDays < 0
-              ? undefined
-              : runwayDays > 365
-                ? 'More than a year at this pace'
-                : `About ${Math.max(1, Math.round(runwayDays))} days at this pace`
-          }
-        />
-        <Tile
-          label="Model tokens this month"
-          value={tokens == null ? '…' : compactTokens(tokens)}
-          note={inferenceUsd == null ? undefined : `${usd(inferenceUsd)} of inference`}
-        />
-        <Tile
-          label="Sandboxes running"
-          value={running == null ? '…' : String(running)}
-          note={startedThisMonth == null ? undefined : `${startedThisMonth} started this month`}
-        />
-      </Grid>
       <Attention items={items} />
+      <Activity range={range} onRange={onRange} tiles={tiles} signIn={signIn} />
       <Grid min={340}>
         <SpendBars
           rows={[

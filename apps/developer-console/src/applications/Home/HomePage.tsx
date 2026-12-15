@@ -12,12 +12,17 @@ import { useCompute } from '~/compute/ComputeProvider';
 import { useSandboxes } from '~/compute/hooks';
 import { useAccount } from '~/hooks';
 import { useModels } from '~/inference/useInference';
+import { useUsageData } from '~/inference/useUsage';
 import { AgentSetupRow, PageHeader } from '~/components';
 import { color, text } from '~/theme/tokens';
+import { computeSource, DEFAULT_RANGE, usageSource, type ActivityRange } from './activity';
 import { GuideDialog } from './GuidePages';
 import { GuideIcon } from './GuideIcon';
 import { GUIDE_CARDS, guideParam, homeMode, readSeen, writeSeen, type GuideCard, type GuideId } from './guides';
 import { Overview } from './Overview';
+
+/** How often the Activity tiles' usage is read again while Home is open and visible. */
+const USAGE_RELOAD_MS = 60_000;
 
 const GuideTile = ({ card, onPick }: { card: GuideCard; onPick: (id: GuideId) => void }) => (
   <Box
@@ -114,6 +119,14 @@ const HomePage = () => {
     () => (statements.data ?? []).find((s) => s.month === month) ?? null,
     [statements.data, month],
   );
+  const [range, setRange] = useState<ActivityRange>(DEFAULT_RANGE);
+  const [reload, setReload] = useState(0);
+  useEffect(() => {
+    const t = window.setInterval(() => {
+      if (typeof document === 'undefined' || !document.hidden) setReload((n) => n + 1);
+    }, USAGE_RELOAD_MS);
+    return () => window.clearInterval(t);
+  }, []);
 
   const [seen, setSeen] = useState(() => readSeen(owner));
   useEffect(() => setSeen(readSeen(owner)), [owner]);
@@ -123,6 +136,8 @@ const HomePage = () => {
     inferenceUnits: inference.kind === 'ready' ? inference.data.gpuUnits : null,
     chargedCents: statement?.totals.charges_usd_cents ?? null,
   });
+  // The range's usage is read only for the overview: the start view shows none of it.
+  const usageRead = useUsageData(mode === 'overview' ? meter.key : null, range, reload, meter.onAuthError);
   useEffect(() => {
     if (mode === 'overview' && !seen) {
       writeSeen(owner);
@@ -150,13 +165,19 @@ const HomePage = () => {
 
   return (
     <Box>
+      {/* The coding-agent line comes first, so the header introduces only the guides. */}
+      {mode === 'start' && (
+        <Box marginBottom={2}>
+          <AgentSetupRow />
+        </Box>
+      )}
       <Box marginBottom="20px">
         <PageHeader
           title={mode === 'start' ? 'Get started' : 'Home'}
           subtitle={
             mode === 'start'
               ? 'Pick a guide. Each one ends with a working result.'
-              : 'Your account this month, across models and sandboxes.'
+              : 'Your account across models and sandboxes.'
           }
           actions={
             mode === 'overview' ? (
@@ -170,7 +191,6 @@ const HomePage = () => {
 
       {mode === 'start' ? (
         <Stack spacing={2}>
-          <AgentSetupRow />
           <GetStarted onPick={openGuide} />
           {signIn && (
             <Typography sx={text.caption}>
@@ -189,6 +209,11 @@ const HomePage = () => {
             inference={inference}
             sandboxMonth={sandboxMonth}
             sandboxes={sandboxes.data?.items ?? null}
+            sandboxRead={computeSource(compute.status, sandboxes)}
+            usage={usageSource(meter, usageRead)}
+            gpuPrice={unit.kind === 'ready' ? unit.data.gpu : null}
+            range={range}
+            onRange={setRange}
             signIn={signIn}
           />
           {line && (
