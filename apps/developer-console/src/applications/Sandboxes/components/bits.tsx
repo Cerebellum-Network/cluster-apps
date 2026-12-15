@@ -1,6 +1,7 @@
-import { Fragment, ReactNode, useState } from 'react';
+import { Fragment, ReactNode } from 'react';
 import { Box, Button, Stack, Typography, styled } from '@cluster-apps/ui';
 
+import { useCopy } from '~/hooks/useCopy';
 import { color, mono, text } from '~/theme/tokens';
 import { sbColor } from './ui';
 
@@ -85,22 +86,6 @@ const Code = styled('pre')({
   overflowX: 'auto',
   whiteSpace: 'pre',
 });
-
-export function useCopy(): [boolean, (t: string) => void] {
-  const [copied, setCopied] = useState(false);
-  const copy = (t: string) => {
-    navigator.clipboard
-      ?.writeText(t)
-      .then(() => {
-        setCopied(true);
-        window.setTimeout(() => setCopied(false), 1500);
-      })
-      .catch(() => {
-        /* clipboard blocked; the text is selectable */
-      });
-  };
-  return [copied, copy];
-}
 
 export function CodeBlock({ code }: { code: string }) {
   const [copied, copy] = useCopy();

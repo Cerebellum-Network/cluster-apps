@@ -1,19 +1,21 @@
 /**
  * The console's COMPUTE token for a bucket (compute/useComputeToken.ts): what
  * Inference → Usage reads the inference gateway with, and what Sandboxes and
- * Agents call the compute gateway with. Cached in sessionStorage per (account,
- * bucket) until it expires, so the wallet is not asked again on a reload or
- * another page of the same tab (the cache dies with the tab), and one token
- * serves every page.
+ * Agents call the compute gateway with. Cached in localStorage per (account,
+ * bucket) until it expires, so the wallet is not asked again on a reload, in
+ * another tab or after the browser restarts, and one token serves every page.
  *
  * The gateway's /api/v1/metrics and /api/v1/limits sit behind the same
  * COMPUTE check as inference (ddc-node pkg/shared/auth tokenmiddleware): there
  * is no read-only DDC operation, so this token could also run inference billed
- * to the bucket. That is why it lives 24h, not weeks.
+ * to the bucket. It lived 24h in sessionStorage for that reason, but minting it
+ * signs, and a wallet resumed after a reload signs only behind its passkey
+ * prompt: the product choice is a 30-day sign-in over the shorter bearer.
+ * Sign-out and an expired session clear it (wallet/session.tsx).
  */
 
 /** How long a minted usage token lives. */
-export const USAGE_TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
+export const USAGE_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 /** A cached token this close to expiry is treated as gone, so a read never races it. */
 export const USAGE_TOKEN_MARGIN_MS = 2 * 60 * 1000;
 
@@ -35,7 +37,7 @@ export type ListableStorage = TokenStorage & Pick<Storage, 'length' | 'key'>;
 
 function storage(): ListableStorage | null {
   try {
-    return typeof sessionStorage === 'undefined' ? null : sessionStorage;
+    return typeof localStorage === 'undefined' ? null : localStorage;
   } catch {
     return null;
   }
@@ -98,7 +100,7 @@ export function dropUsageToken(account: string, bucketId: string, store = storag
 
 /**
  * Drop every cached usage token, for every account and bucket. Each is a
- * COMPUTE bearer for its bucket, good for 24h, so none may outlive the
+ * COMPUTE bearer for its bucket, good for 30 days, so none may outlive the
  * session: called on sign-out and when the session expires.
  */
 export function clearUsageTokens(store: ListableStorage | null = storage()): void {

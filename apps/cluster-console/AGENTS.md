@@ -18,7 +18,7 @@ Rules, do not break:
   names to decide what a host can do.
 - Never emulate a capability. Show exactly the actions listed (`hasAction` in `src/cloud/hosts.ts`). `actions` missing
   means no lifecycle buttons. A new action or cloud feature starts in the operator, not here.
-- Copy must be true for any cloud: say nothing about disks or volumes unless the host data has them (`volume_id`).
+- Copy must be true for any cloud: say nothing about disks or volumes unless the data has them (an offer's `weights`, a host's `volume_id`, the Weights volumes page). A volume allows exactly the `actions` it lists (`grow`, `delete`); a cloud with `supported: false` gets no New volume. Never grey an offer by anything but `available` and show `unavailable_reason` as sent.
 - Stopped-host UI (frozen cost, Start) appears only for status `stopped`.
 - Models are the Manager role: Load, Settings, Reload go console-backend, resource manager, node runtime. The Provider
   pages never call the operator about models (it only takes a preload hint when a host is created).

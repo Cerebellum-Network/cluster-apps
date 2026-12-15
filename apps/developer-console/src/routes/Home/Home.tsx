@@ -8,6 +8,7 @@ import { Application } from '~/applications';
 import { HomeLayout, Navigation } from '~/components';
 import { useAccountStore } from '~/hooks';
 import { DISCORD_LINK, DEVELOPER_DOCS_LINK } from '~/constants.ts';
+import { docsConfig } from '~/docs/docsConfig';
 import { useSession } from '~/wallet/session';
 import { homeGate, type LoginState } from '../authGate';
 
@@ -57,7 +58,13 @@ const Home = ({ apps }: HomeProps) => {
       rightElement={<Navigation items={apps} />}
       headerRight={
         <Stack direction="row" spacing={1} alignItems="center">
-          <Button variant="text" color="secondary" component="a" href={DEVELOPER_DOCS_LINK} target="_blank">
+          <Button
+            variant="text"
+            color="secondary"
+            component="a"
+            href={docsConfig.url || DEVELOPER_DOCS_LINK}
+            target="_blank"
+          >
             Docs
           </Button>
           <DiscordButton text="Discord" link={DISCORD_LINK} className={AnalyticsId.joinDiscordBtn} />

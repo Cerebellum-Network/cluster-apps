@@ -57,7 +57,7 @@ const Usage = () => {
 
   // A model's kind for the Kind filter, from the catalogue's model.json `task`.
   const { cards } = useModels();
-  const contact = usePlans().custom?.[0]?.contact;
+  const contact = usePlans().custom?.[0]?.contact ?? undefined;
   const kindOf = useMemo(() => {
     const kinds = new Map<string, string>();
     for (const c of cards) {
@@ -162,6 +162,17 @@ const Usage = () => {
       <Alert severity="error">
         <span title={key.detail}>{key.message}</span>
       </Alert>
+    );
+  } else if (key.kind === 'needs-signing') {
+    body = (
+      <Stack spacing="12px" alignItems="flex-start">
+        <Typography sx={text.body}>
+          Usage is read with a 30-day access token your SSCP wallet signs. It asks for your passkey once.
+        </Typography>
+        <Button variant="contained" onClick={retry}>
+          Continue
+        </Button>
+      </Stack>
     );
   } else if (key.kind === 'minting') {
     body = <Muted>Waiting for your wallet…</Muted>;

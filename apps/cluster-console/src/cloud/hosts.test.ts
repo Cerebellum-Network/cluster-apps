@@ -19,9 +19,17 @@ import {
   initialTtl,
   isTransitional,
   defaultOffer,
+  isRentable,
+  sizeWords,
+  startWords,
+  unavailableWords,
+  volumeAllows,
+  weightsNote,
   minutesWords,
   statusChip,
   rateChip,
+  gpuLine,
+  showSpotTag,
   preloadWords,
   money,
   timeLeftMs,
@@ -250,6 +258,22 @@ describe('the rate chip', () => {
   });
 });
 
+describe('unknown price and offer lines', () => {
+  it('never shows $0.00/h for an unknown rate', () => {
+    expect(rateChip({ price_per_hour: 0 })).toBe('—');
+  });
+  it('omits unknown GPU count and VRAM, and VRAM is the total', () => {
+    expect(gpuLine({ gpu: 'H200', gpu_count: 8, vram_gb: 1128 })).toBe('8 × H200 · 1128 GB VRAM');
+    expect(gpuLine({ gpu: 'H200', gpu_count: 4, vram_gb: 0 })).toBe('4 × H200');
+    expect(gpuLine({ gpu: '', gpu_count: 0, vram_gb: 0 })).toBeNull();
+  });
+  it('tags spot only when the label does not say it', () => {
+    expect(showSpotTag({ spot: true, label: '8 × H200' })).toBe(true);
+    expect(showSpotTag({ spot: true, label: '8 × H200 (Spot)' })).toBe(false);
+    expect(showSpotTag({ spot: false, label: 'x' })).toBe(false);
+  });
+});
+
 describe('hostAddress', () => {
   it('reads the IP from the endpoint, or says it is being assigned, or nothing once stopped', () => {
     expect(hostAddress({ endpoint: 'http://198.51.100.40:8000', status: 'running' })).toBe('198.51.100.40');
@@ -319,5 +343,50 @@ describe('defaultOffer', () => {
   it('has none when no offer has capacity', () => {
     expect(defaultOffer({ offers: [o('a', false)] })).toBeNull();
     expect(defaultOffer(undefined)).toBeNull();
+  });
+});
+
+describe('offer availability and weights words', () => {
+  it('says why an offer cannot be rented, capitalised, and nothing for a rentable one', () => {
+    expect(unavailableWords({ available: false, unavailable_reason: 'weights volume in use' })).toBe(
+      'Weights volume in use',
+    );
+    expect(unavailableWords({ available: false })).toBe('Not available right now');
+    expect(unavailableWords({ available: true })).toBeNull();
+  });
+  it('treats a missing flag (older operator) as rentable and skips an unavailable default', () => {
+    expect(isRentable({} as CloudOffer)).toBe(true);
+    expect(isRentable({ available: false })).toBe(false);
+  });
+  it('words the start by weights.start, and says nothing without it', () => {
+    expect(startWords({ start: 'warm' })).toBe('Warm start');
+    expect(startWords({ start: 'cold' })).toBe('Cold start');
+    expect(startWords({ start: 'unknown' })).toBe('Start time unknown');
+    expect(startWords(undefined)).toBeNull();
+  });
+  it('names the models on the volume, or that the weights download', () => {
+    const m = { bucket: '1', name: 'gemma4', version: 'v1' };
+    expect(weightsNote({ volume: true, models: [m], start: 'warm' })).toBe('On its weights volume: gemma4.');
+    expect(weightsNote({ volume: true, models: [], start: 'unknown' })).toMatch(/no known models/);
+    expect(weightsNote({ volume: false, models: [], start: 'cold' })).toMatch(/download at start/);
+    expect(weightsNote(undefined)).toBeNull();
+  });
+});
+
+describe('volumes', () => {
+  it('allows exactly the listed actions; none from an older operator', () => {
+    expect(volumeAllows({ actions: ['grow'] }, 'grow')).toBe(true);
+    expect(volumeAllows({ actions: ['grow'] }, 'delete')).toBe(false);
+    expect(volumeAllows({}, 'grow')).toBe(false);
+  });
+  it('shows size, with how much is used only when the cloud says', () => {
+    expect(sizeWords({ size_gb: 500 })).toBe('500 GB');
+    expect(sizeWords({ size_gb: 1500, used_gb: 120 })).toBe('120 GB of 1.5 TB used');
+  });
+  it('words the volume refusals by code', () => {
+    expect(describeCloudError(new ApiError(409, 'volume_attached', 'attached to h1')).title).toMatch(
+      /attached to a host/,
+    );
+    expect(describeCloudError(new ApiError(409, 'volume_held', 'held')).title).toMatch(/in use/);
   });
 });

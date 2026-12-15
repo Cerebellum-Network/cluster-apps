@@ -16,6 +16,7 @@ import { ModelSettings } from '~/pages/ModelSettings';
 import { ProviderAdd } from '~/pages/ProviderAdd';
 import { ProviderConnect } from '~/pages/ProviderConnect';
 import { ProviderNodes } from '~/pages/ProviderNodes';
+import { ProviderVolumes } from '~/pages/ProviderVolumes';
 import { Nodes } from '~/pages/Nodes';
 import { Overview } from '~/pages/Overview';
 import { Plans } from '~/pages/Plans';
@@ -90,6 +91,7 @@ const router = createBrowserRouter([
               { path: 'add', element: <ProviderAdd /> },
               // T30 join test page, reached by an invite link; not in the menu.
               { path: 'join', element: <Moved to="/provider/connect" /> },
+              { path: 'volumes', element: <ProviderVolumes /> },
             ],
           },
           {

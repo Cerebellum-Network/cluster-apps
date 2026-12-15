@@ -34,6 +34,12 @@ export interface SessionInput {
    * need a signature (the S3 gateway's bucket list) are not attempted.
    */
   walletless?: boolean;
+  /**
+   * Whether the wallet holds its signing keys now. After a page reload it does
+   * not (the SDK never persists them), and any signature then needs a passkey
+   * prompt: background work must not sign until this is true.
+   */
+  hasKeys?: boolean;
 }
 
 export interface Account {
@@ -52,6 +58,10 @@ export interface Account {
   readonly status: AccountStatus;
   /** Whether this wallet has authorized the storage gateway (gates the revoke control). */
   readonly gatewayAuthorized?: boolean;
+  /** Storage reads wait for the wallet to sign from a click (Continue: `connectStorage`). */
+  readonly storageNeedsSigning?: boolean;
+  /** From a click: get the gateway credential (the wallet may ask for the passkey) and read the buckets again. */
+  connectStorage(): Promise<void>;
 
   isReady(): this is ReadyAccount;
   /** Create a gateway bucket (authorizing the gateway first if needed); returns its name. */
@@ -66,7 +76,7 @@ export interface Account {
   /**
    * Register a separate DDC S3 gateway credential (its own label) to hand to
    * another client, e.g. the `cere` CLI for agent definitions. Wallet-wide,
-   * lives as long as its 24h delegation token. Shown once by the caller.
+   * lives as long as its 30-day delegation token. Shown once by the caller.
    */
   createS3Credential(label: string): Promise<GatewayCredentials>;
   /** Revoke the storage gateway's on-chain proxy authorization for this wallet. */

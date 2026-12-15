@@ -11,7 +11,9 @@ export type NavigationProps = {
   footer?: ReactNode;
 };
 
-const GROUPS: { id: AppGroup; label: string }[] = [
+// Home stands alone at the top, with no heading.
+const GROUPS: { id: AppGroup; label?: string }[] = [
+  { id: 'home' },
   { id: 'services', label: 'Services' },
   { id: 'account', label: 'Account' },
 ];
@@ -31,7 +33,7 @@ const Navigation = ({ items, footer }: NavigationProps) => (
       if (groupItems.length === 0) return null;
       return (
         <Stack key={id} spacing={0.25}>
-          <GroupLabel>{label}</GroupLabel>
+          {label && <GroupLabel>{label}</GroupLabel>}
           {groupItems.map((app) => (
             <NavigationItem key={app.rootPath} {...app} />
           ))}
