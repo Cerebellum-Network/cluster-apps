@@ -4,7 +4,7 @@ import CloseIcon from '@mui/icons-material/Close';
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 
-import { cardCreditStrip, planLine, startNotice } from '~/billing/plans';
+import { planLine } from '~/billing/plans';
 import { useBalance, usePlans, usePrices, useProfile, useStatements } from '~/billing/useBilling';
 import { pricesPart, pricingByModel, useMeterKey, useMonthInference, useSandboxMonths } from '~/billing/useMonthUsage';
 import { monthOf } from '~/billing/usage';
@@ -12,7 +12,7 @@ import { useCompute } from '~/compute/ComputeProvider';
 import { useSandboxes } from '~/compute/hooks';
 import { useAccount } from '~/hooks';
 import { useModels } from '~/inference/useInference';
-import { AgentSetupRow, FundsNotice, PageHeader } from '~/components';
+import { AgentSetupRow, PageHeader } from '~/components';
 import { color, text } from '~/theme/tokens';
 import { GuideDialog } from './GuidePages';
 import { GuideIcon } from './GuideIcon';
@@ -146,9 +146,6 @@ const HomePage = () => {
   };
 
   const line = planLine(profile.data?.plan, plans.data);
-  const hasCard = !!profile.data?.card;
-  // The green bar at the top asks for a card (CreditBar); without one to ask for, an empty balance asks for funds.
-  const cardAsked = profile.settled && !profile.error && !!cardCreditStrip(plans.trials, hasCard);
   const signIn = meter.signIn ?? (compute.status === 'needs-signing' ? compute.retry : undefined);
 
   return (
@@ -170,10 +167,6 @@ const HomePage = () => {
           }
         />
       </Box>
-
-      {!cardAsked && !balance.loading && !((balance.data ?? 0) > 0) && (
-        <FundsNotice message={startNotice(plans.trials, hasCard)} />
-      )}
 
       {mode === 'start' ? (
         <Stack spacing={2}>

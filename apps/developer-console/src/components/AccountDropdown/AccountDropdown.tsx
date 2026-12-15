@@ -83,24 +83,13 @@ const AccountDropdown = () => {
           </Typography>
         </Stack>
 
-        {/* Balance — one USD balance (the mockup's), from payment-service. A direct
-            CERE deposit stays as a minor link. "Add funds" opens the Add funds
-            dialog on the Billing page (#190/#192 review). */}
+        {/* Balance — one USD balance (the mockup's), from payment-service. "Add
+            funds" opens the Add funds dialog on the Billing page (#190/#192
+            review). No CERE path: a developer never needs a token first. */}
         <Stack spacing={1} padding={1.5} border={(theme) => `1px solid ${theme.palette.divider}`} borderRadius={2}>
           <Row label="Balance" value={usdBalance} />
           <Button component={NavLink} fullWidth to="/billing?add=1" onClick={handleClose}>
             Add funds
-          </Button>
-          <Button
-            component={NavLink}
-            size="small"
-            variant="text"
-            color="secondary"
-            to="/top-up"
-            onClick={handleClose}
-            sx={{ alignSelf: 'center', textTransform: 'none' }}
-          >
-            Add CERE directly
           </Button>
         </Stack>
 

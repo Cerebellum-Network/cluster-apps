@@ -1,61 +1,62 @@
-import { Box, Button, Stack, Typography } from '@cluster-apps/ui';
+import { Box } from '@cluster-apps/ui';
 import { Link } from '@mui/material';
 import { NavLink } from 'react-router-dom';
 
+import { accountBar, type BarTone } from '~/billing/accountBar';
 import { cardCreditStrip } from '~/billing/plans';
-import { usePlans, useProfile } from '~/billing/useBilling';
+import { monthOf } from '~/billing/usage';
+import { useBalance, usePayments, usePlans, useProfile, useStatements } from '~/billing/useBilling';
 
 import { color } from '~/theme/tokens';
 
-/** "Add funds" banner for an account with no balance yet (Home and Inference). */
-export const FundsNotice = ({ message }: { message: string }) => (
-  <Stack
-    direction="row"
-    alignItems="center"
-    justifyContent="space-between"
-    spacing={2}
-    marginBottom="16px"
-    padding="14px 20px"
-    borderRadius="12px"
-    sx={{ backgroundColor: color.primaryTint, border: `1px solid ${color.border}` }}
-  >
-    <Typography variant="body2">{message}</Typography>
-    <Button component={NavLink} to="/billing?add=1" sx={{ flexShrink: 0 }}>
-      Add funds
-    </Button>
-  </Stack>
-);
+const TONES: Record<BarTone, { bg: string; fg: string }> = {
+  green: { bg: color.successTint, fg: '#124a26' },
+  amber: { bg: color.warningTint, fg: '#7a2e08' },
+  red: { bg: '#FDECEC', fg: '#8e1c1c' },
+};
 
 /**
- * The card-trial strip (`cardCreditStrip`), across the top of every page while
- * the account has no card and the cluster gives a card trial (the mockup's
- * green bar). Add a card opens Billing's card form, which charges nothing.
+ * The bar across the top of every page (the mockup's green bar): the most
+ * urgent thing about the account's money, from `accountBar` — $0 (red), money
+ * that hasn't landed or a balance about to run out (amber), the card trial
+ * (green) — or nothing.
  */
-export const CreditBar = () => {
+export const AccountBarStrip = () => {
   const profile = useProfile();
   const plans = usePlans();
-  const message =
-    profile.settled && !profile.error && profile.data ? cardCreditStrip(plans.trials, !!profile.data.card) : null;
-  if (!message) return null;
+  const balance = useBalance();
+  const payments = usePayments();
+  const statements = useStatements();
+  const month = monthOf(Date.now());
+  const statement = (statements.data ?? []).find((s) => s.month === month) ?? null;
+  if (!profile.settled || profile.error || !profile.data) return null;
+  const bar = accountBar({
+    balance: balance.data ?? null,
+    runwayDays: statement?.estimate?.runway_days ?? null,
+    cardStrip: cardCreditStrip(plans.trials, !!profile.data.card),
+    payments: payments.data ?? null,
+  });
+  if (!bar) return null;
+  const tone = TONES[bar.tone];
   return (
     <Box
       role="status"
       sx={{
-        backgroundColor: color.successTint,
-        color: '#124a26',
+        backgroundColor: tone.bg,
+        color: tone.fg,
         textAlign: 'center',
         fontSize: 13,
         lineHeight: '18px',
         padding: '8px 16px',
       }}
     >
-      {message}{' '}
+      {bar.message}{' '}
       <Link
         component={NavLink}
-        to="/billing?card=1"
+        to={bar.action.to}
         sx={{ color: 'inherit', fontWeight: 600, marginLeft: '6px', textDecorationColor: 'inherit' }}
       >
-        Add a card
+        {bar.action.label}
       </Link>
     </Box>
   );

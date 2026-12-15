@@ -3,19 +3,6 @@ import { NamedSteps } from './TourController';
 
 export const initialTourSteps: NamedSteps = [
   {
-    selector: '[data-tour="account"]',
-    content: (
-      <>
-        <Typography variant="subtitle1">Let’s get started!</Typography>
-        <Typography variant="body2">
-          Top up your Cere Wallet and transfer tokens to your DDC account to keep your buckets running.
-          <br />
-          To get <b>free CERE tokens</b>, please request them in our discord channel.
-        </Typography>
-      </>
-    ),
-  },
-  {
     selector: '[data-tour="bucket"]',
     content: (
       <>

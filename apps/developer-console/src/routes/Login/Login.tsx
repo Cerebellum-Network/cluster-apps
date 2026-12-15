@@ -32,6 +32,19 @@ export function linkChoice(search: string): { plan: string | null; model: string
 }
 
 /**
+ * A sign-in error in plain words. The wallet derives its keys from the
+ * passkey (WebAuthn PRF); a browser or passkey manager without it fails with
+ * `prf-unsupported` / `registration-unsupported`, which says nothing to a
+ * developer. Other errors pass through as the wallet wrote them.
+ */
+export function signInError(error: string | null): string | null {
+  if (!error) return null;
+  if (/prf|registration-unsupported|not ?supported/i.test(error))
+    return 'This browser or passkey manager can’t hold a passkey for this console. Try the latest Chrome, or another passkey manager, and sign in again.';
+  return error;
+}
+
+/**
  * /login: one sign-in screen. The website (plans, models, prices) sends
  * people here from Get started (`/login`), Choose Pro (`/login?plan=pro`) or
  * a model (`/login?model=<id>`). Signing in creates the account when it is
@@ -149,7 +162,7 @@ const Login = observer(function Login() {
         </LoadingButton>
         {session.error && (
           <Typography color="error" variant="caption">
-            {session.error}
+            {signInError(session.error)}
           </Typography>
         )}
         <Typography sx={text.caption}>

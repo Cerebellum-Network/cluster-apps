@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Plan } from '~/billing/plans';
 import { SessionContext, type Session, type SessionState } from '~/wallet/session';
-import Login, { linkChoice } from './Login';
+import Login, { linkChoice, signInError } from './Login';
 
 const pro: Plan = {
   id: 'pro',
@@ -70,6 +70,15 @@ describe('linkChoice', () => {
     expect(linkChoice('?plan=pro&model=glm-5.3')).toEqual({ plan: 'pro', model: 'glm-5.3' });
     expect(linkChoice('')).toEqual({ plan: null, model: null });
     expect(linkChoice('?plan=%3Cscript%3E')).toEqual({ plan: null, model: null });
+  });
+});
+
+describe('signInError', () => {
+  it('says what to do when the browser cannot hold the passkey, and passes other errors through', () => {
+    expect(signInError('prf-unsupported')).toMatch(/^This browser or passkey manager can’t hold a passkey/);
+    expect(signInError('registration-unsupported')).toMatch(/Try the latest Chrome/);
+    expect(signInError('user-cancelled')).toBe('user-cancelled');
+    expect(signInError(null)).toBeNull();
   });
 });
 
