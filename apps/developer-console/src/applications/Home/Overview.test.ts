@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { attentionItems } from './Overview';
+import { attentionItems, barShowsMoney } from './Overview';
 
 const NOW = Date.parse('2026-12-15T12:00:00Z');
 const sb = (id: string, exit_kind: string | null, ended_at: string | null) =>
@@ -49,5 +49,28 @@ describe('attentionItems', () => {
     });
     expect(items).toHaveLength(1);
     expect(items[0].detail).toMatch(/^5 times/);
+  });
+
+  it('leaves the balance to the account bar when the bar is saying it', () => {
+    const zero = { balance: 0, runwayDays: null, sandboxes: [], refused: [], now: NOW };
+    expect(attentionItems({ ...zero, moneyInBar: true })).toEqual([]);
+    const low = { balance: 2, runwayDays: 1.6, sandboxes: [], refused: [], now: NOW };
+    expect(attentionItems({ ...low, moneyInBar: true })).toEqual([]);
+  });
+});
+
+describe('barShowsMoney', () => {
+  const none = { cardStrip: null, payments: [] };
+
+  it('is true when the bar shows the $0 or the runway line', () => {
+    expect(barShowsMoney({ ...none, balance: 0, runwayDays: null })).toBe(true);
+    expect(barShowsMoney({ ...none, balance: 2, runwayDays: 1.5 })).toBe(true);
+  });
+
+  it('is false when the bar shows something else, or nothing', () => {
+    expect(barShowsMoney({ ...none, balance: 50, runwayDays: 40 })).toBe(false);
+    expect(
+      barShowsMoney({ balance: 0, runwayDays: null, cardStrip: 'Add a card for $5 of credit.', payments: [] }),
+    ).toBe(false);
   });
 });

@@ -1,48 +1,46 @@
 import { Box, Button, Stack, Typography } from '@cluster-apps/ui';
+import { Link } from '@mui/material';
+import { ErrorOutline, WarningAmber } from '@mui/icons-material';
 import { useMemo, useState } from 'react';
 import { NavLink } from 'react-router-dom';
 
+import { accountBar } from '~/billing/accountBar';
 import type { Statement } from '~/billing/api';
-import type { Part, PricedSandboxes } from '~/billing/useMonthUsage';
-import type { InferenceUsage } from '~/billing/usage';
+import type { UnitPrices } from '~/billing/usage';
 import { usd } from '~/billing/format';
 import { Section } from '~/components';
 import { denials } from '~/compute/egressRules';
 import { EXIT_KIND_LABEL, exitReasonSentence } from '~/compute/exitReasons';
 import { fmtAgo, shortId } from '~/compute/format';
 import { useEgressLog, useNow } from '~/compute/hooks';
-import { isLive, type EgressEntry, type Sandbox } from '~/compute/types';
+import { isLive, type Sandbox } from '~/compute/types';
 import type { UsageData } from '~/inference/usageReads';
 import { color, text } from '~/theme/tokens';
-import { ACTIONABLE, activityTiles, EGRESS_MAX, type ActivityRange, type Source } from './activity';
-import { Activity } from './ActivityTiles';
+import { ACTIONABLE, activityCharts, EGRESS_MAX, type ActivityRange, type Source } from './activity';
+import { Activity } from './ActivityCharts';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-
-const Grid = ({ min, children }: { min: number; children: React.ReactNode }) => (
-  <Box sx={{ display: 'grid', gap: '12px', gridTemplateColumns: `repeat(auto-fit, minmax(${min}px, 1fr))` }}>
-    {children}
-  </Box>
-);
-
-const partUsd = (p: Part<{ usd: number }>): number | null => (p.kind === 'ready' ? p.data.usd : null);
 
 export type AttentionItem = { tone: 'bad' | 'warn'; title: string; detail: string; to: string; action: string };
 
 /**
  * What needs the developer, most urgent first: no balance, a balance that runs
- * out within three days, sandboxes that ended on something they can fix in
- * the last day, and hosts the egress proxy refused in the last day. Pure.
+ * out within three days (unless the account bar at the top of every page
+ * already says it), sandboxes that ended on something they can fix in the
+ * last day, and hosts the egress proxy refused in the last day. Pure.
  */
 export function attentionItems(input: {
   balance: number | null;
   runwayDays: number | null;
+  /** The account bar is showing the balance (or its runway): don't say it twice. */
+  moneyInBar?: boolean;
   sandboxes: Sandbox[];
   refused: { host: string; count: number; sandboxId: string | null }[];
   now: number;
 }): AttentionItem[] {
   const out: AttentionItem[] = [];
-  if (input.balance != null && input.balance <= 0)
+  const money = !input.moneyInBar;
+  if (money && input.balance != null && input.balance <= 0)
     out.push({
       tone: 'bad',
       title: 'Your balance is $0',
@@ -50,7 +48,7 @@ export function attentionItems(input: {
       to: '/billing?add=1',
       action: 'Add funds',
     });
-  else if (input.runwayDays != null && input.runwayDays >= 0 && input.runwayDays < 3)
+  else if (money && input.runwayDays != null && input.runwayDays >= 0 && input.runwayDays < 3)
     out.push({
       tone: 'warn',
       title: `Your balance runs out in about ${Math.max(1, Math.round(input.runwayDays))} day${Math.round(input.runwayDays) > 1 ? 's' : ''}`,
@@ -76,7 +74,7 @@ export function attentionItems(input: {
       title: `Sandbox ${shortId(s.id)} stopped: ${EXIT_KIND_LABEL[s.exit_kind!].toLowerCase()}`,
       detail: exitReasonSentence(s.exit_reason ?? '', s),
       to: `/sandboxes/list/${s.id}`,
-      action: 'Open',
+      action: 'Open sandbox',
     });
   const byHost = new Map<string, { count: number; sandboxId: string | null }>();
   for (const r of input.refused) {
@@ -87,86 +85,84 @@ export function attentionItems(input: {
   for (const [host, r] of [...byHost.entries()].sort((a, b) => b[1].count - a[1].count).slice(0, 2))
     out.push({
       tone: 'warn',
-      title: `A sandbox was blocked from reaching ${host}`,
+      title: `A sandbox was blocked from reaching ${host}, ${r.count} time${r.count === 1 ? '' : 's'} in the last 24 hours`,
       detail: `${r.count} time${r.count === 1 ? '' : 's'} in the last 24 hours. Nothing is reachable until you allow it.`,
       to: r.sandboxId ? `/sandboxes/list/${r.sandboxId}?tab=egress` : '/sandboxes',
-      action: 'Review',
+      action: 'Review egress',
     });
   return out;
 }
 
-const Attention = ({ items }: { items: AttentionItem[] }) => (
-  <Section title="Needs attention" flush>
-    {items.length === 0 ? (
-      <Typography sx={{ ...text.secondary, padding: '14px 22px' }}>Nothing needs you right now.</Typography>
-    ) : (
-      items.map((i) => (
-        <Stack
-          key={i.title}
-          direction="row"
-          alignItems="center"
-          justifyContent="space-between"
-          spacing={2}
-          sx={{ padding: '12px 22px', borderTop: `1px solid ${color.border}` }}
-        >
-          <Box minWidth={0}>
-            <Typography sx={{ ...text.value, fontSize: 14, color: i.tone === 'bad' ? color.danger : color.warning }}>
+/**
+ * Whether the account bar at the top of every page is saying the balance is
+ * $0 or about to run out: it shows one thing, most urgent first, so a
+ * deposit that hasn't landed or a card trial can take its place.
+ */
+export function barShowsMoney(input: Parameters<typeof accountBar>[0]): boolean {
+  const bar = accountBar(input);
+  const money = accountBar({ balance: input.balance, runwayDays: input.runwayDays, cardStrip: null, payments: [] });
+  return !!bar && !!money && bar.message === money.message;
+}
+
+/** Rows shown before "Show N more". */
+export const ATTENTION_SHOWN = 3;
+
+/** The row tints: the account bar's red, and the warning tint. */
+const ROW = {
+  bad: { bg: '#FDECEC', fg: color.danger, Icon: ErrorOutline, word: 'Error' },
+  warn: { bg: color.warningTint, fg: color.warning, Icon: WarningAmber, word: 'Warning' },
+} as const;
+
+/**
+ * Needs attention, above the charts: one tinted row per item (icon, one
+ * sentence, an action on the right), three at most until "Show N more".
+ * Nothing at all when nothing needs the developer.
+ */
+export const Attention = ({ items }: { items: AttentionItem[] }) => {
+  const [open, setOpen] = useState(false);
+  if (items.length === 0) return null;
+  const shown = open ? items : items.slice(0, ATTENTION_SHOWN);
+  return (
+    <Stack component="section" aria-label="Needs attention" spacing="6px">
+      {shown.map((i) => {
+        const { bg, fg, Icon, word } = ROW[i.tone];
+        return (
+          <Stack
+            key={i.title}
+            direction="row"
+            alignItems="center"
+            gap="10px"
+            sx={{ backgroundColor: bg, borderRadius: '10px', padding: '8px 14px' }}
+          >
+            <Icon titleAccess={word} sx={{ fontSize: 18, color: fg, flexShrink: 0 }} />
+            <Typography sx={{ ...text.body, color: color.text, flex: 1, minWidth: 0 }} title={i.detail}>
               {i.title}
             </Typography>
-            <Typography sx={text.secondary}>{i.detail}</Typography>
-          </Box>
-          <Button
-            component={NavLink}
-            to={i.to}
-            size="small"
-            variant="outlined"
-            color="secondary"
-            sx={{ flexShrink: 0 }}
+            <Link
+              component={NavLink}
+              to={i.to}
+              underline="hover"
+              sx={{ fontSize: 13, fontWeight: 600, color: fg, flexShrink: 0, whiteSpace: 'nowrap' }}
+            >
+              {i.action}
+            </Link>
+          </Stack>
+        );
+      })}
+      {items.length > ATTENTION_SHOWN && (
+        <Box>
+          <Link
+            component="button"
+            type="button"
+            underline="hover"
+            onClick={() => setOpen((o) => !o)}
+            sx={{ fontSize: 13, fontWeight: 600, paddingLeft: '14px' }}
           >
-            {i.action}
-          </Button>
-        </Stack>
-      ))
-    )}
-  </Section>
-);
-
-const SpendBars = ({ rows }: { rows: { name: string; usd: number | null; to: string }[] }) => {
-  const max = Math.max(...rows.map((r) => r.usd ?? 0), 0);
-  return (
-    <Section title="Spend by service" actions={<Typography sx={text.caption}>This month, estimate</Typography>}>
-      <Stack spacing={1.5}>
-        {rows.map((r) => (
-          <Box
-            key={r.name}
-            component={NavLink}
-            to={r.to}
-            sx={{
-              display: 'grid',
-              gridTemplateColumns: '96px 1fr 80px',
-              alignItems: 'center',
-              gap: '12px',
-              textDecoration: 'none',
-              color: 'inherit',
-            }}
-          >
-            <Typography sx={text.body}>{r.name}</Typography>
-            <Box sx={{ height: 10, borderRadius: 5, backgroundColor: color.grid, overflow: 'hidden' }}>
-              <Box
-                sx={{
-                  height: '100%',
-                  width: `${max > 0 && r.usd ? Math.max(2, (r.usd / max) * 100) : 0}%`,
-                  backgroundColor: color.primary,
-                }}
-              />
-            </Box>
-            <Typography sx={{ ...text.value, fontSize: 14, textAlign: 'right' }}>
-              {r.usd == null ? '…' : usd(r.usd)}
-            </Typography>
-          </Box>
-        ))}
-      </Stack>
-    </Section>
+            {open ? 'Show less' : `Show ${items.length - ATTENTION_SHOWN} more`}
+          </Link>
+        </Box>
+      )}
+    </Stack>
   );
 };
 
@@ -226,42 +222,41 @@ const RecentSandboxes = ({ items, now }: { items: Sandbox[]; now: number }) => (
 );
 
 /**
- * Home once the account has used something: what needs attention, the
- * Activity tiles over a chosen range against the one before, the month's
- * spend by service, and the latest sandboxes. Only what spans the services;
- * each service's own page has its details.
+ * Home once the account has used something: what needs attention (only when
+ * something does), Activity (spend, model requests and sandboxes as lines
+ * over one chosen range), then the latest sandboxes. Only what spans the services; each
+ * service's own page has its details.
  */
 export function Overview({
   balance,
   statement,
-  inference,
-  sandboxMonth,
+  moneyInBar,
   sandboxes,
   sandboxRead,
   usage,
-  gpuPrice,
+  prices,
   range,
   onRange,
   signIn,
 }: {
   balance: number | null;
   statement: Statement | null;
-  inference: Part<InferenceUsage>;
-  sandboxMonth: Part<PricedSandboxes>;
+  /** The account bar at the top of the page is showing the balance or its runway. */
+  moneyInBar?: boolean;
   sandboxes: Sandbox[] | null;
-  /** The sandbox list for the tiles, with whether it was cut short, or why there is none. */
+  /** The sandbox list for the charts, with whether it was cut short, or why there is none. */
   sandboxRead: Source<{ items: Sandbox[]; truncated: boolean }>;
   /** Inference usage over `range` and the period before it. */
   usage: Source<UsageData>;
-  /** Dollars per GPU unit, for the model-spend chart; null while unknown. */
-  gpuPrice: number | null;
+  /** The network's unit prices, for the spend chart. */
+  prices: Source<UnitPrices>;
   range: ActivityRange;
   onRange: (r: ActivityRange) => void;
   /** Set when reading usage needs the wallet to sign (a click). */
   signIn?: () => void;
 }) {
-  // Two days of refusals: the last 24 hours for Needs attention and the tile, the day before to compare.
-  const [since] = useState(() => new Date(Date.now() - 2 * DAY_MS).toISOString());
+  // The refusals of the last 24 hours, for Needs attention.
+  const [since] = useState(() => new Date(Date.now() - DAY_MS).toISOString());
   const log = useEgressLog({ decision: 'denied', since }, { max: EGRESS_MAX });
   const now = useNow(30_000);
   const refused = useMemo(
@@ -269,29 +264,11 @@ export function Overview({
     [log.data, now],
   );
   const runwayDays = statement?.estimate?.runway_days ?? null;
-  const items = attentionItems({ balance, runwayDays, sandboxes: sandboxes ?? [], refused, now });
-
-  const inferenceUsd = partUsd(inference);
-  const sandboxUsd = partUsd(sandboxMonth);
-  const liveTotal = inferenceUsd != null || sandboxUsd != null ? (inferenceUsd ?? 0) + (sandboxUsd ?? 0) : null;
-  const estimate = statement?.estimate?.month_total_cents;
-  const spent = liveTotal ?? (estimate != null ? estimate / 100 : null);
-  const spend: Source<number> =
-    spent != null
-      ? { kind: 'ready', data: spent }
-      : inference.kind === 'loading' || sandboxMonth.kind === 'loading'
-        ? { kind: 'loading' }
-        : signIn
-          ? { kind: 'signin' }
-          : { kind: 'nodata', why: 'Couldn’t read this month’s usage.' };
-  const egress: Source<{ items: EgressEntry[]; truncated: boolean }> = log.data
-    ? { kind: 'ready', data: log.data }
-    : sandboxRead.kind !== 'ready' && sandboxRead.kind !== 'loading'
-      ? sandboxRead
-      : log.error
-        ? { kind: 'nodata', why: 'Couldn’t read the egress log.' }
-        : { kind: 'loading' };
-  const tiles = activityTiles({ range, nowMs: now, usage, spend, gpuPrice, sandboxes: sandboxRead, egress });
+  const items = attentionItems({ balance, runwayDays, moneyInBar, sandboxes: sandboxes ?? [], refused, now });
+  const charts = useMemo(
+    () => activityCharts({ range, nowMs: now, usage, prices, sandboxes: sandboxRead }),
+    [range, now, usage, prices, sandboxRead],
+  );
   const recent = useMemo(
     () => [...(sandboxes ?? [])].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at)).slice(0, 5),
     [sandboxes],
@@ -310,16 +287,8 @@ export function Overview({
         </Stack>
       )}
       <Attention items={items} />
-      <Activity range={range} onRange={onRange} tiles={tiles} signIn={signIn} />
-      <Grid min={340}>
-        <SpendBars
-          rows={[
-            { name: 'Inference', usd: inferenceUsd, to: '/inference/usage' },
-            { name: 'Sandboxes', usd: sandboxUsd, to: '/sandboxes/usage' },
-          ]}
-        />
-        <RecentSandboxes items={recent} now={now} />
-      </Grid>
+      <Activity range={range} onRange={onRange} charts={charts} signIn={signIn} />
+      <RecentSandboxes items={recent} now={now} />
     </Stack>
   );
 }

@@ -4,9 +4,9 @@ import CloseIcon from '@mui/icons-material/Close';
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 
-import { planLine } from '~/billing/plans';
-import { useBalance, usePlans, usePrices, useProfile, useStatements } from '~/billing/useBilling';
-import { pricesPart, pricingByModel, useMeterKey, useMonthInference, useSandboxMonths } from '~/billing/useMonthUsage';
+import { cardCreditStrip, planLine, trialCreditsReceived } from '~/billing/plans';
+import { useBalance, usePayments, usePlans, usePrices, useProfile, useStatements } from '~/billing/useBilling';
+import { pricesPart, pricingByModel, useMeterKey, useMonthInference } from '~/billing/useMonthUsage';
 import { monthOf } from '~/billing/usage';
 import { useCompute } from '~/compute/ComputeProvider';
 import { useSandboxes } from '~/compute/hooks';
@@ -15,13 +15,13 @@ import { useModels } from '~/inference/useInference';
 import { useUsageData } from '~/inference/useUsage';
 import { AgentSetupRow, PageHeader } from '~/components';
 import { color, text } from '~/theme/tokens';
-import { computeSource, DEFAULT_RANGE, usageSource, type ActivityRange } from './activity';
+import { computeSource, DEFAULT_RANGE, pricesSource, usageSource, type ActivityRange } from './activity';
 import { GuideDialog } from './GuidePages';
 import { GuideIcon } from './GuideIcon';
 import { GUIDE_CARDS, guideParam, homeMode, readSeen, writeSeen, type GuideCard, type GuideId } from './guides';
-import { Overview } from './Overview';
+import { barShowsMoney, Overview } from './Overview';
 
-/** How often the Activity tiles' usage is read again while Home is open and visible. */
+/** How often the Activity charts' usage is read again while Home is open and visible. */
 const USAGE_RELOAD_MS = 60_000;
 
 const GuideTile = ({ card, onPick }: { card: GuideCard; onPick: (id: GuideId) => void }) => (
@@ -104,6 +104,7 @@ const HomePage = () => {
   const profile = useProfile();
   const plans = usePlans();
   const statements = useStatements();
+  const payments = usePayments();
   const owner = useAccount().account ?? null;
   const compute = useCompute();
   const sandboxes = useSandboxes();
@@ -114,7 +115,6 @@ const HomePage = () => {
   const meter = useMeterKey();
   const month = monthOf(Date.now());
   const inference = useMonthInference(month, true, meter, manifests, unit);
-  const sandboxMonth = useSandboxMonths(month, unit)(month);
   const statement = useMemo(
     () => (statements.data ?? []).find((s) => s.month === month) ?? null,
     [statements.data, month],
@@ -161,6 +161,16 @@ const HomePage = () => {
   };
 
   const line = planLine(profile.data?.plan, plans.data);
+  // As the account bar decides it (it shows nothing until the profile is read).
+  const moneyInBar =
+    !!profile.data &&
+    !profile.error &&
+    barShowsMoney({
+      balance: balance.data ?? null,
+      runwayDays: statement?.estimate?.runway_days ?? null,
+      cardStrip: cardCreditStrip(plans.trials, !!profile.data.card, trialCreditsReceived(payments.data)),
+      payments: payments.data ?? null,
+    });
   const signIn = meter.signIn ?? (compute.status === 'needs-signing' ? compute.retry : undefined);
 
   return (
@@ -206,12 +216,11 @@ const HomePage = () => {
           <Overview
             balance={balance.data ?? null}
             statement={statement}
-            inference={inference}
-            sandboxMonth={sandboxMonth}
+            moneyInBar={moneyInBar}
             sandboxes={sandboxes.data?.items ?? null}
             sandboxRead={computeSource(compute.status, sandboxes)}
             usage={usageSource(meter, usageRead)}
-            gpuPrice={unit.kind === 'ready' ? unit.data.gpu : null}
+            prices={pricesSource(unit)}
             range={range}
             onRange={setRange}
             signIn={signIn}

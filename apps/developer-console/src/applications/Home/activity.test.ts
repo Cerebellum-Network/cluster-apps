@@ -1,14 +1,19 @@
 import { describe, expect, it } from 'vitest';
 
+import type { Sandbox } from '~/compute/types';
 import {
-  barTime,
+  activityGrid,
   computeSource,
   countInRange,
+  countInto,
   countWords,
   coveredFrom,
   delta,
   deltaText,
   deltaTone,
+  pricesSource,
+  sandboxSpend,
+  sumInto,
   sumSteps,
   usageSource,
 } from './activity';
@@ -54,28 +59,17 @@ describe('deltaText and deltaTone', () => {
 });
 
 describe('countInRange', () => {
-  it('counts the range per hour over a day, and the day before', () => {
+  it('counts the range and the window before it', () => {
     const c = countInRange(
       [NOW - 30 * 60_000, NOW - 90 * 60_000, NOW - 23.5 * HOUR, NOW - 30 * HOUR, NOW - 3 * DAY],
       '24h',
       NOW,
     );
-    expect(c.total).toBe(3);
-    expect(c.previous).toBe(1);
-    expect(c.bars).toHaveLength(24);
-    expect(c.bars[23]).toBe(1);
-    expect(c.bars[22]).toBe(1);
-    expect(c.bars[0]).toBe(1);
-    expect(c.barStartsMs[0]).toBe(NOW - DAY);
-    expect(c.partial).toBe(false);
-  });
-
-  it('bars per day over 7 and 30 days', () => {
-    expect(countInRange([], '7d', NOW).bars).toHaveLength(7);
-    expect(countInRange([], '30d', NOW).bars).toHaveLength(30);
-    const c = countInRange([NOW - 2 * HOUR, NOW - 6.5 * DAY], '7d', NOW);
-    expect(c.bars[6]).toBe(1);
-    expect(c.bars[0]).toBe(1);
+    expect(c).toEqual({ total: 3, previous: 1, partial: false });
+    expect(countInRange([NOW - 2 * HOUR, NOW - 6.5 * DAY, NOW - 8 * DAY], '7d', NOW)).toMatchObject({
+      total: 2,
+      previous: 1,
+    });
   });
 
   it('counts a moment exactly at now, not one in the future', () => {
@@ -89,6 +83,85 @@ describe('countInRange', () => {
     const inRange = countInRange([NOW - HOUR], '24h', NOW, NOW - 2 * HOUR);
     expect(inRange.partial).toBe(true);
     expect(inRange.previous).toBeNull();
+  });
+});
+
+describe('activityGrid', () => {
+  it('has a point per hour over a day and per 6 hours over a week or a month, keyed by their ends', () => {
+    const day = activityGrid('24h', NOW);
+    expect(day.endsMs).toHaveLength(24);
+    expect(day.endsMs[0]).toBe(NOW - DAY + HOUR);
+    expect(day.endsMs[23]).toBe(NOW);
+    expect(activityGrid('7d', NOW).endsMs).toHaveLength(28);
+    expect(activityGrid('30d', NOW).endsMs).toHaveLength(120);
+  });
+
+  it('ends at now, whole steps back from it', () => {
+    const now = NOW + 20 * 60_000;
+    const g = activityGrid('24h', now);
+    expect(g.endsMs).toHaveLength(24);
+    expect(g.endsMs[0]).toBe(now - DAY + HOUR);
+    expect(g.endsMs[23]).toBe(now);
+  });
+});
+
+describe('countInto and sumInto', () => {
+  const g = activityGrid('24h', NOW);
+
+  it('counts each moment into the point it falls in, and adds up to the range total', () => {
+    const times = [NOW, NOW - 1, NOW - HOUR, NOW - HOUR - 1, NOW - DAY + 1, NOW - DAY, NOW + 1];
+    const c = countInto(times, g);
+    expect(c[23]).toBe(2);
+    expect(c[22]).toBe(2);
+    expect(c[0]).toBe(1);
+    expect(c.reduce((a, b) => a + b, 0)).toBe(countInRange(times, '24h', NOW).total);
+  });
+
+  it('sums finer bars into the points, the open bar at now', () => {
+    const q = 15 * 60_000;
+    const ends = [NOW - DAY, NOW - HOUR + q, NOW - HOUR + 2 * q, NOW, NOW + q];
+    const s = sumInto([100, 1, 2, 3, 4], ends, g);
+    expect(s[23]).toBe(1 + 2 + 3 + 4);
+    expect(s.reduce((a, b) => a + b, 0)).toBe(10);
+  });
+});
+
+describe('sandboxSpend', () => {
+  const g = activityGrid('24h', NOW);
+  const prices = { cpu: 0.001, ram: 0.0005 };
+  const sbx = (o: Partial<Sandbox>) =>
+    ({ status: 'terminated', resources: { cpu: 2, memory: 2048 }, ended_at: null, ...o }) as Sandbox;
+
+  it('prices each sandbox’s run time in each point at its size', () => {
+    // 2 vCPU and 2 GiB: $0.003 a second; ran 30 minutes across the last two points.
+    const s = sandboxSpend(
+      [
+        sbx({
+          started_at: new Date(NOW - HOUR - 10 * 60_000).toISOString(),
+          ended_at: new Date(NOW - HOUR + 20 * 60_000).toISOString(),
+        }),
+      ],
+      g,
+      prices,
+    );
+    expect(s[22]).toBeCloseTo(600 * 0.003);
+    expect(s[23]).toBeCloseTo(1200 * 0.003);
+    expect(s.reduce((a, b) => a + b, 0)).toBeCloseTo(1800 * 0.003);
+  });
+
+  it('runs a live sandbox to now, clips to the range, and skips one that never started', () => {
+    const s = sandboxSpend(
+      [
+        sbx({ status: 'running', started_at: new Date(NOW - 30 * 60_000).toISOString() }),
+        sbx({ started_at: new Date(NOW - 2 * DAY).toISOString(), ended_at: new Date(NOW - DAY + HOUR).toISOString() }),
+        sbx({ status: 'failed', started_at: null, ended_at: new Date(NOW - HOUR).toISOString() }),
+      ],
+      g,
+      prices,
+    );
+    expect(s[23]).toBeCloseTo(1800 * 0.003);
+    expect(s[0]).toBeCloseTo(3600 * 0.003);
+    expect(s.reduce((a, b) => a + b, 0)).toBeCloseTo(5400 * 0.003);
   });
 });
 
@@ -113,11 +186,11 @@ describe('sumSteps', () => {
       },
       { labels: { model: 'qwen' }, points: [[3 * HOUR, 4]] as Array<[number, number]> },
     ];
-    expect(sumSteps(series, w)).toEqual({ values: [2, 3, 4], barStartsMs: [0, HOUR, 2 * HOUR] });
+    expect(sumSteps(series, w)).toEqual({ values: [2, 3, 4], endsMs: [HOUR, 2 * HOUR, 3 * HOUR] });
   });
 });
 
-describe('usageSource and computeSource', () => {
+describe('usageSource, computeSource and pricesSource', () => {
   const ready = { kind: 'ready', data: {} as never, refreshing: false } as const;
 
   it('waits on the wallet, says why there is none, or hands the read on', () => {
@@ -139,17 +212,20 @@ describe('usageSource and computeSource', () => {
     expect(computeSource('ready', { data: undefined, error: 'boom' }).kind).toBe('nodata');
     expect(computeSource('ready', { data: [1], error: 'boom' })).toEqual({ kind: 'ready', data: [1] });
   });
+
+  it('passes the prices on, or says why there are none', () => {
+    const p = { cpu: 1, ram: 2, gpu: 3 };
+    expect(pricesSource({ kind: 'ready', data: p, at: 0 })).toEqual({ kind: 'ready', data: p });
+    expect(pricesSource({ kind: 'loading' }).kind).toBe('loading');
+    expect(pricesSource({ kind: 'unavailable', message: 'Not yet' })).toEqual({ kind: 'nodata', why: 'Not yet' });
+  });
 });
 
-describe('countWords and barTime', () => {
+describe('countWords', () => {
   it('formats counts', () => {
     expect(countWords(7)).toBe('7');
     expect(countWords(1204)).toBe('1,204');
     expect(countWords(12_340)).toBe('12.3k');
     expect(countWords(4_100_000)).toBe('4.1M');
-  });
-
-  it('names a bar from start to end', () => {
-    expect(barTime(NOW, HOUR)).toMatch(/^Dec 15, \d\d:00 – Dec 15, \d\d:00$/);
   });
 });
