@@ -1,8 +1,8 @@
 import type { EarnedDay, EarnedEra, Earnings } from '~/api/earnings';
 import type { ProviderInvite } from '~/api/join';
-import { shortKey } from '~/format';
 
 import { cere } from './customerModel';
+import { machineName } from './connectModel';
 
 /**
  * What the provider's Overview and Earnings pages show, from two reads: the
@@ -70,8 +70,7 @@ export function hoursSince(m: { registered_at: string; reported_since?: string }
 export const inCluster = (inv: ProviderInvite) =>
   inv.status !== 'revoked' && inv.status !== 'expired' && inv.join?.stage === 'joined';
 
-export const machineName = (inv: ProviderInvite) =>
-  inv.machine ? `node ${shortKey(inv.machine.node_key)}` : 'New machine';
+export const machineName = (inv: ProviderInvite) => machineName(inv.machine, 'New machine');
 
 /**
  * Of the hours since each machine in the cluster first reported (within the

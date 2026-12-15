@@ -111,7 +111,7 @@ describe('planState', () => {
     expect(planState({ plan: 'pro', plan_status: 'active', plan_paid_by_card: true }, [free, pro], visa, now)).toEqual({
       name: 'Pro',
       fee: '$50.00 a month',
-      detail: 'Next fee on Jan 1 to card ···· 4242',
+      detail: 'Next fee on Jan 1, to Visa •••• 4242',
       tone: 'neutral',
       replaceCard: false,
     });
@@ -162,7 +162,7 @@ describe('planState', () => {
     const retired = { id: 'pro2025', name: 'Pro 2025', fee_cents: 4000 };
     const s = planState({ plan: 'pro2025', plan_terms: retired, plan_paid_by_card: true }, [free, pro], visa, now);
     expect(s?.fee).toBe('$40.00 a month');
-    expect(s?.detail).toBe('Next fee on Jan 1 to card ···· 4242');
+    expect(s?.detail).toBe('Next fee on Jan 1, to Visa •••• 4242');
     expect(planState({ plan: 'legacy' }, [free, pro], null, now)?.name).toBe('legacy');
   });
 });
@@ -251,12 +251,12 @@ describe('planFees', () => {
 
   it('the first, prorated month (mockup board 10)', () => {
     expect(planFees(ps, '2026-11', nameOf)).toEqual([
-      { item: 'Pro plan, 11–30 Nov', sub: 'paid by card, Nov 11', amount: 33.33 },
+      { plan: 'Pro', item: 'Pro plan, 11–30 Nov', sub: 'paid by card, Nov 11', amount: 33.33 },
     ]);
   });
   it('a whole month (mockup board 9); a failed fee is not on the bill', () => {
     expect(planFees(ps, '2026-12', nameOf)).toEqual([
-      { item: 'Pro plan, December', sub: 'paid by card, Dec 1', amount: 50 },
+      { plan: 'Pro', item: 'Pro plan, December', sub: 'paid by card, Dec 1', amount: 50 },
     ]);
   });
   it('nothing for a month with no plan fee, or while payments load', () => {

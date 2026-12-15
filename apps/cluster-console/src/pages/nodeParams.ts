@@ -1,4 +1,4 @@
-import type { MachineReport, ProviderInvite } from '~/api/join';
+import type { MachineReport } from '~/api/join';
 
 const MODES: Record<string, string> = { storage: 'Storage', full: 'Full', cache: 'Cache' };
 
@@ -25,7 +25,3 @@ export function nodeParams(
     error: null,
   };
 }
-
-/** The node key the chain knows the node by: the machine's ed25519 key. */
-export const nodeKeyOf = (inv: ProviderInvite | null) =>
-  inv?.machine?.node_key ? { StoragePubKey: '0x' + inv.machine.node_key.replace(/^0x/, '') } : null;

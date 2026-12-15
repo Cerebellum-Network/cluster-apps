@@ -1,6 +1,7 @@
 import type { MyMachines, ProviderInvite } from '~/api/join';
 import type { Tone } from '~/components/ui';
-import { shortKey } from '~/format';
+
+import { machineName } from './connectModel';
 
 import { hoursSince } from './providerModel';
 
@@ -52,7 +53,7 @@ export function machineRows(list: ProviderInvite[]): MachineRow[] {
       const st = status(inv);
       return {
         id: inv.id,
-        name: m ? `node ${shortKey(m.node_key)}` : 'New machine',
+        name: machineName(m, 'New machine'),
         host: m?.report.host ?? '—',
         hardware: hw
           ? [

@@ -55,9 +55,17 @@ const ComputeGate = ({ children, title, badge }: { children: ReactNode; title?: 
       >
         {c.status === 'buckets-loading' && <Waiting>Reading your buckets…</Waiting>}
         {c.status === 'minting' && (
-          <Waiting>
-            Approve access in your SSCP wallet. It signs a 24-hour access token for bucket {c.bucketId}.
-          </Waiting>
+          <Waiting>Approve access in your SSCP wallet. It signs a 30-day access token for bucket {c.bucketId}.</Waiting>
+        )}
+        {c.status === 'needs-signing' && (
+          <Stack spacing="12px" alignItems="flex-start">
+            <Typography sx={text.body}>
+              Your SSCP wallet signs a 30-day access token for bucket {c.bucketId}. It asks for your passkey once.
+            </Typography>
+            <Button variant="contained" onClick={c.retry}>
+              Continue
+            </Button>
+          </Stack>
         )}
         {c.status === 'no-bucket' && (
           <Stack spacing="12px" alignItems="flex-start">

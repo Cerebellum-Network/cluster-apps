@@ -1,5 +1,6 @@
 import { Application } from './types';
 
+import home from './Home';
 import billing from './Billing';
 import contentDelivery from './ContentDelivery';
 import contentStorage from './ContentStorage';
@@ -8,10 +9,11 @@ import sandboxes from './Sandboxes';
 import agents from './Agents';
 import accessTokens from './AccessTokens';
 
-// Inference is the landing page (mockup: "Inference, where everyone lands");
-// the Router uses applications[0] as the index route. Agents are experimental:
-// always in the nav, labelled so there and on every Agents page.
+// Home is the landing page (set up a coding agent, what to ask it, the first
+// guides); the Router uses applications[0] as the index route. Agents are
+// experimental: always in the nav, labelled so there and on every Agents page.
 const applications: Application[] = [
+  home,
   inference,
   sandboxes,
   agents,

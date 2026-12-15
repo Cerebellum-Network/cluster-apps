@@ -18,6 +18,7 @@ import { ProviderConnect } from '~/pages/ProviderConnect';
 import { ProviderEarnings } from '~/pages/ProviderEarnings';
 import { ProviderNodes } from '~/pages/ProviderNodes';
 import { ProviderOverview } from '~/pages/ProviderOverview';
+import { ProviderVolumes } from '~/pages/ProviderVolumes';
 import { Nodes } from '~/pages/Nodes';
 import { Overview } from '~/pages/Overview';
 import { Plans } from '~/pages/Plans';
@@ -74,11 +75,12 @@ function Moved({ to }: { to: string }) {
 
 const router = createBrowserRouter([
   { path: '/login', element: <Login /> },
+  // Connect a machine (T30): one page outside the shell. An invite link opens it signed out, and
+  // the provider signs in on it; without a link it asks for a session itself.
+  { path: '/provider/connect', element: <ProviderConnect /> },
   {
     element: <RequireSession />,
     children: [
-      // Connect a machine: one page outside the shell (T30), by an invite link or from My nodes.
-      { path: 'provider/connect', element: <ProviderConnect /> },
       {
         element: <Shell />,
         children: [
@@ -92,8 +94,9 @@ const router = createBrowserRouter([
               { path: 'nodes', element: <ProviderNodes /> },
               { path: 'earnings', element: <ProviderEarnings /> },
               { path: 'add', element: <ProviderAdd /> },
-              // T30 join test page, reached by an invite link; not in the menu.
+              // The connect page's first address.
               { path: 'join', element: <Moved to="/provider/connect" /> },
+              { path: 'volumes', element: <ProviderVolumes /> },
             ],
           },
           {

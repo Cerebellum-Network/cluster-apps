@@ -8,7 +8,7 @@ the repo root: `npm run lint`, `npm run check-types -w apps/cluster-console`, `n
 ## Provider role: hosts
 
 Why the Provider role manages hosts here: DDC-specific node bring-up (image, pre-bonded key, registration, weights cache,
-preload) hidden behind "Add a machine"; members act without cloud credentials; the autoscaler will make the same call.
+preload) hidden behind "Rent a host"; members act without cloud credentials; the autoscaler will make the same call.
 Everything else about a cloud account stays in the cloud's own UI. The console is not a cloud console.
 
 Rules, do not break:
@@ -18,7 +18,7 @@ Rules, do not break:
   names to decide what a host can do.
 - Never emulate a capability. Show exactly the actions listed (`hasAction` in `src/cloud/hosts.ts`). `actions` missing
   means no lifecycle buttons. A new action or cloud feature starts in the operator, not here.
-- Copy must be true for any cloud: say nothing about disks or volumes unless the host data has them (`volume_id`).
+- Copy must be true for any cloud: say nothing about disks or volumes unless the data has them (an offer's `weights`, a host's `volume_id`, the Weights volumes page). A volume allows exactly the `actions` it lists (`grow`, `delete`); a cloud with `supported: false` gets no New volume. Never grey an offer by anything but `available` and show `unavailable_reason` as sent.
 - Stopped-host UI (frozen cost, Start) appears only for status `stopped`.
 - Models are the Manager role: Load, Settings, Reload go console-backend, resource manager, node runtime. The Provider
   pages never call the operator about models (it only takes a preload hint when a host is created).

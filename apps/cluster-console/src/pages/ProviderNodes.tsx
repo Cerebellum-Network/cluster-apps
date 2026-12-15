@@ -109,7 +109,7 @@ function NodesTable({ operators, clouds, nodes, nodesLoading, onCount }: TablePr
         rowKey={(r) => r.key}
         rowHeight={64}
         tight
-        empty="No rented machines yet. Use Rent a machine to rent one."
+        empty="No rented hosts yet. Use Rent a host to rent one."
         columns={[
           ...nodeColumns<ProviderRow>({
             node: (r) => r.node,
@@ -211,8 +211,8 @@ export function ProviderNodes() {
         title="My nodes"
         subtitle={
           noOperators && hasConnected
-            ? 'The machines you run in this cluster.'
-            : `The machines you run${provider && !provider.self ? ` for ${provider.name}` : ''}: every host at each operator that provider uses.`
+            ? 'The nodes you run in this cluster.'
+            : `The nodes you run${provider && !provider.self ? ` for ${provider.name}` : ''}: your machines, and every host at each operator that provider uses.`
         }
         actions={
           <>
@@ -224,7 +224,7 @@ export function ProviderNodes() {
                 size="small"
                 variant={hasConnected ? 'outlined' : 'contained'}
               >
-                Rent a machine
+                Rent a host
               </Button>
             )}
           </>

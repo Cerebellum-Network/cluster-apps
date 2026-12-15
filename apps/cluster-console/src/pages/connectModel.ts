@@ -1,17 +1,17 @@
-import type { ChecksRun, JoinStageName, ProviderInvite } from '~/api/join';
+import type { CheckResult, ChecksRun, JoinStageName, Machine, ProviderInvite } from '~/api/join';
 import { shortKey } from '~/format';
 
 /**
- * The provider's "Connect a machine" page (T30), as three steps: sign in
- * (already done: the join code belongs to the wallet that took the invite, so
- * the page needs a session), set up a node (one command, then the checks),
- * start earning (the cluster covers the fees and the deposit, the provider's
- * wallet confirms the registration once, the cluster adds the node). Everything here is read from what the backend says of the wallet's
- * invite; the page only adds what it is doing itself (checking, signing).
+ * The provider's "Connect a machine" page (T30), as three steps: set up a node
+ * (one command, then the checks; no account needed), sign in (the wallet takes
+ * the invite and signs the registration), start earning (the cluster covers
+ * the fees and the deposit and adds the node). Everything here is read from
+ * what the backend says of the invite; the page only adds what it is doing
+ * itself (checking, signing).
  */
 
-/** wait: not yet; run: under way; act: needs the provider; ok: done; fail: to fix. */
-export type RowState = 'wait' | 'run' | 'act' | 'ok' | 'fail';
+/** wait: not yet; run: under way; act: needs the provider; ok: done; fail: to fix; none: nothing to check here. */
+export type RowState = 'wait' | 'run' | 'act' | 'ok' | 'fail' | 'none';
 
 export interface Row {
   key: string;
@@ -23,29 +23,36 @@ export interface Row {
   fix?: string;
 }
 
-/** setup: the command and the checks; earn: start earning; done: the node is in; ended: revoked or expired. */
-export type Phase = 'setup' | 'earn' | 'done' | 'ended';
+/**
+ * setup: the command and the checks; signin: the machine passed, nobody has
+ * signed in; earn: start earning; done: the node is in; ended: revoked or
+ * expired.
+ */
+export type Phase = 'setup' | 'signin' | 'earn' | 'done' | 'ended';
 
 export type StepState = 'done' | 'now' | 'later';
 
 export interface ConnectView {
   phase: Phase;
-  /** Sign in, set up a node, start earning. */
+  /** Set up a node, sign in, start earning. */
   steps: [StepState, StepState, StepState];
-  /** The node's short name: its key, shortened. */
+  /** The machine's name. */
   name: string;
   /** The machine and the checks from outside. */
   setup: Row[];
   checksPassed: boolean;
   /** Fees, registration, deposit, joining. */
   earn: Row[];
-  /** The provider's wallet must confirm the registration now. */
+  /** The registration can be sent now. */
   confirm: 'register' | null;
 }
 
 export interface PageState {
-  /** The wallet holds what registering costs (the cluster's fees arrived). */
-  feesReady: boolean;
+  signedIn: boolean;
+  /** What the wallet can spend, in the smallest unit; null before it is read. */
+  spendable: bigint | null;
+  /** The registration was signed at sign-in, so the wallet is not asked again. */
+  presigned?: boolean;
   /** The page is running the checks now. */
   checking: boolean;
   /** The wallet is asked to confirm, or the transaction is on its way. */
@@ -54,168 +61,196 @@ export interface PageState {
   starting?: boolean;
   /** The node deposit, in words ("10 CERE"), once read from the chain. */
   deposit?: string;
+  /** An amount of the smallest unit in words. */
+  words: (planck: bigint) => string;
 }
 
 const REGISTERED: JoinStageName[] = ['created', 'staked', 'joined', 'leaving', 'left'];
 const STAKED: JoinStageName[] = ['staked', 'joined', 'leaving', 'left'];
 const MEMBER: JoinStageName[] = ['joined', 'leaving', 'left'];
 
-/** The checks from outside, in the order a provider fixes them, in a provider's words. */
-const CHECKS: { name: string; title: string; todo: string; fix: string }[] = [
-  {
-    name: 'address',
-    title: 'Public address',
-    todo: 'The address the machine reported is public and is its own.',
-    fix: 'Report the machine’s public IP or DNS name, not a private one, then run the command again.',
-  },
-  {
-    name: 'node_info',
-    title: 'Node',
-    todo: 'The node answers on its HTTP port with this machine’s key.',
-    fix: 'Start the node on the machine, and open its HTTP port in the firewall or router.',
-  },
-  {
-    name: 'grpc_port',
-    title: 'gRPC port',
-    todo: 'The cluster reaches the node’s gRPC port.',
-    fix: 'Open the gRPC port in the firewall or router. The node must be running.',
-  },
-  {
-    name: 'p2p_tls',
-    title: 'P2P port',
-    todo: 'The node’s P2P port speaks TLS with this machine’s key.',
-    fix: 'Open the P2P port in the firewall or router. The node must be running with the key the command made.',
-  },
-  {
-    name: 'gpu_health',
-    title: 'GPU',
-    todo: 'The GPU answers inside a container.',
-    fix: 'Check the NVIDIA driver and that containers can see the GPU, then run the command again.',
-  },
-  {
-    name: 'node_key_free',
-    title: 'Node key',
-    todo: 'No other node on the blockchain uses this key.',
-    fix: 'This key is another node’s. Run the command on a fresh machine: it makes a new key.',
-  },
-  {
-    name: 'wallet_funds',
-    title: 'Fees',
-    todo: 'Your wallet can pay what registering costs, or the cluster covers it.',
-    fix: 'The cluster sends the fees when you start earning. If this stays, tell the cluster’s team.',
-  },
-];
+/** What a machine is called: its own host name, else its node key, shortened. */
+export const machineName = (m: Machine | undefined, fallback = 'your machine') =>
+  m ? m.report.name || `node ${shortKey(m.node_key)}` : fallback;
 
-const gb = (mb: number) => Math.round(mb / 1024);
+const samePorts = (a: Record<string, number> = {}, b: Record<string, number> = {}) =>
+  Object.keys(a).length === Object.keys(b).length && Object.entries(a).every(([k, v]) => b[k] === v);
 
-/** The machine row: what it reported, or that the page waits for the command. */
-function machineRow(inv: ProviderInvite | null): Row {
-  const m = inv?.machine;
-  if (!m)
-    return {
-      key: 'machine',
-      title: 'Machine',
-      detail: 'Waiting for the command. This page updates by itself.',
-      state: 'wait',
-    };
-  const hw = m.report.hardware;
-  const parts = [
-    m.report.host,
-    hw && `${hw.cpus} cores`,
-    hw && hw.memory_mb > 0 && `${gb(hw.memory_mb)} GB memory`,
-    hw && `${hw.disk_free_gb} GB free`,
-    hw?.gpus?.length && hw.gpus.join(', '),
-  ].filter(Boolean);
-  const version = m.report.node_version ? ` Node ${m.report.node_version}.` : '';
-  const detail = `${parts.join(' · ')}. Node key ${shortKey(m.node_key)}.${version}`;
-  // What the machine says is wrong (an agent down, the node not answering yet).
-  const notes = m.report.problems?.length ? `The machine reports: ${m.report.problems.join('; ')}.` : undefined;
-  if (!m.online)
-    return {
-      key: 'machine',
-      title: 'Machine',
-      detail: `${detail} It stopped reporting.`,
-      state: 'fail',
-      fix: 'Is the machine on? Start the command again: it keeps the same key.',
-    };
-  return { key: 'machine', title: 'Machine', detail, state: 'ok', fix: notes };
-}
+/** The run is of this machine, at the host and ports it reports now: those are what create_node registers. */
+const isCurrent = (run: ChecksRun, m: Machine) =>
+  run.node_key === m.node_key && run.host === (m.report.host ?? '') && samePorts(run.ports, m.report.ports);
 
-/** The checks' rows: those that ran, in a fixed order, with a fix on each that did not pass. */
+export const passedChecks = (inv: ProviderInvite | null | undefined): boolean =>
+  !!inv?.machine && !!inv.checks?.passed && isCurrent(inv.checks, inv.machine);
+
+/** The checks from outside: what to do about each that fails. */
+const FIXES: Record<string, string> = {
+  address: 'Give the machine a public IP or DNS name, not a private one, then run the command again.',
+  node_info: 'Start the node on the machine, and open its HTTP port in the firewall or router.',
+  grpc_port: 'Open the gRPC port in the firewall or router. Nothing to reinstall.',
+  p2p_tls: 'Open the P2P port in the firewall or router. Nothing to reinstall.',
+  gpu_health: 'Check the NVIDIA driver and that containers can see the GPU, then run the command again.',
+  node_key_free: 'This key is another node’s. Run the command on a fresh machine: it makes a new key.',
+  wallet_funds: 'Put this amount on your wallet, then check again.',
+};
+
 /** The checks that dial the node itself: while it starts, they fail without anything to fix. */
 const NODE_CHECKS = new Set(['node_info', 'grpc_port', 'p2p_tls']);
 
-function checkRows(run: ChecksRun | undefined, reported: boolean, checking: boolean, starting: boolean): Row[] {
-  const results = new Map((run?.results ?? []).map((r) => [r.name, r]));
-  let running = checking;
-  return CHECKS.filter((c) => c.name !== 'gpu_health' || results.has(c.name)).map((c) => {
-    const r = results.get(c.name);
-    if (checking || !r) {
-      // While a run is under way, the first row spins and the rest wait.
-      const state: RowState = running && reported ? 'run' : 'wait';
-      running = false;
-      return { key: c.name, title: c.title, detail: c.todo, state };
-    }
-    if (r.status === 'pass') return { key: c.name, title: c.title, detail: sentence(r.detail), state: 'ok' };
-    if (starting && NODE_CHECKS.has(c.name))
-      return {
-        key: c.name,
-        title: c.title,
-        detail: 'Waiting for the node to start. Checking again in 20 seconds.',
-        state: 'wait',
-      };
-    if (r.status === 'unknown')
-      return {
-        key: c.name,
-        title: c.title,
-        detail: sentence(r.detail) || 'Could not be checked.',
-        state: 'fail',
-        fix: 'The cluster could not check this just now. Check again in a minute.',
-      };
-    return { key: c.name, title: c.title, detail: sentence(r.detail), state: 'fail', fix: c.fix };
-  });
-}
+/** The rows the checks from outside fill, in the order a provider fixes them. */
+const NETWORK = ['address', 'grpc_port', 'p2p_tls'];
+const NODE = ['node_info', 'node_key_free'];
+
+const gb = (mb: number) => Math.round(mb / 1024);
+const tb = (g: number) => (g >= 1000 ? `${(g / 1000).toFixed(1).replace(/\.0$/, '')} TB` : `${g} GB`);
 
 /** The backend's details are lower-case fragments: make each a sentence. */
 const sentence = (s: string) => (s ? s.charAt(0).toUpperCase() + s.slice(1).replace(/\.?$/, '.') : '');
 
-/** The view of the page for the wallet's invite (null before it has one). */
+/** The row of one or more checks: passed with all of them, else every one that did not, with its fix. */
+function checkRow(
+  row: { key: string; title: string; todo: string; ok: (m: Machine, run: ChecksRun) => string },
+  names: string[],
+  inv: ProviderInvite | null,
+  page: PageState,
+): Row {
+  const m = inv?.machine;
+  // A machine that moved is checked again; what its last run said stays on screen until then.
+  const run = m && inv?.checks?.node_key === m.node_key ? inv.checks : undefined;
+  const base = { key: row.key, title: row.title };
+  const results = names.map((n) => run?.results.find((r) => r.name === n)).filter((r): r is CheckResult => !!r);
+  if (!m || !run || results.length === 0)
+    return { ...base, detail: row.todo, state: m && page.checking ? 'run' : 'wait' };
+  const bad = results.filter((r) => r.status !== 'pass');
+  if (bad.length === 0) return { ...base, detail: row.ok(m, run), state: 'ok' };
+  if (page.starting && bad.every((r) => NODE_CHECKS.has(r.name)))
+    return {
+      ...base,
+      detail: 'Waiting for the node to start. This page checks again every 20 seconds.',
+      state: page.checking ? 'run' : 'wait',
+    };
+  const failed = bad.filter((r) => r.status === 'fail');
+  return {
+    ...base,
+    detail: bad.map((r) => sentence(r.detail) || 'Could not be checked.').join(' '),
+    // While a recheck runs, what was wrong and how to fix it stay readable.
+    state: page.checking ? 'run' : 'fail',
+    fix: failed.length
+      ? failed.map((r) => FIXES[r.name] ?? 'Ask the cluster’s team about this check.').join(' ')
+      : 'The cluster could not check this just now. It checks again in a minute.',
+  };
+}
+
+/** Every row of the set-up step, always all of them. */
+function setupRows(inv: ProviderInvite | null, page: PageState): Row[] {
+  const m = inv?.machine;
+  const hw = m?.report.hardware;
+  const gpu = hw?.gpus?.length ? hw.gpus.join(', ') : '';
+
+  const system: Row = { key: 'system', title: 'System', detail: 'Operating system, CPU and memory.', state: 'wait' };
+  if (!m) system.detail = 'Waiting for the command. This page updates by itself.';
+  else {
+    const parts = [hw && `${hw.cpus} cores`, hw && hw.memory_mb > 0 && `${gb(hw.memory_mb)} GB memory`].filter(Boolean);
+    system.detail = `${parts.length ? parts.join(', ') : 'Reported'}. Node key ${shortKey(m.node_key)}.`;
+    if (m.online) {
+      system.state = 'ok';
+      // What the machine says of itself (little free disk, an agent down).
+      if (m.report.problems?.length) system.fix = `The machine reports: ${m.report.problems.join('; ')}.`;
+    } else {
+      system.state = 'fail';
+      system.detail += ' It stopped reporting.';
+      system.fix = 'Is the machine on? Run the same command again: it keeps its key.';
+    }
+  }
+
+  const gpuRow: Row = { key: 'gpu', title: 'GPU', detail: 'The GPU, its memory and its driver.', state: 'wait' };
+  const health = checkRow(
+    { key: 'gpu', title: 'GPU', todo: gpuRow.detail, ok: () => sentence(gpu || 'the GPU answers inside a container') },
+    ['gpu_health'],
+    inv,
+    page,
+  );
+  if (inv?.checks?.results.some((r) => r.name === 'gpu_health')) Object.assign(gpuRow, health);
+  else if (gpu) Object.assign(gpuRow, { detail: sentence(gpu), state: 'ok' });
+  else if (m) Object.assign(gpuRow, { detail: 'No GPU found: the machine runs without inference.', state: 'none' });
+
+  const disk: Row = { key: 'disk', title: 'Disk', detail: 'Free space.', state: 'wait' };
+  if (m && hw) Object.assign(disk, { detail: `${tb(hw.disk_free_gb)} free.`, state: 'ok' });
+
+  const rows = [
+    system,
+    gpuRow,
+    disk,
+    checkRow(
+      {
+        key: 'network',
+        title: 'Network',
+        todo: 'A public address and open ports, checked from outside.',
+        ok: (mc, run) => `${mc.report.host || run.address} is public and the node’s ports are open.`,
+      },
+      NETWORK,
+      inv,
+      page,
+    ),
+    checkRow(
+      {
+        key: 'node',
+        title: 'Node',
+        todo: 'Starts once the command has checked the machine.',
+        ok: (mc) =>
+          `Node${mc.report.node_version ? ` ${mc.report.node_version}` : ''} is running and reporting to the cluster.`,
+      },
+      NODE,
+      inv,
+      page,
+    ),
+    // The cluster sends no test work yet: said as it is, not shown as passed.
+    {
+      key: 'inference',
+      title: 'Inference',
+      detail: m && !gpu ? 'Needs a GPU.' : 'On machines with a GPU. The cluster does not test this yet.',
+      state: 'none',
+    },
+    { key: 'sandboxes', title: 'Sandboxes', detail: 'The cluster does not test this yet.', state: 'none' },
+    { key: 'storage', title: 'Storage', detail: 'The cluster does not test this yet.', state: 'none' },
+  ] satisfies Row[];
+
+  // The wallet is asked about only where it pays itself; what does not pass is never hidden.
+  const funds = inv?.checks?.results.find((r) => r.name === 'wallet_funds');
+  if (funds && funds.status !== 'pass')
+    rows.push(checkRow({ key: 'wallet', title: 'Your wallet', todo: '', ok: () => '' }, ['wallet_funds'], inv, page));
+  return rows;
+}
+
+/** The view of the page for an invite (null before there is one). */
 export function connectView(inv: ProviderInvite | null, page: PageState): ConnectView {
   const stage = inv?.join?.stage ?? 'none';
-  const key = inv?.machine?.node_key ?? inv?.join_code?.node_key ?? null;
-  const name = key ? `node ${shortKey(key)}` : 'your node';
-  const setup = [machineRow(inv), ...checkRows(inv?.checks, !!inv?.machine, page.checking, !!page.starting)];
-  const checksPassed = !!inv?.checks?.passed && !page.checking;
+  const name = machineName(inv?.machine);
+  const checksPassed = passedChecks(inv);
   const registered = REGISTERED.includes(stage);
 
   const ended = inv?.status === 'revoked' || inv?.status === 'expired';
   const member = MEMBER.includes(stage) && stage !== 'left';
-  const phase: Phase = ended
-    ? 'ended'
-    : member
-      ? 'done'
-      : checksPassed || registered || !!inv?.allowlist
-        ? 'earn'
-        : 'setup';
+  let phase: Phase = 'setup';
+  if (ended) phase = 'ended';
+  else if (member) phase = 'done';
+  // A link some wallet has claimed says nothing more until that wallet signs in.
+  else if (inv && !page.signedIn && (checksPassed || inv.status !== 'open')) phase = 'signin';
+  else if (registered || checksPassed) phase = 'earn';
 
-  const fees: Row = {
-    key: 'fees',
-    title: 'Fees',
-    detail: 'The cluster sends your wallet what registering costs.',
-    state: 'wait',
-  };
-  if (registered || page.feesReady) Object.assign(fees, { detail: 'Covered by the cluster.', state: 'ok' });
-  else if (inv?.allowlist) fees.state = 'run';
+  const { fees, feesReady } = feesRow(inv, page, registered);
 
   const register: Row = {
     key: 'register',
     title: 'Register on the blockchain',
-    detail: `Your wallet asks you to confirm once: ${name} is registered as yours.`,
+    detail: page.presigned
+      ? `We register ${name} as yours. You confirmed it when you signed in.`
+      : `Your wallet asks you to confirm once: ${name} is registered as yours.`,
     state: 'wait',
   };
   if (registered) Object.assign(register, { detail: `${cap(name)} is registered as yours.`, state: 'ok' });
   else if (page.signing) register.state = 'run';
-  else if (page.feesReady && phase === 'earn') register.state = 'act';
+  else if (feesReady && phase === 'earn') register.state = 'act';
 
   const deposit: Row = {
     key: 'deposit',
@@ -226,30 +261,82 @@ export function connectView(inv: ProviderInvite | null, page: PageState): Connec
   if (STAKED.includes(stage)) Object.assign(deposit, { detail: 'Put down by the cluster.', state: 'ok' });
   else if (registered) deposit.state = 'run';
 
-  const join: Row = {
-    key: 'join',
-    title: 'Join the cluster',
-    detail: 'The cluster adds it.',
-    state: 'wait',
-  };
+  const join: Row = { key: 'join', title: 'Join the cluster', detail: 'The cluster adds it.', state: 'wait' };
   if (MEMBER.includes(stage))
     Object.assign(join, { detail: `${cap(name)} is a member of ${clusterName(inv)}.`, state: 'ok' });
   else if (STAKED.includes(stage)) join.state = 'run';
 
-  const confirm = register.state === 'act' ? 'register' : null;
+  const signIn: StepState = page.signedIn ? 'done' : phase === 'signin' ? 'now' : 'later';
   const steps: ConnectView['steps'] = [
-    'done',
     phase === 'setup' ? 'now' : 'done',
+    signIn,
     phase === 'done' ? 'done' : phase === 'earn' ? 'now' : 'later',
   ];
-  return { phase, steps, name, setup, checksPassed, earn: [fees, register, deposit, join], confirm };
+  return {
+    phase,
+    steps,
+    name,
+    setup: setupRows(inv, page),
+    checksPassed,
+    earn: [fees, register, deposit, join],
+    confirm: register.state === 'act' ? 'register' : null,
+  };
 }
 
-const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+/** The fees' row, and whether the wallet can register now. Who pays is said as it is. */
+function feesRow(inv: ProviderInvite | null, page: PageState, registered: boolean): { fees: Row; feesReady: boolean } {
+  const row = { key: 'fees', title: 'Fees' };
+  const f = inv?.fees;
+  // Without a sponsor the checks have already asked the wallet for the deposit and the fees.
+  if (!f) return { fees: { ...row, detail: 'Your wallet pays them.', state: 'ok' }, feesReady: true };
+  const needed = BigInt(f.needed);
+  const ready = page.spendable !== null && page.spendable >= needed;
+  if (f.sent && (ready || registered))
+    return { fees: { ...row, detail: 'Covered by the cluster.', state: 'ok' }, feesReady: ready };
+  if (ready || registered)
+    return {
+      fees: {
+        ...row,
+        detail: `About ${page.words(needed)} from your wallet: it already holds enough, so the cluster sends none.`,
+        state: 'ok',
+      },
+      feesReady: ready,
+    };
+  return {
+    fees: {
+      ...row,
+      detail: 'The cluster sends your wallet what registering costs.',
+      state: inv?.allowlist ? 'run' : 'wait',
+    },
+    feesReady: false,
+  };
+}
+
+/** A name at the start of a sentence: a machine's own name stays as it is written. */
+export const cap = (s: string) => (/^(your|node|the) /.test(s) ? s.charAt(0).toUpperCase() + s.slice(1) : s);
 
 /** The cluster's name, else its id. */
 export const clusterName = (inv: ProviderInvite | null) =>
   inv ? inv.cluster.name || `cluster ${shortKey(inv.cluster.id.replace(/^0x/, ''))}` : 'the cluster';
+
+/** Why a machine's page is over: who ended it decides the words. */
+export function endedText(inv: ProviderInvite): { title: string; body: string } {
+  const name = machineName(inv.machine, 'the machine');
+  if (inv.status === 'expired')
+    return { title: 'This link has expired', body: 'Ask the cluster’s team for a new one, then run its command.' };
+  const al = inv.allowlist;
+  const deposit = al?.reclaimed_at
+    ? ' Its deposit went back to the cluster.'
+    : al?.reclaim_note
+      ? ` Its deposit is going back to the cluster: ${al.reclaim_note}.`
+      : '';
+  if (inv.left_at)
+    return {
+      title: `You took ${name} out of the cluster`,
+      body: `It gets no new work. Work it already did is still verified and paid.${deposit}`,
+    };
+  return { title: `The cluster removed ${name}`, body: `It is no longer in the cluster.${deposit}` };
+}
 
 /** The command for the machine: the configured template with the code, the backend and the cluster filled in. */
 export const installCommand = (template: string, code: string, backend: string, cluster: string) =>
@@ -261,17 +348,20 @@ export const RECHECK_EVERY_MS = 20_000;
 export const STARTING_FOR_MS = 3 * 60_000;
 
 /**
- * Whether the checks are due: the machine reported and has not been checked, or reported again
- * since a failed run, or a failed run is older than RECHECK_EVERY_MS. The last keeps the page
- * moving while the node starts, instead of waiting a minute for the next heartbeat.
+ * Whether the checks are due: the machine reported and has not been checked, moved since it was,
+ * reported again since a failed run, or a failed run is older than RECHECK_EVERY_MS. The last keeps
+ * the page moving while the node starts, instead of waiting a minute for the next heartbeat. A run
+ * made before sign-in where the wallet pays itself did not ask the wallet: it is made again.
  */
-export function checksDue(inv: ProviderInvite | null | undefined, now: number): boolean {
+export function checksDue(inv: ProviderInvite | null | undefined, now: number, signedIn = true): boolean {
   const m = inv?.machine;
   const last = inv?.checks;
   if (!m || !m.online) return false;
-  if (!last || last.node_key !== m.node_key) return true;
-  if (last.passed) return false;
-  return m.last_report_at > last.checked_at || now - Date.parse(last.checked_at) >= RECHECK_EVERY_MS;
+  if (!last || !isCurrent(last, m)) return true;
+  if (last.passed) return signedIn && !last.results.some((r) => r.name === 'wallet_funds');
+  return (
+    Date.parse(m.last_report_at) > Date.parse(last.checked_at) || now - Date.parse(last.checked_at) >= RECHECK_EVERY_MS
+  );
 }
 
 /** Whether a failed run may only mean the node is still starting: the machine first reported moments ago. */

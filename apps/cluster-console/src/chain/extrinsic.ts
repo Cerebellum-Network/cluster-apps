@@ -69,22 +69,38 @@ export class ChainError extends Error {
   }
 }
 
+/** The account's next nonce on the chain, not in the pool: a second call right after the first does not reuse it. */
+export async function nonceOf(api: ApiPromise, account: string): Promise<number> {
+  const info = (await api.query.system.account(hex(account))) as unknown as { nonce: { toNumber(): number } };
+  return info.nonce.toNumber();
+}
+
+const hex = (account: string) => (account.startsWith('0x') ? account : '0x' + account);
+
 /**
- * Signs `tx` with the wallet as `account` (hex public key) and resolves once
- * it is in a block; rejects with the pallet error when it failed there. The
- * nonce is read from the account, not the pool, so a second call right after
- * the first does not reuse it.
+ * Has the wallet sign `tx` as `account` (hex public key), for the account's
+ * next nonce. `period` is how many blocks the signature stays good for (a
+ * power of two); without it, polkadot.js's few minutes.
  */
-export async function submit(
+export async function signTx(
   api: ApiPromise,
   tx: SubmittableExtrinsic<'promise'>,
   account: string,
   wallet: ExtrinsicSigner,
   humanReadable: string,
-): Promise<Included> {
-  const who = account.startsWith('0x') ? account : '0x' + account;
-  const info = (await api.query.system.account(who)) as unknown as { nonce: { toNumber(): number } };
-  const signer = walletSigner(api, wallet, humanReadable);
+  period?: number,
+): Promise<{ tx: SubmittableExtrinsic<'promise'>; nonce: number }> {
+  const nonce = await nonceOf(api, account);
+  const signed = await tx.signAsync(hex(account), {
+    signer: walletSigner(api, wallet, humanReadable),
+    nonce,
+    ...(period ? { era: period } : {}),
+  });
+  return { tx: signed, nonce };
+}
+
+/** Sends a signed transaction and resolves once it is in a block; rejects with the pallet error when it failed there. */
+export function send(api: ApiPromise, tx: SubmittableExtrinsic<'promise'>): Promise<Included> {
   return new Promise<Included>((resolve, reject) => {
     let unsub: (() => void) | null = null;
     let done = false;
@@ -94,7 +110,7 @@ export async function submit(
       f();
       unsub?.();
     };
-    tx.signAndSend(who, { signer, nonce: info.nonce.toNumber() }, ({ status, dispatchError }) => {
+    tx.send(({ status, dispatchError }) => {
       if (dispatchError) {
         if (dispatchError.isModule) {
           const e = api.registry.findMetaError(dispatchError.asModule);

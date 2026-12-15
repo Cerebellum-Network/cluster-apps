@@ -32,6 +32,7 @@ import { useCredentialDialogs } from '../../Sandboxes/components/credentials/Cre
 import QuickstartTabs from '../../Sandboxes/components/QuickstartTabs';
 import RunsTable, { liveRuns, runRows } from '../components/RunsTable';
 import { AGENTS_PATH, EXAMPLE_MODEL_URL, NEW_AGENT_PATH, onConsoleGateway } from '../components/definition';
+import { StorageContinue } from '~/components/StorageContinue';
 
 const Subhead = ({ children }: { children: string }) => (
   <Typography component="h3" sx={{ fontSize: 15, fontWeight: 700, marginBottom: '10px' }}>
@@ -240,6 +241,7 @@ const Overview = () => {
           }
         />
       </Box>
+      <StorageContinue spaced />
 
       <Box
         sx={{

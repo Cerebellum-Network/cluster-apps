@@ -39,7 +39,7 @@ const machine = (online = true) => ({
 const joined = { stage: 'joined' as const, since: 1, read_in: 1, stash: null, updated_at: '' };
 
 describe('machineRows', () => {
-  it('names the node and says how it is', () => {
+  it('names the machine and says how it is', () => {
     const [r] = machineRows([inv({ machine: machine(), join: joined, by_provider: true })]);
     expect(r).toMatchObject({
       name: 'node ababab…abab',
@@ -49,6 +49,10 @@ describe('machineRows', () => {
       connecting: false,
       byProvider: true,
     });
+    const m = machine();
+    expect(machineRows([inv({ machine: { ...m, report: { ...m.report, name: 'rhein-02' } } })])[0].name).toBe(
+      'rhein-02',
+    );
   });
 
   it('tells offline, connecting, waiting, leaving and removed apart', () => {

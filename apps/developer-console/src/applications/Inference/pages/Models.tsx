@@ -20,7 +20,7 @@ import { useModels } from '~/inference/useInference';
 import { useBalance, usePlans, useProfile } from '~/billing/useBilling';
 import { planLine, startNotice } from '~/billing/plans';
 import { usd } from '~/billing/format';
-import { PageHeader, Section, ComingSoon, Pill } from '~/components';
+import { FundsNotice, PageHeader, Section, ComingSoon, Pill } from '~/components';
 import { color, text } from '~/theme/tokens';
 import { atCapacityNotice, taskLabel, type ModelCard, type StatusTone } from '~/inference/model';
 import type { GatewayModelStatus } from '~/inference/gateway';
@@ -83,6 +83,7 @@ const Models = () => {
   };
   const closeQuickstart = () => {
     searchParams.delete('quickstart');
+    searchParams.delete('model');
     setSearchParams(searchParams, { replace: true });
   };
 
@@ -134,23 +135,7 @@ const Models = () => {
       </Box>
 
       {/* Funds notice (no balance yet). */}
-      {!balance.loading && !hasBalance && (
-        <Stack
-          direction="row"
-          alignItems="center"
-          justifyContent="space-between"
-          spacing={2}
-          marginBottom="16px"
-          padding="14px 20px"
-          borderRadius="12px"
-          sx={{ backgroundColor: color.primaryTint, border: `1px solid ${color.border}` }}
-        >
-          <Typography variant="body2">{startNotice(plans.trials, !!profile.data?.card)}</Typography>
-          <Button component={NavLink} to="/billing?add=1" sx={{ flexShrink: 0 }}>
-            Add funds
-          </Button>
-        </Stack>
-      )}
+      {!balance.loading && !hasBalance && <FundsNotice message={startNotice(plans.trials, !!profile.data?.card)} />}
 
       {/* Plan line (mockup boards 1 and 3): the account's plan and its limit,
           the next plan up, and "See plans" (Change plan on Billing). Read from

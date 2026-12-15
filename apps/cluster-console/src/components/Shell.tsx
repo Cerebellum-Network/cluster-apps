@@ -57,6 +57,7 @@ export interface ShellContext {
 const PROVIDE: NavItem[] = [
   { to: '/provider/overview', label: 'Overview' },
   { to: '/provider/nodes', label: 'My nodes' },
+  { to: '/provider/volumes', label: 'Weights volumes' },
   { to: '/provider/earnings', label: 'Earnings' },
 ];
 const PROVIDE_LATER = ['Performance', 'Cluster', 'Votes', 'Find clusters'];
