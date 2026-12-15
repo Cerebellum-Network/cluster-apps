@@ -80,15 +80,20 @@ const credit = (cents: number): string => (cents % 100 === 0 ? `$${cents / 100}`
 /**
  * The strip that asks an account with no card yet to add one, for the card
  * trial (Home and Inference): saving a card is Stripe in setup mode, so it
- * charges nothing. With a sign-up credit too, the card unlocks the rest of the
- * trial (and makes up a sign-up credit the account missed). Null when the cluster gives no card trial or
- * the account has a card: never an amount the cluster does not give.
+ * charges nothing. The card brings the account up to the full trial (making
+ * up a sign-up credit it missed), so the strip offers the full trial less the
+ * trial credits already received (`received`, USD, as `trialCreditsReceived`)
+ * — the same figure as the header's credits summary. Null when the cluster
+ * gives no card trial, the account has a card, or nothing is left to unlock.
  */
-export function cardCreditStrip(trials: Trials | null, hasCard: boolean): string | null {
+export function cardCreditStrip(trials: Trials | null, hasCard: boolean, received: number): string | null {
   if (!trials || hasCard || trials.card_cents <= 0) return null;
+  const receivedCents = Math.round(received * 100);
+  const offer = (trials.full_cents ?? trials.signup_cents + trials.card_cents) - receivedCents;
+  if (offer <= 0) return null;
   const tail = 'Nothing is charged until they are used.';
-  if (trials.signup_cents > 0) return `Add a card to unlock ${credit(trials.card_cents)} more in credits. ${tail}`;
-  return `Add a card to get ${credit(trials.card_cents)} in credits. ${tail}`;
+  if (receivedCents > 0) return `Add a card to unlock ${credit(offer)} more in credits. ${tail}`;
+  return `Add a card to get ${credit(offer)} in credits. ${tail}`;
 }
 
 /**

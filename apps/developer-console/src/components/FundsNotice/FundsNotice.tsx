@@ -3,7 +3,7 @@ import { Link } from '@mui/material';
 import { NavLink } from 'react-router-dom';
 
 import { accountBar, type BarTone } from '~/billing/accountBar';
-import { cardCreditStrip } from '~/billing/plans';
+import { cardCreditStrip, trialCreditsReceived } from '~/billing/plans';
 import { monthOf } from '~/billing/usage';
 import { useBalance, usePayments, usePlans, useProfile, useStatements } from '~/billing/useBilling';
 
@@ -33,7 +33,7 @@ export const AccountBarStrip = () => {
   const bar = accountBar({
     balance: balance.data ?? null,
     runwayDays: statement?.estimate?.runway_days ?? null,
-    cardStrip: cardCreditStrip(plans.trials, !!profile.data.card),
+    cardStrip: cardCreditStrip(plans.trials, !!profile.data.card, trialCreditsReceived(payments.data)),
     payments: payments.data ?? null,
   });
   if (!bar) return null;
