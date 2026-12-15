@@ -15,7 +15,7 @@ const [defaultApp] = applications;
 // their own nested <Routes>, so their route must be a splat. The `/` index child
 // below redirects to the default app, so no app route is itself an index route.
 const mapAppToRoute = ({ rootComponent, rootPath, ...handle }: Application): RouteObject => ({
-  path: handle.subNav?.length ? `${rootPath}/*` : rootPath,
+  path: handle.subNav?.length || handle.nested ? `${rootPath}/*` : rootPath,
   Component: rootComponent,
   handle,
 });

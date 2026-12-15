@@ -24,6 +24,8 @@ export type Application = {
   group: AppGroup;
   /** Sub-navigation shown when the item is active. */
   subNav?: SubNavItem[];
+  /** Has pages of its own under its path (`<rootPath>/*`) without a sidebar sub-nav. */
+  nested?: boolean;
   /** Still experimental: an "Exp" label beside it in the sidebar, and "Experimental" beside each page's title. */
   experimental?: boolean;
   widget?: ReactNode;

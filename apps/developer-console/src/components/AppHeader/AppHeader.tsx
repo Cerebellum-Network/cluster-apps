@@ -4,6 +4,7 @@ import { Box, Stack, Typography, Logo } from '@cluster-apps/ui';
 import { DDC_CLUSTER_NAME } from '~/constants';
 import { color } from '~/theme/tokens';
 import { AccountDropdown } from '../AccountDropdown';
+import { CreditsChip } from '../CreditsChip';
 
 export type AppHeaderProps = {
   /** Controls left of the account menu (Docs / Discord). */
@@ -37,6 +38,7 @@ const AppHeader = ({ right }: AppHeaderProps) => (
     </Logo>
     <Stack direction="row" spacing={1.5} alignItems="center">
       {right}
+      <CreditsChip />
       <AccountDropdown />
     </Stack>
   </Box>

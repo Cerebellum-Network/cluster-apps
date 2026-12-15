@@ -11,3 +11,4 @@ export * from './PlanCard';
 export * from './Experimental';
 export * from './AgentSetup';
 export * from './FundsNotice';
+export * from './CreditsChip';
