@@ -83,6 +83,7 @@ const Models = () => {
   };
   const closeQuickstart = () => {
     searchParams.delete('quickstart');
+    searchParams.delete('model');
     setSearchParams(searchParams, { replace: true });
   };
 

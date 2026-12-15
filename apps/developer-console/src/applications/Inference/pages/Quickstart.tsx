@@ -13,11 +13,12 @@ import {
   styled,
 } from '@cluster-apps/ui';
 import { observer } from 'mobx-react-lite';
+import { useSearchParams } from 'react-router-dom';
 import { ReactNode, useEffect, useMemo, useState } from 'react';
 
 import { useAccount } from '~/hooks';
 import { useModels, useOwnerBuckets } from '~/inference/useInference';
-import { chatModelChoices, exampleModels } from '~/inference/model';
+import { chatModelChoices, exampleModels, isSpeechModel } from '~/inference/model';
 import { rememberKey, useSessionKey } from '~/inference/sessionKey';
 import { SNIPPET_TABS, snippetsFor, providerFields, type SnippetTabId } from '~/inference/snippets';
 import { Section } from '~/components';
@@ -202,10 +203,17 @@ const QuickstartBody = () => {
   const [model, setModel] = useState<string>('');
 
   const choices = useMemo(() => chatModelChoices(cards), [cards]);
-  const speechModel = useMemo(() => exampleModels(cards).speech, [cards]);
+  // `?model=<id>` (the public page's Try it): that model leads the examples.
+  const [searchParams] = useSearchParams();
+  const wantedId = searchParams.get('model');
+  const wanted = useMemo(() => cards.find((c) => c.id === wantedId) ?? null, [cards, wantedId]);
+  const speechModel = useMemo(
+    () => (wanted && isSpeechModel(wanted.task) ? wanted.name : exampleModels(cards).speech),
+    [cards, wanted],
+  );
   useEffect(() => {
-    if (!model && choices.length > 0) setModel(choices[0]);
-  }, [choices, model]);
+    if (!model && choices.length > 0) setModel(wanted && choices.includes(wanted.name) ? wanted.name : choices[0]);
+  }, [choices, model, wanted]);
 
   // A different wallet invalidates a key signed by the previous one.
   useEffect(() => setKey(null), [owner]);
