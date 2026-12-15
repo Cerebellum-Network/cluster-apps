@@ -216,6 +216,12 @@ export function useProfile(): Loadable<Account | null> {
 }
 
 /**
+ * Registrations in flight, by account: the app shell and Billing both ask, and
+ * one request (one browser check, one sign-up credit) serves both.
+ */
+const registering = new Map<string, Promise<unknown>>();
+
+/**
  * Register the connected account in payment-service the first time it shows up
  * unregistered (profile loaded as null), then reload it and call
  * `onRegistered` (pass a stable callback) — so a top-up doesn't fail with
@@ -239,20 +245,25 @@ export function useEnsureRegistered(
     if (!pubkey || !terms || !shouldRegister({ settled, error, data }, pubkey, terms, registeredFor.current)) return;
     registeredFor.current = pubkey;
     setRefused(null);
-    turnstileToken(billingConfig.turnstileSiteKey)
-      .then((token) => api.register(pubkey, terms, email, token))
-      .then(
-        () => {
-          reload();
-          onRegistered?.();
-        },
-        (e: unknown) => {
-          registeredFor.current = null; // deps unchanged → no re-run now; a later reload retries
-          // Say why (no new accounts, or the browser check failed), instead of a top-up failing later with not_registered.
-          const why = registrationRefusal(e, SIGNUPS_CLOSED);
-          if (why) setRefused(why);
-        },
-      );
+    let once = registering.get(pubkey);
+    if (!once) {
+      once = turnstileToken(billingConfig.turnstileSiteKey)
+        .then((token) => api.register(pubkey, terms, email, token))
+        .finally(() => registering.delete(pubkey));
+      registering.set(pubkey, once);
+    }
+    once.then(
+      () => {
+        reload();
+        onRegistered?.();
+      },
+      (e: unknown) => {
+        registeredFor.current = null; // deps unchanged → no re-run now; a later reload retries
+        // Say why (no new accounts, or the browser check failed), instead of a top-up failing later with not_registered.
+        const why = registrationRefusal(e, SIGNUPS_CLOSED);
+        if (why) setRefused(why);
+      },
+    );
   }, [pubkey, settled, error, data, reload, api, email, onRegistered]);
   return { refused };
 }

@@ -220,7 +220,7 @@ const AccessTokens = () => {
     <Box>
       <Box marginBottom="20px">
         <PageHeader
-          title="Access tokens"
+          title="Access"
           subtitle="For the cere CLI and the Python SDK where nobody can sign in through a browser, such as CI, and for agent definitions in your storage buckets."
           actions={<BucketChip bucketId={bucketId} />}
         />

@@ -182,7 +182,7 @@ const Overview = () => {
               console, where you approve with your wallet; the SDK reads what it saves. <Mono>cere sandbox create</Mono>{' '}
               prints the sandbox id. The sandbox runs, and is billed, until its <Mono>--timeout</Mono> or{' '}
               <Mono>cere sandbox terminate &lt;id&gt;</Mono>. In CI, use a token from{' '}
-              <NavLink to="/access-tokens">Access tokens</NavLink> with <Mono>cere login --token-stdin</Mono>.
+              <NavLink to="/access-tokens">Access</NavLink> with <Mono>cere login --token-stdin</Mono>.
             </Typography>
             <Box>
               <Subhead>Try it here</Subhead>

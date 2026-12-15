@@ -13,8 +13,8 @@ const AccessTokensIcon = () => (
 const application: Application = {
   rootComponent: AccessTokens,
   rootPath: 'access-tokens',
-  title: 'Access tokens',
-  navLabel: 'Access tokens',
+  title: 'Access',
+  navLabel: 'Access',
   description: 'Tokens for the cere CLI in CI, and S3 credentials for agent definitions',
   icon: <AccessTokensIcon />,
   group: 'account',

@@ -184,6 +184,18 @@ const Billing = () => {
   const [cardReturn, setCardReturn] = useState<{ before: string | null } | null>(null);
   const [pollDone, setPollDone] = useState(false);
   const [cardOpen, setCardOpen] = useState(false);
+  // Home's credit strip deep-links to `/billing?card=1`: Add card opens directly
+  // (Stripe in setup mode, nothing charged), and the card brings the trial credit.
+  useEffect(() => {
+    if (searchParams.get('card') === '1') setCardOpen(true);
+  }, [searchParams]);
+  const closeCard = () => {
+    setCardOpen(false);
+    if (searchParams.has('card')) {
+      searchParams.delete('card');
+      setSearchParams(searchParams, { replace: true });
+    }
+  };
   useEffect(() => {
     const q = new URLSearchParams(window.location.search);
     const result = q.get('checkout');
@@ -493,7 +505,7 @@ const Billing = () => {
         />
       )}
 
-      {pubkey && <ReplaceCardDialog open={cardOpen} account={pubkey} card={card} onClose={() => setCardOpen(false)} />}
+      {pubkey && <ReplaceCardDialog open={cardOpen} account={pubkey} card={card} onClose={closeCard} />}
 
       {/* The months: Used (live, from the gateways), Charged and Top-ups (statements). */}
       <ComputeProvider>
