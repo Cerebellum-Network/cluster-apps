@@ -55,7 +55,7 @@ export function UpgradeNotice({
       }}
       action={
         <Stack direction="row" alignItems="center" gap="8px" sx={{ paddingRight: '4px' }}>
-          <Button size="small" variant="outlined" color="secondary" component={NavLink} to="/billing?tab=plans">
+          <Button size="small" variant="outlined" color="secondary" component={NavLink} to="/billing?plan=1">
             Upgrade plan
           </Button>
           <Button

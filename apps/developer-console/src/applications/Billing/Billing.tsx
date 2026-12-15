@@ -45,20 +45,12 @@ import { BillingMonths } from './BillingMonths';
 import { BillingTransactions } from './BillingTransactions';
 import { ReplaceCardDialog } from './ReplaceCardDialog';
 import { sandboxLimit } from '~/billing/welcome';
-import { PlansTab } from './PlansTab';
-import { Tabs } from '../Sandboxes/components/bits';
-
-type BillingTab = 'overview' | 'plans';
-/** `?tab=plans`, or a plan asked for (`?plan=1`, `?plan=<id>`): Plans; anything else: Overview. */
-const billingTab = (q: URLSearchParams): BillingTab =>
-  q.get('tab') === 'plans' || q.has('plan') ? 'plans' : 'overview';
+import { ChangePlanDialog } from './ChangePlanDialog';
 
 /**
- * Billing (mockup board dv_13_bill), two tabs. Overview: balance, plan and
- * payment method on top (the balance once, never per month), then the months,
- * the open one expanded with Used, Charged and Top-ups and what was used, then
- * Transactions. Plans (`?tab=plans`): the plan cards, their actions and a
- * comparison (PlansTab).
+ * Billing — one page (mockup board dv_13_bill): balance, plan and payment method
+ * on top (the balance once, never per month), then the months, the open one
+ * expanded with Used, Charged and Top-ups and what was used, then Transactions.
  * Data: payment-service (account, balance, statements, payments, transactions) and, for the
  * live "Used", the inference and compute gateways' meters (BillingMonths).
  */
@@ -76,7 +68,8 @@ const Billing = () => {
   // not_registered (#190 follow-up); the account reads again once it is registered.
   const registration = useEnsureRegistered(profile);
   const [addOpen, setAddOpen] = useState(false);
-  // `?plan=<id>` (the sign-in page's Choose): the Plans tab opens on that plan's confirm step.
+  const [planOpen, setPlanOpen] = useState(false);
+  // `?plan=<id>` (the sign-in page's Choose): Change plan opens on that plan's confirm step.
   const [initialPlan, setInitialPlan] = useState<string | null>(null);
   const [planNote, setPlanNote] = useState<string | null>(null);
 
@@ -84,26 +77,23 @@ const Billing = () => {
   // open the Add funds dialog directly (#190 review: one dialog, opened from
   // Billing, the account menu and the low-balance warning).
   const [searchParams, setSearchParams] = useSearchParams();
-  // Two tabs: Overview (no param) and Plans (`?tab=plans`). The older
-  // `?plan=1` and `?plan=<id>` land on Plans too; the URL is rewritten to
-  // `?tab=plans`, so a reload never reopens a confirm step.
-  const tab = billingTab(searchParams);
-  const setTab = (t: BillingTab) => {
-    if (t === 'plans') searchParams.set('tab', 'plans');
-    else searchParams.delete('tab');
-    setSearchParams(searchParams, { replace: true });
-  };
   useEffect(() => {
     if (searchParams.get('add') === '1') setAddOpen(true);
+    // The plan badge, the account menu and the Inference plan line open Change plan (?plan=1).
     const plan = searchParams.get('plan');
     if (plan) {
+      setPlanOpen(true);
       setInitialPlan(plan === '1' ? null : plan);
+    }
+  }, [searchParams]);
+  const closePlan = () => {
+    setPlanOpen(false);
+    setInitialPlan(null);
+    if (searchParams.has('plan')) {
       searchParams.delete('plan');
-      searchParams.set('tab', 'plans');
       setSearchParams(searchParams, { replace: true });
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchParams]);
+  };
   const closeAdd = () => {
     setAddOpen(false);
     if (searchParams.has('add')) {
@@ -321,15 +311,6 @@ const Billing = () => {
     <Stack spacing="20px">
       <PageHeader title="Billing" subtitle="US dollars" />
 
-      <Tabs<BillingTab>
-        value={tab}
-        onChange={setTab}
-        tabs={[
-          { id: 'overview', label: 'Overview' },
-          { id: 'plans', label: 'Plans' },
-        ]}
-      />
-
       {(profile.error || balanceError) && (
         <Typography color="error" variant="body2">
           {profile.error ?? balanceError}
@@ -380,121 +361,98 @@ const Billing = () => {
         </Alert>
       )}
 
-      {/* The actions follow the account's plan: none until it has loaded. */}
-      {tab === 'plans' && pubkey && !profile.data && profile.loading && (
-        <Typography sx={text.secondary}>Loading…</Typography>
-      )}
-      {tab === 'plans' && pubkey && profile.data && (
-        <PlansTab
-          account={pubkey}
-          profile={profile.data ?? null}
-          plans={plans.data}
-          plansError={plans.error}
-          onRetryPlans={plans.reload}
-          custom={plans.custom}
-          trials={plans.trials}
-          initialPlan={initialPlan}
-          onInitialPlanUsed={() => setInitialPlan(null)}
-          onChanged={(msg) => {
-            setPlanNote(msg);
-            notifyProfileChanged();
-          }}
-          onConfirming={(p) => setPlanWait({ ...p, via: 'bank', phase: 'waiting' })}
-        />
-      )}
-
       {/* Balance / Plan / Payment method: equal-height cards, one title style,
           the action pinned to the bottom so the three line up. */}
-      {tab === 'overview' && (
-        <Box
-          sx={{
-            display: 'grid',
-            gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: 'repeat(3, minmax(0, 1fr))' },
-            gap: '20px',
-          }}
-        >
-          <Section title="Balance" fill>
-            <Typography sx={{ ...text.amount, fontVariantNumeric: 'tabular-nums' }}>{usdExact(bal)}</Typography>
-            {topUp?.phase === 'adding' && (
-              <Typography sx={{ ...text.secondary, marginTop: '4px' }}>{topUpAdding(topUp.cents)}</Typography>
-            )}
-            {direct > 0 && (
-              <Typography
-                sx={{ ...text.secondary, marginTop: '4px' }}
-              >{`${num(direct, 2)} CERE topped up directly`}</Typography>
-            )}
-            <Typography sx={{ ...text.secondary, marginTop: '4px' }}>{runwayText ?? autoStatus}</Typography>
-            <Stack direction="row" alignItems="center" spacing={1.5} sx={{ marginTop: 'auto', paddingTop: '16px' }}>
-              <Button variant="outlined" color="secondary" size="small" onClick={() => setAddOpen(true)}>
-                Add funds
-              </Button>
-              {runwayText && <Typography sx={text.secondary}>{autoStatus}</Typography>}
-            </Stack>
-          </Section>
-          <Section title="Plan" fill>
-            <Typography sx={text.value}>{plan ? plan.name : profile.loading ? 'Loading…' : '—'}</Typography>
-            {plan?.fee && <Typography sx={{ ...text.secondary, marginTop: '4px' }}>{plan.fee}</Typography>}
-            {sandboxes && (
-              <Typography sx={{ ...text.secondary, marginTop: '4px' }}>{`Sandboxes: ${sandboxes}`}</Typography>
-            )}
-            {plan?.detail && (
-              <Typography
-                sx={{
-                  ...text.secondary,
-                  marginTop: '4px',
-                  color: plan.tone === 'warning' ? 'warning.main' : undefined,
-                }}
-              >
-                {plan.detail}
-              </Typography>
-            )}
-            <Stack direction="row" spacing={1.5} sx={{ marginTop: 'auto', paddingTop: '16px' }}>
-              <Button variant="outlined" color="secondary" size="small" onClick={() => setTab('plans')}>
-                Change plan
-              </Button>
-              {/* The fee failed: replacing the card is what the developer can do. */}
-              {plan?.replaceCard && (
-                <Button
-                  variant="outlined"
-                  color="warning"
-                  size="small"
-                  disabled={!pubkey}
-                  onClick={() => setCardOpen(true)}
-                >
-                  Replace card
-                </Button>
-              )}
-            </Stack>
-          </Section>
-          <Section title="Payment method" fill>
-            <Typography sx={text.value}>
-              {profile.loading
-                ? 'Loading…'
-                : card
-                  ? `${brandName(card.brand)} ···· ${card.last4 ?? '••••'}`
-                  : 'No card on file'}
+      <Box
+        sx={{
+          display: 'grid',
+          gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: 'repeat(3, minmax(0, 1fr))' },
+          gap: '20px',
+        }}
+      >
+        <Section title="Balance" fill>
+          <Typography sx={{ ...text.amount, fontVariantNumeric: 'tabular-nums' }}>{usdExact(bal)}</Typography>
+          {topUp?.phase === 'adding' && (
+            <Typography sx={{ ...text.secondary, marginTop: '4px' }}>{topUpAdding(topUp.cents)}</Typography>
+          )}
+          {direct > 0 && (
+            <Typography
+              sx={{ ...text.secondary, marginTop: '4px' }}
+            >{`${num(direct, 2)} CERE topped up directly`}</Typography>
+          )}
+          <Typography sx={{ ...text.secondary, marginTop: '4px' }}>{runwayText ?? autoStatus}</Typography>
+          <Stack direction="row" alignItems="center" spacing={1.5} sx={{ marginTop: 'auto', paddingTop: '16px' }}>
+            <Button variant="outlined" color="secondary" size="small" onClick={() => setAddOpen(true)}>
+              Add funds
+            </Button>
+            {runwayText && <Typography sx={text.secondary}>{autoStatus}</Typography>}
+          </Stack>
+        </Section>
+        <Section title="Plan" fill>
+          <Typography sx={text.value}>{plan ? plan.name : profile.loading ? 'Loading…' : '—'}</Typography>
+          {plan?.fee && <Typography sx={{ ...text.secondary, marginTop: '4px' }}>{plan.fee}</Typography>}
+          {sandboxes && (
+            <Typography sx={{ ...text.secondary, marginTop: '4px' }}>{`Sandboxes: ${sandboxes}`}</Typography>
+          )}
+          {plan?.detail && (
+            <Typography
+              sx={{ ...text.secondary, marginTop: '4px', color: plan.tone === 'warning' ? 'warning.main' : undefined }}
+            >
+              {plan.detail}
             </Typography>
-            {card?.exp_month && card.exp_year && (
-              <Typography sx={{ ...text.secondary, marginTop: '4px' }}>
-                {`Expires ${String(card.exp_month).padStart(2, '0')}/${card.exp_year}`}
-              </Typography>
+          )}
+          <Stack direction="row" spacing={1.5} sx={{ marginTop: 'auto', paddingTop: '16px' }}>
+            <Button
+              variant="outlined"
+              color="secondary"
+              size="small"
+              disabled={!pubkey || !profile.data}
+              onClick={() => setPlanOpen(true)}
+            >
+              Change plan
+            </Button>
+            {/* The fee failed: replacing the card is what the developer can do. */}
+            {plan?.replaceCard && (
+              <Button
+                variant="outlined"
+                color="warning"
+                size="small"
+                disabled={!pubkey}
+                onClick={() => setCardOpen(true)}
+              >
+                Replace card
+              </Button>
             )}
-            {!profile.loading && (
-              <Box sx={{ marginTop: 'auto', paddingTop: '16px' }}>
-                <Button
-                  variant="outlined"
-                  color="secondary"
-                  size="small"
-                  disabled={!pubkey}
-                  onClick={() => setCardOpen(true)}
-                >
-                  {card ? 'Replace card' : 'Add card'}
-                </Button>
-              </Box>
-            )}
-          </Section>
-        </Box>
-      )}
+          </Stack>
+        </Section>
+        <Section title="Payment method" fill>
+          <Typography sx={text.value}>
+            {profile.loading
+              ? 'Loading…'
+              : card
+                ? `${brandName(card.brand)} ···· ${card.last4 ?? '••••'}`
+                : 'No card on file'}
+          </Typography>
+          {card?.exp_month && card.exp_year && (
+            <Typography sx={{ ...text.secondary, marginTop: '4px' }}>
+              {`Expires ${String(card.exp_month).padStart(2, '0')}/${card.exp_year}`}
+            </Typography>
+          )}
+          {!profile.loading && (
+            <Box sx={{ marginTop: 'auto', paddingTop: '16px' }}>
+              <Button
+                variant="outlined"
+                color="secondary"
+                size="small"
+                disabled={!pubkey}
+                onClick={() => setCardOpen(true)}
+              >
+                {card ? 'Replace card' : 'Add card'}
+              </Button>
+            </Box>
+          )}
+        </Section>
+      </Box>
 
       {/* Add funds dialog (mockup board 11). Opened from the balance card; the
           account menu and the low-balance alert deep-link to it (?add=1). */}
@@ -523,19 +481,39 @@ const Billing = () => {
         </DialogContent>
       </Dialog>
 
+      {pubkey && (
+        <ChangePlanDialog
+          open={planOpen && !!profile.data}
+          account={pubkey}
+          profile={profile.data ?? null}
+          plans={plans.data}
+          plansError={plans.error}
+          onRetryPlans={plans.reload}
+          custom={plans.custom}
+          trials={plans.trials}
+          initialPlan={initialPlan}
+          onClose={closePlan}
+          onChanged={(msg) => {
+            closePlan();
+            setPlanNote(msg);
+            notifyProfileChanged();
+          }}
+          onConfirming={(p) => {
+            closePlan();
+            setPlanWait({ ...p, via: 'bank', phase: 'waiting' });
+          }}
+        />
+      )}
+
       {pubkey && <ReplaceCardDialog open={cardOpen} account={pubkey} card={card} onClose={closeCard} />}
 
-      {tab === 'overview' && (
-        <>
-          {/* The months: Used (live, from the gateways), Charged and Top-ups (statements). */}
-          <ComputeProvider>
-            <BillingMonths statements={statements} payments={payments.data} prices={prices} nameOf={nameOf} />
-          </ComputeProvider>
+      {/* The months: Used (live, from the gateways), Charged and Top-ups (statements). */}
+      <ComputeProvider>
+        <BillingMonths statements={statements} payments={payments.data} prices={prices} nameOf={nameOf} />
+      </ComputeProvider>
 
-          {/* Transactions: top-ups and charges, from payment-service's /transactions. */}
-          <BillingTransactions reloadSignal={txReload} nameOf={nameOf} />
-        </>
-      )}
+      {/* Transactions: top-ups and charges, from payment-service's /transactions. */}
+      <BillingTransactions reloadSignal={txReload} nameOf={nameOf} />
     </Stack>
   );
 };

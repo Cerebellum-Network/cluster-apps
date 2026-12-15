@@ -93,7 +93,7 @@ export function cardCreditStrip(trials: Trials | null, hasCard: boolean): string
 
 /**
  * The credits to try a plan card states (mockup boards 0 and 12), the same on
- * the sign-in page and on Billing’s Plans tab: on the cluster's free plan, to someone
+ * the sign-in page and in Change plan: on the cluster's free plan, to someone
  * with no card on file yet. The cluster gives them on sign-up and on the first
  * card (once per card); never an amount it does not give.
  */
