@@ -20,6 +20,7 @@ import {
 import { money, num, usdExact, brandName, runway } from '~/billing/format';
 import { balanceUsd, normalizeAccount, newIdempotencyKey, toCents } from '~/billing/api';
 import { cereOf } from '~/billing/model';
+import { onItsWay, pendingCents } from '~/billing/accountBar';
 import {
   cardReturnStatus,
   readCardBefore,
@@ -295,6 +296,8 @@ const Billing = () => {
   // A registered account whose balance the service couldn't read from the chain: say so, never $0.
   const balanceError = profile.data && bal == null ? 'The balance is unavailable right now.' : null;
   const direct = cereOf(profile.data?.balance?.direct_planck);
+  // A credit or top-up whose deposit is under way (the app shell reads it again until it lands).
+  const landing = pendingCents(payments.data);
   // How long the balance lasts at this month's use, as the open month's statement estimates it.
   const runwayDays = statements.data?.find((s) => s.status === 'open')?.estimate?.runway_days;
   const runwayText =
@@ -397,8 +400,10 @@ const Billing = () => {
       >
         <Section title="Balance" fill>
           <Typography sx={{ ...text.amount, fontVariantNumeric: 'tabular-nums' }}>{usdExact(bal)}</Typography>
-          {topUp?.phase === 'adding' && (
+          {topUp?.phase === 'adding' ? (
             <Typography sx={{ ...text.secondary, marginTop: '4px' }}>{topUpAdding(topUp.cents)}</Typography>
+          ) : (
+            landing > 0 && <Typography sx={{ ...text.secondary, marginTop: '4px' }}>{onItsWay(landing)}</Typography>
           )}
           {direct > 0 && (
             <Typography

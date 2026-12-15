@@ -3,6 +3,7 @@ import { NavLink } from 'react-router-dom';
 import { Box, Button, LoadingButton, Stack, Typography } from '@cluster-apps/ui';
 import { Popover } from '@mui/material';
 
+import { onItsWay, pendingCents } from '~/billing/accountBar';
 import { usd } from '~/billing/format';
 import { monthLabel } from '~/billing/format';
 import { creditsSummary, trialCreditsReceived } from '~/billing/plans';
@@ -41,6 +42,7 @@ const CreditsChip = () => {
   const hasCard = !!profile.data?.card;
   const summary = creditsSummary(plans.trials, hasCard, trialCreditsReceived(payments.data));
   const spent = statement?.estimate?.month_total_cents;
+  const landing = pendingCents(payments.data);
 
   if (!profile.data) return null;
   const close = () => setOpen(false);
@@ -75,6 +77,7 @@ const CreditsChip = () => {
           <Typography sx={text.label}>{`${monthLabel(month)} so far`}</Typography>
           <Row label="Current spend" value={spent == null ? '—' : usd(spent / 100)} />
           <Row label="Balance" value={balance.data == null ? '…' : usd(balance.data)} />
+          {landing > 0 && <Typography sx={text.secondary}>{onItsWay(landing)}</Typography>}
           {summary.full != null && (
             <Row label="Trial credits received" value={`${usd(summary.received)} of ${usd(summary.full)}`} />
           )}
