@@ -19,6 +19,8 @@ const INFERENCE_PATH = '/inference';
 const dollars = (cents: number) => (cents % 100 === 0 ? `$${cents / 100}` : `$${(cents / 100).toFixed(2)}`);
 
 const link = { color: color.primary, fontWeight: 600, textDecoration: 'none' } as const;
+/** Fine-print links: in the text's own colour, so they don't compete with the buttons. */
+const muted = { color: 'inherit', textDecoration: 'underline' } as const;
 
 /**
  * What the website's link asked for: `?plan=<id>` (Choose Pro) and
@@ -47,10 +49,11 @@ export function signInError(error: string | null): string | null {
 /**
  * /login: one sign-in screen. The website (plans, models, prices) sends
  * people here from Get started (`/login`), Choose Pro (`/login?plan=pro`) or
- * a model (`/login?model=<id>`). Signing in creates the account when it is
- * new; once signed in, a paid plan opens its step on Billing (add a card,
- * confirm), a model opens the Inference guide for it, and anything else
- * lands on Home.
+ * a model (`/login?model=<id>`). Sign in uses a passkey the person already
+ * has (the wallet's login never creates one); Create an account registers a
+ * new passkey and wallet. Either way, once signed in, a paid plan opens its
+ * step on Billing (add a card, confirm), a model opens the Inference guide
+ * for it, and anything else lands on Home.
  */
 const Login = observer(function Login() {
   const session = useSession();
@@ -61,7 +64,11 @@ const Login = observer(function Login() {
   const [chosenId, setChosenId] = useState<string | null>(() => fromLink.plan ?? recalledPlan());
   const [tryTarget, setTryTarget] = useState<string | null>(() => fromLink.model ?? recalledTry());
   const chosen = plans.data?.find((p) => p.id === chosenId) ?? null;
-  const busy = session.state === 'connecting' || session.state === 'waiting';
+  // Sign in is the wallet's login (`connecting`), Create an account its
+  // registration (`waiting`): each button shows its own run.
+  const signingIn = session.state === 'connecting';
+  const creating = session.state === 'waiting';
+  const busy = signingIn || creating;
 
   // A sign-in that ends without a wallet (closed, failed) drops what it stored;
   // the link's own choice stays on screen for the next try.
@@ -140,12 +147,7 @@ const Login = observer(function Login() {
         }}
       >
         <Typography component="h1" sx={text.pageTitle}>
-          Sign in
-        </Typography>
-        <Typography sx={{ ...text.body, color: color.textSecondary }}>
-          {paid
-            ? 'New here? Signing in creates your account.'
-            : 'New here? Signing in creates your account, on the Free plan.'}
+          Sign in or create an account
         </Typography>
         {paid && (
           <Box sx={{ padding: '12px 14px', borderRadius: '10px', backgroundColor: color.primaryTint }}>
@@ -157,32 +159,46 @@ const Login = observer(function Login() {
             </Typography>
           </Box>
         )}
-        <LoadingButton variant="contained" size="large" fullWidth loading={busy} onClick={() => start('connect')}>
+        <LoadingButton
+          variant="contained"
+          size="large"
+          fullWidth
+          loading={signingIn}
+          disabled={busy}
+          onClick={() => start('connect')}
+        >
           Sign in
         </LoadingButton>
+        <LoadingButton
+          variant="outlined"
+          size="large"
+          fullWidth
+          loading={creating}
+          disabled={busy}
+          onClick={() => start('create')}
+        >
+          Create an account
+        </LoadingButton>
+        <Typography sx={{ ...text.body, color: color.textSecondary }}>
+          {paid
+            ? 'New here? Create an account: your device makes a new passkey. Already have one? Sign in.'
+            : 'New here? Create an account on the Free plan: your device makes a new passkey. Already have one? Sign in.'}
+        </Typography>
         {session.error && (
           <Typography color="error" variant="caption">
             {signInError(session.error)}
           </Typography>
         )}
         <Typography sx={text.caption}>
-          Your browser asks for Face ID, Touch ID or your device PIN; there is no password. No passkey for this console
-          yet?{' '}
-          <Box
-            component="button"
-            type="button"
-            disabled={busy}
-            onClick={() => start('create')}
-            sx={{ ...link, background: 'none', border: 0, padding: 0, font: 'inherit', cursor: 'pointer' }}
-          >
-            Create your account
-          </Box>
-          . By continuing you accept the{' '}
-          <Box component="a" href={TERMS_AND_CONDITIONS_LINK} target="_blank" rel="noopener noreferrer" sx={link}>
+          Your browser asks for Face ID, Touch ID or your device PIN; there is no password.
+        </Typography>
+        <Typography sx={{ ...text.caption, color: color.textTertiary, fontSize: 11, pt: 1 }}>
+          By continuing you accept the{' '}
+          <Box component="a" href={TERMS_AND_CONDITIONS_LINK} target="_blank" rel="noopener noreferrer" sx={muted}>
             terms
           </Box>{' '}
           and{' '}
-          <Box component="a" href={PRIVACY_POLICY} target="_blank" rel="noopener noreferrer" sx={link}>
+          <Box component="a" href={PRIVACY_POLICY} target="_blank" rel="noopener noreferrer" sx={muted}>
             privacy policy
           </Box>
           .

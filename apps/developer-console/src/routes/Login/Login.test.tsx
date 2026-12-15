@@ -83,18 +83,37 @@ describe('signInError', () => {
 });
 
 describe('One sign-in screen', () => {
-  it('has no plans or models, only Sign in', async () => {
+  it('has no plans or models, only Sign in and Create an account', async () => {
     await render('idle');
-    expect(document.body.textContent).toContain('Sign in');
-    expect(document.body.textContent).toContain('on the Free plan');
+    expect(document.querySelector('h1')?.textContent).toBe('Sign in or create an account');
+    expect(button('Sign in')).toBeTruthy();
+    expect(button('Create an account')).toBeTruthy();
+    expect(document.body.textContent).toContain('New here? Create an account on the Free plan');
+    expect(document.body.textContent).not.toContain('Signing in creates');
+    expect(document.body.textContent).not.toContain('Create your account');
+    expect(document.body.textContent).toContain('Face ID, Touch ID or your device PIN; there is no password.');
+    // The fine print is its own last line, apart from the passkey line.
+    const main = document.querySelector('main')!;
+    expect(main.lastElementChild?.textContent).toBe('By continuing you accept the terms and privacy policy.');
     expect(document.body.textContent).not.toContain('Choose Pro');
     expect(document.body.textContent).not.toContain('Try it');
+  });
+
+  it('shows the loading on the button that runs and disables the other', async () => {
+    const spinning = (label: string) => !!button(label).querySelector('[role="progressbar"]');
+    await render('connecting');
+    expect([spinning('Sign in'), spinning('Create an account')]).toEqual([true, false]);
+    expect(button('Create an account').disabled).toBe(true);
+    await render('waiting');
+    expect([spinning('Sign in'), spinning('Create an account')]).toEqual([false, true]);
+    expect(button('Sign in').disabled).toBe(true);
   });
 
   it('Get started (/login) signs in and lands on Home', async () => {
     await render('idle');
     await act(async () => button('Sign in').click());
     expect(connect).toHaveBeenCalledTimes(1);
+    expect(createWallet).not.toHaveBeenCalled();
     await render('connected');
     expect(where()).toBe('/');
   });
@@ -154,12 +173,24 @@ describe('A model on the website (/login?model=<id>)', () => {
   });
 });
 
-describe('Create your account', () => {
+describe('Create an account', () => {
   it('opens wallet creation', async () => {
     await render('idle');
-    await act(async () => button('Create your account').click());
+    await act(async () => button('Create an account').click());
     expect(createWallet).toHaveBeenCalledTimes(1);
     expect(connect).not.toHaveBeenCalled();
+  });
+
+  it('keeps a chosen paid plan, then opens its step on Billing', async () => {
+    entry = '/login?plan=pro';
+    await render('idle');
+    expect(document.body.textContent).toContain('New here? Create an account: your device makes a new passkey.');
+    await act(async () => button('Create an account').click());
+    expect(createWallet).toHaveBeenCalledTimes(1);
+    expect(sessionStorage.getItem('console.chosenPlan')).toBe('pro');
+    await render('waiting');
+    await render('connected');
+    expect(where()).toBe('/billing?plan=pro');
   });
 });
 
