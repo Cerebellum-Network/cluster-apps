@@ -40,6 +40,8 @@ From the repository root (Node 22.13.0, `.nvmrc`):
 | `VITE_INFERENCE_GATEWAY_URL` | `https://inference-gateway.compute.dev.ddcdragon.com` |
 | `VITE_MODELS_CDN_URL` | `https://cdn.dragon-1.xyz` |
 | `VITE_PAYMENT_URL` | `https://payments.compute.dev.ddcdragon.com` |
+| `VITE_CONSOLE_BACKEND_URL` | `https://console-backend.compute.dev.ddcdragon.com` |
+| `VITE_DOCS_URL` | `https://docs.compute.dev.ddcdragon.com` |
 | `VITE_COMPUTE_GATEWAY_URL` | `https://agent-gateway.compute.dev.ddcdragon.com` |
 
 A deployed console reads these from `/config.js` (the `cef-developer-console` Helm chart) instead; `src/config.ts`

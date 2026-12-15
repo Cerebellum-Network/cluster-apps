@@ -9,6 +9,7 @@ import { useSession } from '~/wallet/session';
 import { useBalance, usePlans, useProfile } from '~/billing/useBilling';
 import { accountPlan } from '~/billing/plans';
 import { money } from '~/billing/format';
+import { Pill } from '../Pill';
 import { elementsRendered } from '../ApplicationTour';
 
 export type AccountDropdownProps = {};
@@ -54,7 +55,16 @@ const AccountDropdown = () => {
       variant="header"
       open={open}
       onToggle={setOpen}
-      label={account.email || 'Account'}
+      label={
+        <>
+          {account.email || 'Account'}
+          {planName && (
+            <Box component="span" sx={{ marginLeft: '8px' }}>
+              <Pill tone="primary">{planName}</Pill>
+            </Box>
+          )}
+        </>
+      }
       leftElement={<AvatarIcon />}
     >
       <Stack spacing={2} width={260} paddingY={1}>
@@ -93,23 +103,6 @@ const AccountDropdown = () => {
             Add CERE directly
           </Button>
         </Stack>
-
-        {/* Plan, with Change plan (mockup board 13): opens the dialog on Billing. */}
-        {planName && (
-          <Stack spacing={1} padding={1.5} border={(theme) => `1px solid ${theme.palette.divider}`} borderRadius={2}>
-            <Row label="Plan" value={planName} />
-            <Button
-              component={NavLink}
-              variant="outlined"
-              color="secondary"
-              fullWidth
-              to="/billing?plan=1"
-              onClick={handleClose}
-            >
-              Change plan
-            </Button>
-          </Stack>
-        )}
 
         {/* Links */}
         <Button component={NavLink} variant="outlined" color="secondary" fullWidth to="/billing" onClick={handleClose}>

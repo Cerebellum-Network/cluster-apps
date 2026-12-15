@@ -112,6 +112,7 @@ describe('Home and Login', () => {
     email: null,
     error: null,
     devView: false,
+    hasKeys: false,
     connect: () => {},
     createWallet: () => {},
     cancel: () => {},

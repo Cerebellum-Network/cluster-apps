@@ -367,8 +367,9 @@ export function HostActions({ host, cloud, onChanged }: { host: CloudHost; cloud
           {allowed.includes(extendBy) && (
             <>
               Runs until{' '}
-              <b>{clockTime((host.expires_at ? Date.parse(host.expires_at) : cloud.now) + extendBy * MINUTE)}</b> ·{' '}
-              <b>≈ +{money(estimateCost(host.price_per_hour, extendBy))}</b>
+              <b>{clockTime((host.expires_at ? Date.parse(host.expires_at) : cloud.now) + extendBy * MINUTE)}</b>
+              {host.price_per_hour > 0 && ' · '}
+              {host.price_per_hour > 0 && <b>≈ +{money(estimateCost(host.price_per_hour, extendBy))}</b>}
             </>
           )}
         </Typography>
