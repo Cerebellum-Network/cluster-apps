@@ -3,8 +3,8 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { AGENT_PROMPTS, GUIDES, homeGuides } from '~/home/start';
-import { AgentPrompts, Guides } from './Start';
+import { AGENT_PROMPTS, GUIDES, homeGuides } from './content';
+import { AgentPrompts, Guides } from './HomePage';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

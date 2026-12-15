@@ -13,6 +13,11 @@ describe('docsUrl', () => {
     expect(docsUrl('mainnet')).toBe('');
   });
 
+  it('reads no inherited keys as a network', () => {
+    expect(docsUrl('constructor')).toBe('');
+    expect(docsUrl('toString')).toBe('');
+  });
+
   it('takes the configured URL over the default, without a trailing slash', () => {
     expect(docsUrl('testnet', 'https://docs.compute.test.ddcdragon.com/')).toBe(
       'https://docs.compute.test.ddcdragon.com',

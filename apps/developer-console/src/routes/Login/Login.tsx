@@ -29,7 +29,7 @@ import {
   SearchIcon,
   StorageIcon,
 } from '~/components/BoardIcons';
-import { clusterConfig } from '~/cluster/clusterConfig';
+import { docsConfig } from '~/docs/docsConfig';
 import { useClusterSummary } from '~/cluster/useClusterStats';
 
 import {
@@ -231,7 +231,7 @@ const Login = observer(function Login() {
   // React error #300.
   const clusterSummary = useClusterSummary();
   // A plan chosen on this page: once signed in, a paid one opens its confirm
-  // step on Billing (?plan=<id>), a free one lands on Inference.
+  // step on Billing (?plan=<id>), a free one lands on Home.
   const [chosenId, setChosenId] = useState<string | null>(recalledPlan);
   const chosen = plans.data?.find((p) => p.id === chosenId) ?? null;
   // Get started and Try it sign in, then land on Inference ('' = no model in particular; else that model's id).
@@ -308,7 +308,7 @@ const Login = observer(function Login() {
   const custom = customOffers(plans.custom);
   const sp = servicePrices(prices.data);
   const stats = clusterStats(clusterSummary);
-  const docs = (path: string) => docsHref(clusterConfig.docsUrl, path) ?? DEVELOPER_DOCS_LINK;
+  const docs = (path: string) => docsHref(docsConfig.url, path) ?? DEVELOPER_DOCS_LINK;
   const from = inferenceFrom(models.cards);
   const listed = filterModels(models.cards, filter, query);
   const shown = showAll ? listed : listed.slice(0, MODELS_COLLAPSED);

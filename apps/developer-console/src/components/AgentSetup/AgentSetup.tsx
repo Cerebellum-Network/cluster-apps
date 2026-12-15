@@ -1,7 +1,7 @@
 import { Box, Button, Stack, Typography, styled } from '@cluster-apps/ui';
 import { Link } from '@mui/material';
 
-import { useCopy } from '~/applications/Sandboxes/components/bits';
+import { useCopy } from '~/hooks/useCopy';
 import { agentSetupGuide, agentSetupPrompt, docsConfig } from '~/docs/docsConfig';
 import { color, mono, text } from '~/theme/tokens';
 import { Section } from '../Section';
@@ -36,7 +36,7 @@ const Kbd = styled('code')({ font: `12.5px/1.5 ${mono}` });
  * through this console, run one sandbox to check the account, report). The
  * prompt is shown, not only copied, with what happens after the paste: a copy
  * button alone leaves people asking "now what?". It is a one-time step, so it
- * sits on the Home page (applications/Start) only, not in every page's header.
+ * sits on the Home page (applications/Home) only, not in every page's header.
  * Shown only on a network with docs (src/docs/docsConfig.ts).
  */
 export const AgentSetupBody = ({ docs = docsConfig.url }: { docs?: string }) => {

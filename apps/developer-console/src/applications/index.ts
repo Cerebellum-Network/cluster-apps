@@ -1,6 +1,6 @@
 import { Application } from './types';
 
-import start from './Start';
+import home from './Home';
 import billing from './Billing';
 import contentDelivery from './ContentDelivery';
 import contentStorage from './ContentStorage';
@@ -13,7 +13,7 @@ import accessTokens from './AccessTokens';
 // guides); the Router uses applications[0] as the index route. Agents are
 // experimental: always in the nav, labelled so there and on every Agents page.
 const applications: Application[] = [
-  start,
+  home,
   inference,
   sandboxes,
   agents,

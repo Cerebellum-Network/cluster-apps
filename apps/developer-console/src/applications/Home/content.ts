@@ -1,8 +1,8 @@
 /**
  * The Home page's content: what to ask a coding agent once it is set up, and
- * the guides most people need first. The prompts are the ones the Cere plugin
- * was checked with (its README, "First prompt"); the guides are pages of the
- * developer docs, linked on the network's docs site.
+ * the guides most people need first. The prompts are the example requests of
+ * the Cere plugin's README and the docs' /agent-setup.md: keep the three the
+ * same. The guides are pages of the developer docs, on the network's docs site.
  */
 
 export type AgentPrompt = { title: string; prompt: string };

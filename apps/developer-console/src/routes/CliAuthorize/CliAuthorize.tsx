@@ -20,7 +20,7 @@ import { fmtDateTime } from '~/compute/format';
 import { NO_WALLET_HERE, useCanSign } from '~/compute/walletSigning';
 import { useOwnerBuckets } from '~/inference/useInference';
 import { color, mono, text } from '~/theme/tokens';
-import { useCopy } from '~/applications/Sandboxes/components/bits';
+import { useCopy } from '~/hooks/useCopy';
 import { Field, Mono } from '~/applications/Sandboxes/components/ui';
 
 type Step =

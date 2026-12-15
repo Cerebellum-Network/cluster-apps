@@ -1,7 +1,7 @@
 import { SvgIcon } from '@cluster-apps/ui';
 
 import { Application } from '../types';
-import Start from './Start';
+import HomePage from './HomePage';
 
 const HomeIcon = () => (
   <SvgIcon viewBox="0 0 24 24">
@@ -10,7 +10,7 @@ const HomeIcon = () => (
 );
 
 const application: Application = {
-  rootComponent: Start,
+  rootComponent: HomePage,
   rootPath: 'home',
   title: 'Home',
   navLabel: 'Home',

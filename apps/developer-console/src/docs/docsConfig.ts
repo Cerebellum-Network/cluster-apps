@@ -25,7 +25,8 @@ const trim = (v: string) => v.replace(/\/+$/, '');
 
 /** The docs for `network`: the configured URL, else that network's own, else none (''). */
 export function docsUrl(network: string, configured?: string): string {
-  return trim(configured || DOCS_BY_NETWORK[network] || '');
+  const own = Object.prototype.hasOwnProperty.call(DOCS_BY_NETWORK, network) ? DOCS_BY_NETWORK[network] : '';
+  return trim(configured || own);
 }
 
 /** The line a developer pastes into their coding agent; '' without docs. */

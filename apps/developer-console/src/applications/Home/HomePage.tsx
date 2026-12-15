@@ -1,14 +1,14 @@
 import { Box, Button, Stack, Typography, styled } from '@cluster-apps/ui';
 import { Link } from '@mui/material';
 
-import { useCopy } from '~/applications/Sandboxes/components/bits';
+import { useCopy } from '~/hooks/useCopy';
 import { planLine, startNotice } from '~/billing/plans';
 import { usd } from '~/billing/format';
 import { useBalance, usePlans, useProfile } from '~/billing/useBilling';
 import { AgentSetupCard, FundsNotice, PageHeader, Section } from '~/components';
 import { DEVELOPER_DOCS_LINK } from '~/constants';
 import { docsConfig } from '~/docs/docsConfig';
-import { AGENT_PROMPTS, homeGuides, type AgentPrompt } from '~/home/start';
+import { AGENT_PROMPTS, homeGuides, type AgentPrompt } from './content';
 import { color, text } from '~/theme/tokens';
 
 const Grid = styled(Box)({
@@ -114,7 +114,7 @@ export const Guides = ({ docs = docsConfig.url }: { docs?: string }) => {
  * Home: where everyone lands after signing in. Set up a coding agent (the one
  * line, copied from here), what to ask it for, and the guides to read first.
  */
-const Start = () => {
+const HomePage = () => {
   const balance = useBalance();
   const profile = useProfile();
   const plans = usePlans();
@@ -126,7 +126,7 @@ const Start = () => {
     <Box>
       <Box marginBottom="20px">
         <PageHeader
-          title="Welcome to Cere"
+          title="Home"
           subtitle="Run agents in sandboxes, call models and keep files in your bucket, all paid from one balance."
           actions={
             <Typography sx={text.secondary}>
@@ -158,4 +158,4 @@ const Start = () => {
   );
 };
 
-export default Start;
+export default HomePage;
