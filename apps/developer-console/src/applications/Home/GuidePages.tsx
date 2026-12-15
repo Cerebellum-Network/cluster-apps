@@ -1,5 +1,6 @@
 import { Box, Button, Stack, Typography } from '@cluster-apps/ui';
-import { Link } from '@mui/material';
+import { Dialog, DialogContent, DialogTitle, IconButton, Link } from '@mui/material';
+import CloseIcon from '@mui/icons-material/Close';
 import { observer } from 'mobx-react-lite';
 import { ReactNode, useMemo, useRef, useState } from 'react';
 import { NavLink } from 'react-router-dom';
@@ -28,6 +29,7 @@ import {
   newestExampleRun,
   type GuideId,
 } from './guides';
+import { GuideIcon } from './GuideIcon';
 import '~/inference/inference.css';
 
 const Banner = ({ tone, children }: { tone: 'wait' | 'ok'; children: ReactNode }) => (
@@ -43,24 +45,8 @@ const Banner = ({ tone, children }: { tone: 'wait' | 'ok'; children: ReactNode }
   </Box>
 );
 
-/** The guide's head: back to Home, its title and what it gets you. */
-const GuideHead = ({ id, lede }: { id: GuideId; lede: string }) => {
-  const card = GUIDE_CARDS.find((g) => g.id === id)!;
-  return (
-    <Box marginBottom="20px">
-      <Link component={NavLink} to="/home" variant="body2" underline="hover">
-        ‹ Home
-      </Link>
-      <Typography component="h1" sx={{ ...text.pageTitle, marginTop: '8px' }}>
-        {card.title}
-      </Typography>
-      <Typography sx={{ ...text.body, color: color.textSecondary, marginTop: '4px', maxWidth: 720 }}>{lede}</Typography>
-    </Box>
-  );
-};
-
 /** The next guide, at the foot of this one. */
-const Next = ({ label, to, action }: { label: string; to: string; action: string }) => (
+const Next = ({ label, onClick, action }: { label: string; onClick: () => void; action: string }) => (
   <Stack
     direction="row"
     alignItems="center"
@@ -72,7 +58,7 @@ const Next = ({ label, to, action }: { label: string; to: string; action: string
     sx={{ border: `1px dashed ${color.border}` }}
   >
     <Typography sx={text.body}>{label}</Typography>
-    <Button component={NavLink} to={to} variant="outlined" color="secondary">
+    <Button onClick={onClick} variant="outlined" color="secondary">
       {action}
     </Button>
   </Stack>
@@ -133,12 +119,8 @@ const FirstRequest = () => {
   );
 };
 
-const InferenceGuideBody = () => (
-  <Box className="inference-root" maxWidth={960}>
-    <GuideHead
-      id="inference"
-      lede="Open models behind the OpenAI and Anthropic APIs. Keep your SDK: change the base URL and the key."
-    />
+const InferenceGuideBody = ({ onSwitch }: { onSwitch: (id: GuideId) => void }) => (
+  <Box className="inference-root">
     <QuickstartSteps />
     <Box marginTop="20px">
       <Section>
@@ -146,7 +128,11 @@ const InferenceGuideBody = () => (
         <FirstRequest />
       </Section>
     </Box>
-    <Next label="Next: run an agent that calls these models." to="/home/guides/agent" action="Deploy an agent" />
+    <Next
+      label="Next: run an agent that calls these models."
+      onClick={() => onSwitch('agent')}
+      action="Deploy an agent"
+    />
   </Box>
 );
 
@@ -200,7 +186,7 @@ const Tab = ({ on, onClick, children }: { on: boolean; onClick: () => void; chil
   </Button>
 );
 
-const AgentGuideBody = observer(() => {
+const AgentGuideBody = observer(({ onSwitch }: { onSwitch: (id: GuideId) => void }) => {
   const [since] = useState(() => Date.now() - 60_000);
   const [tab, setTab] = useState<'cli' | 'python'>('cli');
   const { cards } = useModels();
@@ -208,11 +194,7 @@ const AgentGuideBody = observer(() => {
   const commands = agentCommands(inferenceConfig.gatewayUrl, model);
   const docs = docsConfig.url;
   return (
-    <Box maxWidth={960}>
-      <GuideHead
-        id="agent"
-        lede="An agent is your code in an image, run in an isolated sandbox. It reaches only the hosts you allow, and its keys stay outside: the egress proxy adds them to its requests."
-      />
+    <Box>
       <Stack spacing="20px">
         <Section>
           <StepTitle no={1} title="Install the CLI and sign in" />
@@ -265,10 +247,64 @@ const AgentGuideBody = observer(() => {
           )}
         </Section>
       </Stack>
-      <Next label="Want to call models from your own code too?" to="/home/guides/inference" action="Inference API" />
+      <Next
+        label="Want to call models from your own code too?"
+        onClick={() => onSwitch('inference')}
+        action="Inference API"
+      />
     </Box>
   );
 });
 
-export const InferenceGuide = InferenceGuideBody;
-export const AgentGuide = AgentGuideBody;
+const LEDE: Record<GuideId, string> = {
+  inference: 'Open models behind the OpenAI and Anthropic APIs. Keep your SDK: change the base URL and the key.',
+  agent:
+    'Your code in an image, run in an isolated sandbox. It reaches only the hosts you allow, and its keys stay outside: the egress proxy adds them to its requests.',
+};
+
+/**
+ * A guide over the page it was opened from (like Inference's quickstart), so
+ * closing it lands back there. Deep link: `/home?guide=inference|agent`.
+ */
+export const GuideDialog = ({
+  id,
+  onClose,
+  onSwitch,
+}: {
+  id: GuideId | null;
+  onClose: () => void;
+  onSwitch: (id: GuideId) => void;
+}) => {
+  const card = GUIDE_CARDS.find((g) => g.id === id);
+  return (
+    <Dialog open={!!card} onClose={onClose} maxWidth="md" fullWidth scroll="paper">
+      {card && (
+        <>
+          <DialogTitle sx={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 2 }}>
+            <Stack direction="row" spacing={1.5} alignItems="center">
+              <GuideIcon id={card.id} />
+              <Box>
+                <Typography component="span" display="block" sx={text.title}>
+                  {card.title}
+                </Typography>
+                <Typography component="span" display="block" sx={{ ...text.secondary, fontWeight: 400 }}>
+                  {LEDE[card.id]}
+                </Typography>
+              </Box>
+            </Stack>
+            <IconButton aria-label="Close" onClick={onClose} size="small">
+              <CloseIcon fontSize="small" />
+            </IconButton>
+          </DialogTitle>
+          <DialogContent dividers sx={{ backgroundColor: 'background.default' }}>
+            {card.id === 'inference' ? (
+              <InferenceGuideBody onSwitch={onSwitch} />
+            ) : (
+              <AgentGuideBody onSwitch={onSwitch} />
+            )}
+          </DialogContent>
+        </>
+      )}
+    </Dialog>
+  );
+};

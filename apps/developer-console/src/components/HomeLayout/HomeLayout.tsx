@@ -5,6 +5,7 @@ import { Box, Stack, styled, MobileOverlay } from '@cluster-apps/ui';
 
 import { Layout } from '../Layout';
 import { AppHeader } from '../AppHeader';
+import { CreditBar } from '../FundsNotice';
 import { color } from '~/theme/tokens';
 import { useApplicationTour } from '~/components/ApplicationTour';
 
@@ -45,6 +46,7 @@ const HomeLayout = ({ children, rightElement, headerRight }: HomeLayoutProps) =>
       fullPage
       header={
         <Box data-tour="account" onClick={hideTour}>
+          <CreditBar />
           <AppHeader right={headerRight} />
         </Box>
       }

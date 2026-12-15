@@ -15,8 +15,6 @@ export interface GuideCard {
   title: string;
   description: string;
   time: string;
-  /** Route under Home. */
-  path: string;
 }
 
 export const GUIDE_CARDS: GuideCard[] = [
@@ -25,16 +23,17 @@ export const GUIDE_CARDS: GuideCard[] = [
     title: 'Inference API',
     description: 'Call open models with the OpenAI or Anthropic SDK, or point Claude Code and your editor at them.',
     time: 'About 5 minutes',
-    path: '/home/guides/inference',
   },
   {
     id: 'agent',
     title: 'Deploy an agent',
     description: 'Run an agent in an isolated sandbox, then bring your own. Its model key stays outside the sandbox.',
     time: 'About 10 minutes',
-    path: '/home/guides/agent',
   },
 ];
+
+/** The guide a `?guide=` value names; null for none or an unknown one. */
+export const guideParam = (v: string | null): GuideId | null => (v === 'inference' || v === 'agent' ? v : null);
 
 /** The docs' example agent: a LangGraph agent that answers questions about Python packages. */
 export const AGENT_IMAGE = 'cerebellumnetwork/ddc-example-langgraph-agent:0.1.18';

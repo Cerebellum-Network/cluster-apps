@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { AGENT_IMAGE, agentCommands, homeMode, hostOf, isExampleAgent, newestExampleRun } from './guides';
+import { AGENT_IMAGE, agentCommands, guideParam, homeMode, hostOf, isExampleAgent, newestExampleRun } from './guides';
 
 const GW = 'https://inference-gateway.compute.dev.ddcdragon.com';
 
@@ -56,5 +56,14 @@ describe('homeMode', () => {
     expect(homeMode({ ...none, inferenceUnits: 0.5 })).toBe('overview');
     expect(homeMode({ ...none, chargedCents: 3 })).toBe('overview');
     expect(homeMode({ ...none, seen: true })).toBe('overview');
+  });
+});
+
+describe('guideParam', () => {
+  it('names the two guides only', () => {
+    expect(guideParam('agent')).toBe('agent');
+    expect(guideParam('inference')).toBe('inference');
+    expect(guideParam('storage')).toBeNull();
+    expect(guideParam(null)).toBeNull();
   });
 });

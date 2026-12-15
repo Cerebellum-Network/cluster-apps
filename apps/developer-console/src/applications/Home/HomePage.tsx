@@ -1,10 +1,9 @@
-import { Box, Button, Stack, Typography, styled } from '@cluster-apps/ui';
+import { Box, Button, Stack, Typography } from '@cluster-apps/ui';
 import { Dialog, DialogContent, DialogTitle, IconButton, Link } from '@mui/material';
 import CloseIcon from '@mui/icons-material/Close';
 import { useEffect, useMemo, useState } from 'react';
-import { NavLink } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 
-import { useCopy } from '~/hooks/useCopy';
 import { cardCreditStrip, planLine, startNotice } from '~/billing/plans';
 import { useBalance, usePlans, usePrices, useProfile, useStatements } from '~/billing/useBilling';
 import { pricesPart, pricingByModel, useMeterKey, useMonthInference, useSandboxMonths } from '~/billing/useMonthUsage';
@@ -13,152 +12,65 @@ import { useCompute } from '~/compute/ComputeProvider';
 import { useSandboxes } from '~/compute/hooks';
 import { useAccount } from '~/hooks';
 import { useModels } from '~/inference/useInference';
-import { AgentSetupCard, CreditNotice, FundsNotice, PageHeader, Section } from '~/components';
-import { DEVELOPER_DOCS_LINK } from '~/constants';
-import { docsConfig } from '~/docs/docsConfig';
-import { AGENT_PROMPTS, homeGuides, type AgentPrompt } from './content';
-import { GUIDE_CARDS, homeMode, readSeen, writeSeen, type GuideCard } from './guides';
-import { Overview } from './Overview';
+import { AgentSetupRow, FundsNotice, PageHeader } from '~/components';
 import { color, text } from '~/theme/tokens';
+import { GuideDialog } from './GuidePages';
+import { GuideIcon } from './GuideIcon';
+import { GUIDE_CARDS, guideParam, homeMode, readSeen, writeSeen, type GuideCard, type GuideId } from './guides';
+import { Overview } from './Overview';
 
-const Grid = styled(Box)({
-  display: 'grid',
-  gap: 12,
-});
-
-const Tile = styled(Box)({
-  display: 'flex',
-  flexDirection: 'column',
-  gap: 6,
-  padding: '14px 16px',
-  borderRadius: 12,
-  border: `1px solid ${color.border}`,
-  backgroundColor: color.surface,
-});
-
-const GuideLink = styled('a')({
-  display: 'flex',
-  flexDirection: 'column',
-  gap: 4,
-  padding: '14px 16px',
-  borderRadius: 12,
-  border: `1px solid ${color.border}`,
-  textDecoration: 'none',
-  color: color.text,
-  '&:hover': { backgroundColor: color.grid },
-});
-
-const PromptTile = ({ title, prompt }: AgentPrompt) => {
-  const [copied, copy] = useCopy();
-  return (
-    <Tile>
-      <Typography variant="caption" color="text.secondary" fontWeight={600}>
-        {title}
-      </Typography>
-      <Typography variant="body2" flex={1}>
-        &ldquo;{prompt}&rdquo;
-      </Typography>
-      <Box>
-        <Button size="small" variant="outlined" color="secondary" onClick={() => copy(prompt)}>
-          {copied ? 'Copied' : 'Copy'}
-        </Button>
-      </Box>
-    </Tile>
-  );
-};
-
-/** What to ask once the coding agent is set up: the requests the Cere plugin was checked with. */
-export const AgentPrompts = () => (
-  <Section title="Then ask it for an agent">
-    <Stack spacing={1.5}>
-      <Typography sx={text.secondary}>
-        Your agent builds it, runs it on Cere and shows you the proof: the sandbox, every request it made, and what the
-        run cost.
-      </Typography>
-      <Grid sx={{ gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' } }}>
-        {AGENT_PROMPTS.map((p) => (
-          <PromptTile key={p.title} {...p} />
-        ))}
-      </Grid>
-    </Stack>
-  </Section>
-);
-
-/** The guides most people need first, on the network's docs site. */
-export const Guides = ({ docs = docsConfig.url }: { docs?: string }) => {
-  const guides = homeGuides(docs);
-  return (
-    <Section
-      title="Guides"
-      actions={
-        <Link href={docs || DEVELOPER_DOCS_LINK} target="_blank" rel="noopener" variant="body2">
-          All docs
-        </Link>
-      }
-    >
-      {guides.length === 0 ? (
-        <Typography sx={text.secondary}>
-          Start with the{' '}
-          <Link href={DEVELOPER_DOCS_LINK} target="_blank" rel="noopener">
-            developer docs
-          </Link>
-          .
-        </Typography>
-      ) : (
-        <Grid sx={{ gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr', lg: 'repeat(3, 1fr)' } }}>
-          {guides.map((g) => (
-            <GuideLink key={g.path} href={g.href} target="_blank" rel="noopener">
-              <Typography fontWeight={600}>{g.title}</Typography>
-              <Typography variant="body2" color="text.secondary">
-                {g.description}
-              </Typography>
-            </GuideLink>
-          ))}
-        </Grid>
-      )}
-    </Section>
-  );
-};
-
-const GuideTile = ({ card, onOpen }: { card: GuideCard; onOpen?: () => void }) => (
+const GuideTile = ({ card, onPick }: { card: GuideCard; onPick: (id: GuideId) => void }) => (
   <Box
-    component={NavLink}
-    to={card.path}
-    onClick={onOpen}
+    component="button"
+    type="button"
+    onClick={() => onPick(card.id)}
     sx={{
       display: 'flex',
       flexDirection: 'column',
-      gap: '6px',
+      gap: '8px',
+      textAlign: 'left',
+      font: 'inherit',
+      cursor: 'pointer',
       padding: '18px 20px',
       borderRadius: '12px',
       border: `1px solid ${color.border}`,
       backgroundColor: color.surface,
-      textDecoration: 'none',
       color: color.text,
       '&:hover': { borderColor: color.primary },
     }}
   >
-    <Typography sx={text.title}>{card.title}</Typography>
+    <Stack direction="row" spacing={1.5} alignItems="center">
+      <GuideIcon id={card.id} />
+      <Typography sx={text.title}>{card.title}</Typography>
+    </Stack>
     <Typography sx={{ ...text.body, color: color.textSecondary, flex: 1 }}>{card.description}</Typography>
-    <Stack direction="row" justifyContent="space-between" alignItems="center" marginTop="8px">
+    <Stack direction="row" spacing={1.25} alignItems="baseline">
+      <Typography sx={{ ...text.body, color: color.primary, fontWeight: 600 }}>Open the guide</Typography>
       <Typography sx={text.caption}>{card.time}</Typography>
-      <Typography sx={{ ...text.body, color: color.primary, fontWeight: 600 }}>Start ›</Typography>
     </Stack>
   </Box>
 );
 
 /** The two guides, side by side: call a model, or run an agent. */
-export const GetStarted = ({ onOpen }: { onOpen?: () => void }) => (
-  <Grid sx={{ gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' } }}>
+export const GetStarted = ({ onPick }: { onPick: (id: GuideId) => void }) => (
+  <Box sx={{ display: 'grid', gap: '12px', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' } }}>
     {GUIDE_CARDS.map((c) => (
-      <GuideTile key={c.id} card={c} onOpen={onOpen} />
+      <GuideTile key={c.id} card={c} onPick={onPick} />
     ))}
-  </Grid>
+  </Box>
 );
 
-/** Get started, once Home shows the overview: the guides and the coding-agent setup, on demand. */
-const GetStartedDialog = ({ open, onClose, docs }: { open: boolean; onClose: () => void; docs?: string }) => (
-  <Dialog open={open} onClose={onClose} maxWidth="md" fullWidth scroll="paper">
+/** Get started, once Home shows the overview: the coding-agent line and the two guides. */
+const GetStartedDialog = ({
+  open,
+  onClose,
+  onPick,
+}: {
+  open: boolean;
+  onClose: () => void;
+  onPick: (id: GuideId) => void;
+}) => (
+  <Dialog open={open} onClose={onClose} maxWidth="md" fullWidth>
     <DialogTitle sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2 }}>
       <Typography component="span" sx={text.title}>
         Get started
@@ -169,19 +81,18 @@ const GetStartedDialog = ({ open, onClose, docs }: { open: boolean; onClose: () 
     </DialogTitle>
     <DialogContent dividers sx={{ backgroundColor: 'background.default' }}>
       <Stack spacing={2}>
-        <GetStarted onOpen={onClose} />
-        {docs && <AgentSetupCard docs={docs} />}
-        <Guides docs={docs} />
+        <AgentSetupRow />
+        <GetStarted onPick={onPick} />
       </Stack>
     </DialogContent>
   </Dialog>
 );
 
 /**
- * Home: where everyone lands after signing in. Before anything is used, the two
- * guides (call a model, run an agent) and the coding-agent setup; after, the
- * account's overview (spend, balance, activity, what needs attention), with the
- * guides behind Get started.
+ * Home: where everyone lands after signing in. Before anything is used, one line
+ * for a coding agent and the two guides, nothing else; after, the account's
+ * overview (spend, balance, activity, what needs attention), with the guides
+ * behind Get started. A guide opens over Home (`?guide=`), so closing it lands back.
  */
 const HomePage = () => {
   const balance = useBalance();
@@ -219,23 +130,36 @@ const HomePage = () => {
     }
   }, [mode, seen, owner]);
   const [dialog, setDialog] = useState(false);
+  const [params, setParams] = useSearchParams();
+  const guide = guideParam(params.get('guide'));
+  const openGuide = (id: GuideId | null) => {
+    setDialog(false);
+    setParams(
+      (p) => {
+        const next = new URLSearchParams(p);
+        if (id) next.set('guide', id);
+        else next.delete('guide');
+        return next;
+      },
+      { replace: !id },
+    );
+  };
 
   const line = planLine(profile.data?.plan, plans.data);
-  const docs = docsConfig.url;
-  const hasBalance = (balance.data ?? 0) > 0;
-  // No card yet and the cluster gives a card trial: ask for the card, whatever the balance.
-  const creditStrip = profile.settled && !profile.error ? cardCreditStrip(plans.trials, !!profile.data?.card) : null;
+  const hasCard = !!profile.data?.card;
+  // The green bar at the top asks for a card (CreditBar); without one to ask for, an empty balance asks for funds.
+  const cardAsked = profile.settled && !profile.error && !!cardCreditStrip(plans.trials, hasCard);
   const signIn = meter.signIn ?? (compute.status === 'needs-signing' ? compute.retry : undefined);
 
   return (
     <Box>
       <Box marginBottom="20px">
         <PageHeader
-          title="Home"
+          title={mode === 'start' ? 'Get started' : 'Home'}
           subtitle={
             mode === 'start'
-              ? 'Call models and run agents in sandboxes, all paid from one balance. Pick where to start.'
-              : 'Your account this month, across models, sandboxes and storage.'
+              ? 'Pick a guide. Each one ends with a working result.'
+              : 'Your account this month, across models and sandboxes.'
           }
           actions={
             mode === 'overview' ? (
@@ -247,45 +171,43 @@ const HomePage = () => {
         />
       </Box>
 
-      {creditStrip ? (
-        <CreditNotice message={creditStrip} />
-      ) : (
-        !balance.loading && !hasBalance && <FundsNotice message={startNotice(plans.trials, !!profile.data?.card)} />
+      {!cardAsked && !balance.loading && !((balance.data ?? 0) > 0) && (
+        <FundsNotice message={startNotice(plans.trials, hasCard)} />
       )}
 
       {mode === 'start' ? (
         <Stack spacing={2}>
-          <GetStarted />
-          {docs && <AgentSetupCard docs={docs} />}
-          {docs && <AgentPrompts />}
-          <Guides docs={docs} />
+          <AgentSetupRow />
+          <GetStarted onPick={openGuide} />
           {signIn && (
-            <Typography sx={text.secondary}>
+            <Typography sx={text.caption}>
               Used Cere before?{' '}
-              <Link component="button" onClick={signIn} sx={{ verticalAlign: 'baseline' }}>
-                Show your account overview
+              <Link component="button" onClick={signIn} sx={{ fontSize: 'inherit', verticalAlign: 'baseline' }}>
+                Show your overview
               </Link>
             </Typography>
           )}
         </Stack>
       ) : (
-        <Overview
-          balance={balance.data ?? null}
-          statement={statement}
-          inference={inference}
-          sandboxMonth={sandboxMonth}
-          sandboxes={sandboxes.data?.items ?? null}
-          signIn={signIn}
-        />
+        <>
+          <Overview
+            balance={balance.data ?? null}
+            statement={statement}
+            inference={inference}
+            sandboxMonth={sandboxMonth}
+            sandboxes={sandboxes.data?.items ?? null}
+            signIn={signIn}
+          />
+          {line && (
+            <Typography sx={{ ...text.secondary, marginTop: '16px' }} paddingX="22px">
+              {[line.now, line.next].filter(Boolean).join(' ')}
+            </Typography>
+          )}
+        </>
       )}
 
-      {line && (
-        <Typography sx={{ ...text.secondary, marginTop: '16px' }} paddingX="22px">
-          {[line.now, line.next].filter(Boolean).join(' ')}
-        </Typography>
-      )}
-
-      <GetStartedDialog open={dialog} onClose={() => setDialog(false)} docs={docs} />
+      <GetStartedDialog open={dialog} onClose={() => setDialog(false)} onPick={openGuide} />
+      <GuideDialog id={guide} onClose={() => openGuide(null)} onSwitch={openGuide} />
     </Box>
   );
 };
