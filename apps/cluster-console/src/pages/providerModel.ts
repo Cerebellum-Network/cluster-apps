@@ -1,8 +1,8 @@
 import type { EarnedDay, EarnedEra, Earnings } from '~/api/earnings';
 import type { ProviderInvite } from '~/api/join';
 
-import { cere } from './customerModel';
 import { machineName } from './connectModel';
+import { cere } from './customerModel';
 
 /**
  * What the provider's Overview and Earnings pages show, from two reads: the
@@ -70,8 +70,6 @@ export function hoursSince(m: { registered_at: string; reported_since?: string }
 export const inCluster = (inv: ProviderInvite) =>
   inv.status !== 'revoked' && inv.status !== 'expired' && inv.join?.stage === 'joined';
 
-export const machineName = (inv: ProviderInvite) => machineName(inv.machine, 'New machine');
-
 /**
  * Of the hours since each machine in the cluster first reported (within the
  * last 30 UTC days), how many it reported in. Null when none is in the
@@ -112,7 +110,7 @@ export const uptimeText = (u: { reported: number; possible: number }) => {
 export function offline(invites: ProviderInvite[]): { id: string; name: string; since: string }[] {
   return invites
     .filter((inv) => inCluster(inv) && inv.machine && !inv.machine.online)
-    .map((inv) => ({ id: inv.id, name: machineName(inv), since: inv.machine!.last_report_at }));
+    .map((inv) => ({ id: inv.id, name: machineName(inv.machine, 'New machine'), since: inv.machine!.last_report_at }));
 }
 
 export interface Happening {
@@ -128,7 +126,7 @@ export function recent(earnings: Earnings | null, invites: ProviderInvite[], lim
       out.push({ at: e.paid_at, text: `Payout of ${cereText(e.rewarded)} CERE for era ${e.era} reached your wallet` });
   }
   for (const inv of invites) {
-    const name = machineName(inv);
+    const name = machineName(inv.machine, 'New machine');
     const a = inv.allowlist;
     if (a?.added_at) out.push({ at: a.added_at, text: `${name} joined the cluster` });
     if (inv.left_at) out.push({ at: inv.left_at, text: `You took ${name} out of the cluster` });
