@@ -56,7 +56,18 @@ export function hostOf(url: string): string {
   }
 }
 
-/** The example agent's run, as the CLI and as Python, against this cluster's inference gateway. */
+/** The file the example agent writes its answer to. */
+export const AGENT_OUTPUT = '/workspace/output.md';
+
+/**
+ * The example agent's run, as the CLI and as Python, against this cluster's
+ * inference gateway. The agent is the sandbox's main command, so its events
+ * are the sandbox's logs (the console's Logs tab, `cere sandbox logs`), kept
+ * 10 minutes after it ends, and the sandbox ends, and stops billing, when the
+ * agent exits (or at --timeout). Its answer file is retained, readable for 24
+ * hours. An `exec` would print the events to the terminal only and leave the
+ * sandbox idle on `sleep infinity` until its timeout.
+ */
 export function agentCommands(gatewayUrl: string, model: string = AGENT_MODEL): { cli: string; python: string } {
   const host = hostOf(gatewayUrl);
   const base = `https://${host}/anthropic`;
@@ -66,10 +77,12 @@ export function agentCommands(gatewayUrl: string, model: string = AGENT_MODEL): 
     `  --allow pypi.org:GET:/pypi/ \\`,
     `  --env ANTHROPIC_BASE_URL=${base} \\`,
     `  --env ANTHROPIC_API_KEY=placeholder \\`,
-    `  --env DDC_MODEL=${model})`,
+    `  --env DDC_MODEL=${model} \\`,
+    `  --retain ${AGENT_OUTPUT} \\`,
+    `  -- /app/entrypoint.sh python /app/agent.py \\`,
+    `  "${AGENT_QUESTION}")`,
     '',
-    `cere sandbox exec $ID -- /app/entrypoint.sh python /app/agent.py \\`,
-    `  "${AGENT_QUESTION}"`,
+    'cere sandbox logs $ID',
   ].join('\n');
   const python = [
     'import cere',
@@ -77,6 +90,8 @@ export function agentCommands(gatewayUrl: string, model: string = AGENT_MODEL): 
     `GATEWAY = "${host}"`,
     '',
     'sb = cere.Sandbox.create(',
+    '    "/app/entrypoint.sh", "python", "/app/agent.py",',
+    `    "${AGENT_QUESTION}",`,
     `    image="${AGENT_IMAGE}",`,
     '    timeout=600,',
     '    env={"ANTHROPIC_BASE_URL": f"https://{GATEWAY}/anthropic",',
@@ -84,18 +99,14 @@ export function agentCommands(gatewayUrl: string, model: string = AGENT_MODEL): 
     `         "DDC_MODEL": "${model}"},`,
     `    egress=[cere.Allow(GATEWAY, ["POST"], path_prefix="/anthropic/", credential="${MODEL_SECRET}"),`,
     '            cere.Allow("pypi.org", ["GET"], path_prefix="/pypi/")],',
+    `    retain=["${AGENT_OUTPUT}"],`,
     ')',
-    'p = sb.exec("/app/entrypoint.sh", "python", "/app/agent.py",',
-    `            "${AGENT_QUESTION}")`,
-    'for line in p.stdout:',
-    '    print(line, end="")',
     'print("sandbox:", sb.object_id)',
+    'for stream, text in sb.logs():',
+    '    print(text, end="")',
   ].join('\n');
   return { cli, python };
 }
-
-/** The file the example agent writes its answer to. */
-export const AGENT_OUTPUT = '/workspace/output.md';
 
 /** A sandbox of the docs' example agent. */
 export const isExampleAgent = (s: Pick<Sandbox, 'image'>): boolean => s.image.ref.includes(AGENT_IMAGE_NAME);

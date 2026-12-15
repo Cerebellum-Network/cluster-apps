@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest';
 
-import { AGENT_IMAGE, agentCommands, guideParam, homeMode, hostOf, isExampleAgent, newestExampleRun } from './guides';
+import {
+  AGENT_IMAGE,
+  AGENT_OUTPUT,
+  agentCommands,
+  guideParam,
+  homeMode,
+  hostOf,
+  isExampleAgent,
+  newestExampleRun,
+} from './guides';
 
 const GW = 'https://inference-gateway.compute.dev.ddcdragon.com';
 
@@ -11,9 +20,21 @@ describe('agentCommands', () => {
     expect(cli).toContain('--allow inference-gateway.compute.dev.ddcdragon.com:POST:/anthropic/:ddc-inference');
     expect(cli).toContain('--env ANTHROPIC_BASE_URL=https://inference-gateway.compute.dev.ddcdragon.com/anthropic');
     expect(cli).toContain('--env DDC_MODEL=glm-5.3');
-    expect(cli).toContain('cere sandbox exec $ID -- /app/entrypoint.sh python /app/agent.py');
     expect(python).toContain('GATEWAY = "inference-gateway.compute.dev.ddcdragon.com"');
     expect(python).toContain('credential="ddc-inference"');
+  });
+
+  it('runs the agent as the main command, so its events are the sandbox logs and it ends with the agent', () => {
+    const { cli, python } = agentCommands(GW);
+    expect(cli).toContain('  -- /app/entrypoint.sh python /app/agent.py \\\n');
+    expect(cli).toContain('--timeout 600');
+    expect(cli).toContain(`--retain ${AGENT_OUTPUT}`);
+    expect(cli).toMatch(/\ncere sandbox logs \$ID$/);
+    expect(cli).not.toContain('sandbox exec');
+    expect(python).toContain('sb = cere.Sandbox.create(\n    "/app/entrypoint.sh", "python", "/app/agent.py",');
+    expect(python).toContain(`retain=["${AGENT_OUTPUT}"]`);
+    expect(python).toContain('for stream, text in sb.logs():');
+    expect(python).not.toContain('sb.exec');
   });
 
   it('puts no key on a command line', () => {

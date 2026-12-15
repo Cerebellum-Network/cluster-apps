@@ -109,6 +109,11 @@ const LogsPanel = ({ id, status }: { id: string; status: SandboxStatus }) => {
             {live ? 'Waiting for output…' : 'Reading…'}
           </Box>
         )}
+        {lines.length === 0 && state === 'open' && live && (
+          <Box component="div" sx={{ color: sbColor.termDim, marginTop: '6px' }}>
+            This shows the sandbox’s main command. Output of cere sandbox exec goes to the terminal that ran it.
+          </Box>
+        )}
         {state === 'ended' && (
           <Box component="div" sx={{ color: sbColor.termDim, marginTop: lines.length ? '6px' : 0 }}>
             {lines.length ? '— end of output —' : 'No output.'}

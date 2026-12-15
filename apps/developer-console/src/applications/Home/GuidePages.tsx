@@ -160,15 +160,15 @@ const AgentRun = ({ since }: { since: number }) => {
           {live ? '✓ The agent’s sandbox is running' : '✓ The agent ran'}
         </Typography>
         <Typography sx={text.body}>
-          {`Sandbox ${shortId(run.id)} called the model and PyPI, nothing else, and writes its answer to ${AGENT_OUTPUT}.`}
+          {`The agent's events show in the Logs tab of sandbox ${shortId(run.id)}, for 10 minutes after it ends. It may call the model and PyPI, nothing else, and writes its answer to ${AGENT_OUTPUT}.`}
         </Typography>
         <Box marginTop="8px">
-          <Button component={NavLink} to={`/sandboxes/list/${run.id}`} variant="contained" size="small">
-            Open the sandbox
+          <Button component={NavLink} to={`/sandboxes/list/${run.id}?tab=logs`} variant="contained" size="small">
+            Open its logs
           </Button>
         </Box>
       </Banner>
-      <Typography sx={text.secondary}>Or read the answer from your terminal:</Typography>
+      <Typography sx={text.secondary}>Or read the answer from your terminal, for 24 hours:</Typography>
       <CodeBlock text={`cere sandbox get-file $ID ${AGENT_OUTPUT}`} />
     </Stack>
   );
@@ -213,7 +213,7 @@ const AgentGuideBody = observer(({ onSwitch }: { onSwitch: (id: GuideId) => void
         <Section>
           <StepTitle no={3} title="Run the example agent" />
           <Typography sx={{ ...text.body, marginBottom: '10px' }}>
-            {`A LangGraph agent that answers questions about Python packages, on ${model}. It may call the model and PyPI, nothing else.`}
+            {`A LangGraph agent that answers questions about Python packages, on ${model}. It runs as the sandbox's command: its events stream to your terminal and the sandbox's Logs tab, and the sandbox ends when it finishes.`}
           </Typography>
           <Stack direction="row" spacing={1} marginBottom="10px">
             <Tab on={tab === 'cli'} onClick={() => setTab('cli')}>
