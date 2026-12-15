@@ -10,7 +10,7 @@ import { Pill } from '../Pill';
 /**
  * One plan as the mockup boards draw it (dv_01 and dv_12): name and fee, a
  * one-line pitch, labelled rows, and the action. The same card on the public
- * page and in Change plan; `mine` marks the account's plan.
+ * page and on Billing’s Plans tab; `mine` marks the account's plan.
  */
 export const PlanCard = ({
   plan,
@@ -43,7 +43,7 @@ export const PlanCard = ({
     <Stack direction="row" alignItems="baseline" justifyContent="space-between" gap="12px">
       <Stack direction="row" alignItems="center" gap="10px" sx={{ fontSize: 20, fontWeight: 700 }}>
         {plan.name}
-        {mine && <Pill tone="primary">Your plan</Pill>}
+        {mine && <Pill tone="primary">Current plan</Pill>}
       </Stack>
       <Box>
         <Box component="span" sx={text.amount}>

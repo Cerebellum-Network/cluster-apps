@@ -135,7 +135,7 @@ const Models = () => {
       {/* Money (no balance, a card trial, low balance) is the bar at the top of every page (AccountBarStrip). */}
 
       {/* Plan line (mockup boards 1 and 3): the account's plan and its limit,
-          the next plan up, and "See plans" (Change plan on Billing). Read from
+          the next plan up, and "See plans" (Billing’s Plans tab). Read from
           the account and the catalogue; nothing shows until both are known. */}
       <Stack
         direction="row"
@@ -150,7 +150,7 @@ const Models = () => {
             <Typography sx={text.secondary}>{[line.now, line.next].filter(Boolean).join(' ')}</Typography>
             <Button
               component={NavLink}
-              to="/billing?plan=1"
+              to="/billing?tab=plans"
               variant="outlined"
               color="secondary"
               size="small"

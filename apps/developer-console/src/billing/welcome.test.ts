@@ -5,6 +5,7 @@ import type { Plan } from './plans';
 import { includedUse } from './plans';
 import {
   clusterStats,
+  compareRows,
   docsHref,
   feeAmount,
   filterModels,
@@ -64,6 +65,28 @@ describe('planRows', () => {
   });
   it('adds signup and card when full_cents is absent', () => {
     expect(planRows(free, { signup_cents: 500, card_cents: 2000 })[0].value).toBe('$5 to start, $25 with a card');
+  });
+});
+
+describe('compareRows', () => {
+  it('lines up what each plan sets, an unset limit as no limit', () => {
+    expect(compareRows([free, pro])).toEqual([
+      { label: 'Monthly fee', values: ['$0 a month', '$50 a month'] },
+      { label: 'Included use', values: ['None', '$10 a month'] },
+      { label: 'Model requests at once', values: ['8', '20'] },
+      { label: 'Storage', values: ['50 GB', '500 GB'] },
+      { label: 'Delivery', values: ['No limit', '500 GB a month'] },
+    ]);
+  });
+  it('states a per-model cap and the sandbox size', () => {
+    const p: Plan = {
+      ...pro,
+      limits: { inference: { models: { '*': { maxInFlight: 4 } } }, sandbox_vcpu: 2, sandbox_ram_gib: 4 },
+    };
+    const rows = compareRows([p, { ...pro, limits: { inference_max_in_flight: 20, sandbox_vcpu: 0.5 } }]);
+    expect(rows.find((r) => r.label === 'Model requests at once')?.values).toEqual(['4 per model', '20']);
+    expect(rows.find((r) => r.label === 'Sandbox size')?.values).toEqual(['2 vCPU · 4 GiB', '0.5 vCPU']);
+    expect(rows.map((r) => r.label)).not.toContain('Storage');
   });
 });
 

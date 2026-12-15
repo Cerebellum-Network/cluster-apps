@@ -68,6 +68,50 @@ export function planRows(p: Plan, trials: Trials | null, hasCard = false): PlanR
   return rows;
 }
 
+/** One row of the plans comparison: a label and each plan's value, in the plans' order. */
+export interface CompareRow {
+  label: string;
+  values: string[];
+}
+
+/**
+ * The Plans tab's comparison table: what each plan sets, from the same fields
+ * as the cards (planRows). A limit a plan leaves unset is no limit (PlanLimits);
+ * a row no plan sets is left out.
+ */
+export function compareRows(plans: Plan[]): CompareRow[] {
+  const NONE = 'No limit';
+  const row = (label: string, value: (p: Plan) => string | null): CompareRow | null => {
+    const vs = plans.map(value);
+    return vs.some((v) => v != null) ? { label, values: vs.map((v) => v ?? NONE) } : null;
+  };
+  const sandbox = (p: Plan): string | null => {
+    const { sandbox_vcpu: cpu, sandbox_ram_gib: gib } = p.limits;
+    const parts = [cpu != null && `${+cpu.toFixed(2)} vCPU`, gib != null && `${+gib.toFixed(2)} GiB`].filter(Boolean);
+    return parts.length ? parts.join(' · ') : null;
+  };
+  const rows = [
+    { label: 'Monthly fee', values: plans.map((p) => `${feeAmount(p.fee_cents)} a month`) },
+    // The monthly credit: a plan without one has none (not "no limit").
+    plans.some((p) => p.included_cents > 0)
+      ? {
+          label: 'Included use',
+          values: plans.map((p) => (p.included_cents > 0 ? `${feeAmount(p.included_cents)} a month` : 'None')),
+        }
+      : null,
+    row('Model requests at once', (p) => {
+      const a = atOnce(p);
+      if (!a) return null;
+      const cap = perModelLimit(p);
+      return a.across === 'all models' ? `${a.n}${cap != null ? `, ${cap} per model` : ''}` : `${a.n} per model`;
+    }),
+    row('Sandbox size', sandbox),
+    row('Storage', (p) => (p.limits.storage_gb != null ? `${p.limits.storage_gb} GB` : null)),
+    row('Delivery', (p) => (p.limits.delivery_gb_month != null ? `${p.limits.delivery_gb_month} GB a month` : null)),
+  ];
+  return rows.filter((r): r is CompareRow => r != null);
+}
+
 /**
  * The sentence under the hero buttons, from the free plan and the trial the
  * cluster gives: the same amounts as the Free plan card (planRows), and only
