@@ -402,6 +402,20 @@ export interface UsageRecord {
   cpu_peak: number;
 }
 
+/** A set of usage records summed, as billed (`GET /v1/sandboxes/usage/summary`; the fields the console reads). */
+export interface UsageTotals {
+  /** How many sandboxes, and how many of their records, are in the sum. */
+  sandboxes: number;
+  records: number;
+  billed_cpu_s: number;
+  billed_ram_gib_s: number;
+}
+
+/** `totals` covers every matching sandbox, whatever the page of `sandboxes` (not read here). */
+export interface UsageSummary {
+  totals: UsageTotals;
+}
+
 /** The sandbox reached its own memory limit (`memory_limit`). */
 export const EXIT_OOM_KILLED = 'oom_killed';
 /** The sandbox used more than its memory request while its node was short of memory, and was stopped to free it. */

@@ -14,9 +14,10 @@ import {
   type EgressLogQuery,
   type ListSandboxesQuery,
   type UsageRecordsQuery,
+  type UsageSummaryQuery,
 } from './client';
 import { useCompute } from './ComputeProvider';
-import type { EgressEntry, Sandbox, SecretSummary, UsageRecord } from './types';
+import type { EgressEntry, Sandbox, SecretSummary, UsageRecord, UsageTotals } from './types';
 
 export type Polled<T> = {
   data: T | undefined;
@@ -167,6 +168,19 @@ export function useUsageRecords(
   return usePolled(
     (c, signal) => collect((cursor) => c.usageRecords({ ...q, limit: 500, cursor }, signal), max),
     key,
+    intervalMs,
+  );
+}
+
+/** The bucket's usage over a window, summed by the gateway. `intervalMs` null: read once. */
+export function useUsageTotals(
+  q: Required<Pick<UsageSummaryQuery, 'since' | 'until'>>,
+  intervalMs: number | null,
+): Polled<UsageTotals> {
+  return usePolled(
+    // The totals cover every sandbox, not only the page: ask for the shortest one.
+    async (c, signal) => (await c.usageSummary({ ...q, limit: 1 }, signal)).totals,
+    `usage-totals:${q.since}:${q.until}`,
     intervalMs,
   );
 }

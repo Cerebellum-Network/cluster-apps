@@ -10,13 +10,13 @@
  *   `sum by (model)`. Tokens (`inference_gateway_usage_total`, in and out) are
  *   read the same way, as the row's label only: they don't drive the dollars.
  *   The gateway's meters keep METRICS_KEPT_MS: an older month can't be read.
- * - Sandboxes: the compute gateway's usage records whose period started in the
- *   month, `billed_cpu_s` and `billed_ram_gib_s` (as billed, not as measured).
+ * - Sandboxes: the compute gateway's sum of the usage records whose minute
+ *   started in the month, `billed_cpu_s` and `billed_ram_gib_s` (as billed, not
+ *   as measured).
  *
  * This is an estimate: what the balance is charged is the service's figure
  * (statements' Charged), and it moves once a charge period.
  */
-import type { UsageRecord } from '~/compute/types';
 import type { ModelManifest } from '~/inference/gateway';
 import type { Prices } from './api';
 import { compact } from './format';
@@ -138,22 +138,17 @@ export interface SandboxUsage {
   cpuSeconds: number;
   /** GiB-seconds of memory billed. */
   ramGibSeconds: number;
-  /** The records read stopped short of the month: the totals are a floor. */
-  partial: boolean;
 }
 
-/** The records whose period started in the month, summed as billed. */
-export function sandboxTotals(records: UsageRecord[], month: string, truncated = false): SandboxUsage {
+/**
+ * The gateway's `since` and `until` for the records whose minute started in
+ * the month. It picks records by `period_end`, in [since, until), and a record
+ * never crosses a minute: one that started in the month ends after the month's
+ * start and at its end at the latest, hence the millisecond.
+ */
+export function recordsWindow(month: string): { since: string; until: string } {
   const { start, end } = monthSpan(month);
-  let cpu = 0;
-  let ram = 0;
-  for (const r of records) {
-    const t = Date.parse(r.period_start);
-    if (!(t >= start && t < end)) continue;
-    cpu += r.billed_cpu_s || 0;
-    ram += r.billed_ram_gib_s || 0;
-  }
-  return { cpuSeconds: cpu, ramGibSeconds: ram, partial: truncated };
+  return { since: new Date(start + 1).toISOString(), until: new Date(end + 1).toISOString() };
 }
 
 /** A month's sandboxes at the CPU and RAM prices. */
