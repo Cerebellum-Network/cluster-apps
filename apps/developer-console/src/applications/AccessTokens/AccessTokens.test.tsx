@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import AccessTokens from './AccessTokens';
 
@@ -18,19 +18,30 @@ vi.mock('../../compute/walletSigning', async (importOriginal) => ({
   useCanSign: () => true,
 }));
 
-// A console of another network than the CLI's default.
+const DEV = 'https://api.compute.dev.ddcdragon.com';
 const TEST = 'https://agent-gateway.compute.test.ddcdragon.com';
+const gateway = vi.hoisted(() => ({ url: '' }));
 vi.mock('../../compute/computeConfig', async (importOriginal) => {
   const real = await importOriginal<typeof import('../../compute/computeConfig')>();
   return {
     ...real,
-    computeConfig: { ...real.computeConfig, gatewayUrl: 'https://agent-gateway.compute.test.ddcdragon.com' },
+    computeConfig: {
+      ...real.computeConfig,
+      get gatewayUrl() {
+        return gateway.url;
+      },
+    },
   };
 });
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 describe('Access tokens', () => {
+  beforeEach(() => {
+    // A console of another network than the CLI's default.
+    gateway.url = TEST;
+  });
+
   it('offers the S3 credential for agent definitions to everyone, labelled Experimental', () => {
     const host = document.createElement('div');
     const root = createRoot(host);
@@ -52,6 +63,16 @@ describe('Access tokens', () => {
     expect(host.textContent).toContain(`cere login --api-url ${TEST}`);
     expect(host.textContent).toContain(`cere login --no-browser --api-url ${TEST}`);
     expect(host.textContent).toContain(`cere login --token-stdin --api-url ${TEST}`);
+    act(() => root.unmount());
+  });
+
+  it('prints plain sign-ins on the gateway the CLI takes by default, for CI too', () => {
+    gateway.url = DEV;
+    const host = document.createElement('div');
+    const root = createRoot(host);
+    act(() => root.render(<AccessTokens />));
+    expect(host.textContent).toContain('printenv CERE_TOKEN | cere login --token-stdin');
+    expect(host.textContent).not.toContain('--api-url');
     act(() => root.unmount());
   });
 });
