@@ -9,6 +9,7 @@ import { useAccount } from '~/hooks';
 import { useAgentDefinitions } from '~/compute/agentHooks';
 import { bucketList, bucketNames } from '~/compute/agentStore';
 import { AGENT_RUN_KIND, LABEL } from '~/compute/agentRun';
+import { cliLogin } from '~/compute/cliLogin';
 import { useCompute } from '~/compute/ComputeProvider';
 import { useNow, useSandboxes, useSecrets } from '~/compute/hooks';
 import { bucketSecrets } from '~/compute/credentials';
@@ -264,7 +265,7 @@ const Overview = () => {
                 }
               />
               <Typography sx={{ ...text.caption, marginTop: '8px' }}>
-                Install and sign in first: <Mono>pip install cere</Mono> and <Mono>cere login</Mono> (
+                Install and sign in first: <Mono>pip install cere</Mono> and <Mono>{cliLogin()}</Mono> (
                 <NavLink to="/sandboxes">Sandboxes › Overview</NavLink>); the examples are assets of {EXAMPLES_RELEASE}.
                 The model key is the token you signed in with; it stops working when that sign-in expires, so store it
                 again after the next <Mono>cere login</Mono>. <Mono>sre.json</Mono> also needs{' '}
