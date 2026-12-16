@@ -116,7 +116,7 @@ const FirstRunBody = ({ onClose }: { onClose: () => void }) => {
           runtime: 'gvisor',
           resources: { cpu: 1, memory: 1024 },
           timeout_s: FIRST_RUN.timeout_s,
-          labels: { app: 'console-quickstart' },
+          labels: FIRST_RUN.labels,
         });
         own.current.id = sb.id;
         if (!alive) {

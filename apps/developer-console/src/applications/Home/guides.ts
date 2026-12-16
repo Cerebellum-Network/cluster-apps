@@ -39,6 +39,8 @@ export const guideParam = (v: string | null): GuideId | null => (v === 'inferenc
 /** The docs' example agent: a LangGraph agent that answers questions about Python packages. */
 export const AGENT_IMAGE = 'cerebellumnetwork/ddc-example-langgraph-agent:0.1.18';
 const AGENT_IMAGE_NAME = 'ddc-example-langgraph-agent';
+/** The example's own name (its definition, examples/agents/langgraph.json in ddc-node): its runs carry `agent=<name>`. */
+export const AGENT_NAME = 'langgraph';
 export const AGENT_QUESTION = 'What is the latest release of langgraph on PyPI and how many days ago was it uploaded?';
 /** The model the docs' example uses when the cluster lists no chat model. */
 export const AGENT_MODEL = 'glm-5.3';
@@ -74,6 +76,7 @@ export function agentCommands(gatewayUrl: string, model: string = AGENT_MODEL): 
   const base = `https://${host}/anthropic`;
   const cli = [
     `ID=$(cere sandbox create --image ${AGENT_IMAGE} --timeout 600 -q \\`,
+    `  --label agent=${AGENT_NAME} \\`,
     `  --allow ${host}:POST:/anthropic/:${MODEL_SECRET} \\`,
     `  --allow pypi.org:GET:/pypi/ \\`,
     `  --env ANTHROPIC_BASE_URL=${base} \\`,
@@ -95,6 +98,7 @@ export function agentCommands(gatewayUrl: string, model: string = AGENT_MODEL): 
     `    "${AGENT_QUESTION}",`,
     `    image="${AGENT_IMAGE}",`,
     '    timeout=600,',
+    `    labels={"agent": "${AGENT_NAME}"},`,
     '    env={"ANTHROPIC_BASE_URL": f"https://{GATEWAY}/anthropic",',
     '         "ANTHROPIC_API_KEY": "placeholder",',
     `         "DDC_MODEL": "${model}"},`,
