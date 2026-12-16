@@ -57,7 +57,7 @@ const compute = (): Compute => ({
   bucketId: '4116',
   client: status === 'ready' ? (client as ComputeClient) : null,
   error: null,
-  gatewayUrl: 'https://agent-gateway.example.test',
+  gatewayUrl,
   network: 'devnet',
   onAuthError: () => {},
   retry: () => {},
@@ -67,6 +67,12 @@ const compute = (): Compute => ({
   storeTokenAsSecret: status === 'ready' ? async () => {} : null,
 });
 
+// A console of another network than the CLI's default.
+const gatewayUrl = vi.hoisted(() => 'https://agent-gateway.compute.test.ddcdragon.com');
+vi.mock('../../compute/computeConfig', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../compute/computeConfig')>();
+  return { ...real, computeConfig: { ...real.computeConfig, gatewayUrl } };
+});
 vi.mock('../../compute/ComputeProvider', async (importOriginal) => {
   const m = await importOriginal<typeof import('../../compute/ComputeProvider')>();
   return {
@@ -180,5 +186,14 @@ describe('every Agents page says Experimental beside its title', () => {
     expect(h1.textContent).toBe('Agents');
     besideTitle(h1);
     expect(host.textContent).toContain('Approve access in your SSCP wallet');
+  });
+});
+
+describe('the Agents quickstart', () => {
+  it('signs the CLI in to this console’s gateway, not the CLI’s default', async () => {
+    await open('/agents');
+    expect(host.textContent).toContain(
+      `Install and sign in first: pip install cere and cere login --api-url ${gatewayUrl} (`,
+    );
   });
 });

@@ -6,7 +6,6 @@ import { useSearchParams } from 'react-router-dom';
 import { ExperimentalPill, PageHeader, Section } from '~/components';
 import { useAccount } from '~/hooks';
 import { cliLogin } from '~/compute/cliLogin';
-import { computeConfig } from '~/compute/computeConfig';
 import { errorMessage } from '~/compute/client';
 import { NO_WALLET_HERE, useCanSign } from '~/compute/walletSigning';
 import { useOwnerBuckets } from '~/inference/useInference';
@@ -234,7 +233,6 @@ const AccessTokens = () => {
   const canSign = useCanSign();
   const owner = useOwnerBuckets();
   const bucketId = owner.buckets[0] ? String(owner.buckets[0].id) : null;
-  const gatewayUrl = computeConfig.gatewayUrl;
   const [ttlDays, setTtlDays] = useState(7);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -342,7 +340,7 @@ const AccessTokens = () => {
             </Box>
           )}
           <Box marginTop="16px">
-            <CodeBlock code={`printenv CERE_TOKEN | cere login --token-stdin --api-url ${gatewayUrl}`} />
+            <CodeBlock code={`printenv CERE_TOKEN | ${cliLogin('--token-stdin')}`} />
             <Typography sx={{ ...text.secondary, marginTop: '8px' }}>
               Or leave the CLI unconfigured: the CLI and the Python SDK both read <Mono>CERE_TOKEN</Mono> and{' '}
               <Mono>CERE_API_URL</Mono> from the environment, ahead of the config file.

@@ -276,7 +276,9 @@ const CliAuthorize = () => {
                   </MenuItem>
                 ))}
               </TextField>
-              <Typography sx={text.secondary}>until {fmtDateTime(expiresAt)}. Run cere login again then.</Typography>
+              <Typography sx={text.secondary}>
+                until {fmtDateTime(expiresAt)}. Run <Mono>{cliLogin()}</Mono> again then.
+              </Typography>
             </Stack>
             <Typography sx={text.secondary}>
               It is bound to this CLI’s key: what this page hands over works only together with the private key that

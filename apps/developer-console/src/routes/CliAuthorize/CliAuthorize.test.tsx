@@ -167,6 +167,7 @@ describe('/cli/authorize', () => {
     act(() => root.unmount());
     root = createRoot(host);
     await open(`key=${KEY}&state=${STATE}&port=53682`);
+    expect(document.body.textContent).toContain(`Run cere login --api-url ${gateway.url} again then.`);
     await act(async () => button('Approve').click());
     await act(async () => {
       document.dispatchEvent(

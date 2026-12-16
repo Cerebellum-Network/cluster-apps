@@ -2,7 +2,7 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import AccessTokens from './AccessTokens';
 
@@ -23,13 +23,19 @@ vi.mock('../../compute/walletSigning', async (importOriginal) => ({
   useCanSign: () => true,
 }));
 
-// A console of another network than the CLI's default.
+const DEV = 'https://api.compute.dev.ddcdragon.com';
 const TEST = 'https://agent-gateway.compute.test.ddcdragon.com';
+const gateway = vi.hoisted(() => ({ url: '' }));
 vi.mock('../../compute/computeConfig', async (importOriginal) => {
   const real = await importOriginal<typeof import('../../compute/computeConfig')>();
   return {
     ...real,
-    computeConfig: { ...real.computeConfig, gatewayUrl: 'https://agent-gateway.compute.test.ddcdragon.com' },
+    computeConfig: {
+      ...real.computeConfig,
+      get gatewayUrl() {
+        return gateway.url;
+      },
+    },
   };
 });
 
@@ -57,6 +63,11 @@ const open = (url = '/access-tokens') => {
 const headings = (host: HTMLElement) => [...host.querySelectorAll('h2')].map((h) => h.textContent);
 
 describe('Access tokens', () => {
+  beforeEach(() => {
+    // A console of another network than the CLI's default.
+    gateway.url = TEST;
+  });
+
   it('offers an S3 credential for any S3 client, with nothing about agents', async () => {
     for (const url of ['/access-tokens', '/access-tokens?experimental=other']) {
       const { host, close } = open(url);
@@ -83,6 +94,14 @@ describe('Access tokens', () => {
     expect(host.textContent).toContain(`cere login --api-url ${TEST}`);
     expect(host.textContent).toContain(`cere login --no-browser --api-url ${TEST}`);
     expect(host.textContent).toContain(`cere login --token-stdin --api-url ${TEST}`);
+    close();
+  });
+
+  it('prints plain sign-ins on the gateway the CLI takes by default, for CI too', () => {
+    gateway.url = DEV;
+    const { host, close } = open();
+    expect(host.textContent).toContain('printenv CERE_TOKEN | cere login --token-stdin');
+    expect(host.textContent).not.toContain('--api-url');
     close();
   });
 });
