@@ -55,6 +55,8 @@ let status: ComputeStatus = 'ready';
 const compute = (): Compute => ({
   status,
   bucketId: '4116',
+  buckets: ['4116'],
+  selectBucket: vi.fn(),
   client: status === 'ready' ? (client as ComputeClient) : null,
   error: null,
   gatewayUrl: 'https://agent-gateway.example.test',

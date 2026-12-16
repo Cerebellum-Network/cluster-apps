@@ -4,8 +4,9 @@
  * sandboxes (CPU and RAM as billed) from the compute gateway's usage records,
  * both priced at the cluster's unit prices from payment-service's /v1/prices,
  * as the chain charges. The meters and records are read with the console's
- * COMPUTE token for the wallet's first bucket (the one Inference and Sandboxes
- * bill to), shared with those pages. The arithmetic is in usage.ts.
+ * COMPUTE token for the compute bucket (picked on the Sandboxes and Agents
+ * pages, else the wallet's first; see computeBucket.ts). The arithmetic is in
+ * usage.ts.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 
