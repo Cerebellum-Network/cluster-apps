@@ -3,6 +3,7 @@ import { Box, Button, Stack, Typography } from '@cluster-apps/ui';
 import { NavLink, useSearchParams } from 'react-router-dom';
 
 import { PageHeader, Section } from '~/components';
+import { cliLogin } from '~/compute/cliLogin';
 import { useCompute } from '~/compute/ComputeProvider';
 import { useNow, useSandboxes } from '~/compute/hooks';
 import { fmtAgo, fmtCpu, fmtMib, shortImage } from '~/compute/format';
@@ -182,7 +183,7 @@ const Overview = () => {
               console, where you approve with your wallet; the SDK reads what it saves. <Mono>cere sandbox create</Mono>{' '}
               prints the sandbox id. The sandbox runs, and is billed, until its <Mono>--timeout</Mono> or{' '}
               <Mono>cere sandbox terminate &lt;id&gt;</Mono>. In CI, use a token from{' '}
-              <NavLink to="/access-tokens">Access</NavLink> with <Mono>cere login --token-stdin</Mono>.
+              <NavLink to="/access-tokens">Access</NavLink> with <Mono>{cliLogin('--token-stdin')}</Mono>.
             </Typography>
             <Box>
               <Subhead>Try it here</Subhead>

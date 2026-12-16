@@ -18,6 +18,16 @@ vi.mock('../../compute/walletSigning', async (importOriginal) => ({
   useCanSign: () => true,
 }));
 
+// A console of another network than the CLI's default.
+const TEST = 'https://agent-gateway.compute.test.ddcdragon.com';
+vi.mock('../../compute/computeConfig', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../compute/computeConfig')>();
+  return {
+    ...real,
+    computeConfig: { ...real.computeConfig, gatewayUrl: 'https://agent-gateway.compute.test.ddcdragon.com' },
+  };
+});
+
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 describe('Access tokens', () => {
@@ -32,6 +42,16 @@ describe('Access tokens', () => {
     expect(section).toBeDefined();
     expect(section!.parentElement!.textContent).toBe('Agent definitions in your bucketExperimental');
     expect(host.textContent).toContain('Create S3 credential');
+    act(() => root.unmount());
+  });
+
+  it('signs the CLI in to this console’s gateway, with a browser and without', () => {
+    const host = document.createElement('div');
+    const root = createRoot(host);
+    act(() => root.render(<AccessTokens />));
+    expect(host.textContent).toContain(`cere login --api-url ${TEST}`);
+    expect(host.textContent).toContain(`cere login --no-browser --api-url ${TEST}`);
+    expect(host.textContent).toContain(`cere login --token-stdin --api-url ${TEST}`);
     act(() => root.unmount());
   });
 });

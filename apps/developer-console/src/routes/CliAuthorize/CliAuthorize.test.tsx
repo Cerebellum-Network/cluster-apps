@@ -13,6 +13,20 @@ vi.mock('../../inference/useInference', () => ({
 }));
 vi.mock('../../compute/walletSigning', () => ({ useCanSign: () => true, NO_WALLET_HERE: 'no wallet here' }));
 
+const gateway = vi.hoisted(() => ({ url: '' }));
+vi.mock('../../compute/computeConfig', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../compute/computeConfig')>();
+  return {
+    ...real,
+    computeConfig: {
+      ...real.computeConfig,
+      get gatewayUrl() {
+        return gateway.url;
+      },
+    },
+  };
+});
+
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const KEY = 'b2'.repeat(32);
@@ -36,6 +50,7 @@ afterEach(() => {
   host.remove();
   document.body.innerHTML = '';
   HTMLFormElement.prototype.submit = realSubmit;
+  gateway.url = '';
 });
 
 const flush = () => act(async () => new Promise<void>((r) => setTimeout(r, 0)));
@@ -143,5 +158,21 @@ describe('/cli/authorize', () => {
     await open(`state=${STATE}&port=53682`);
     expect(document.body.textContent).toContain('isn’t a sign-in request from the cere CLI');
     expect(document.querySelectorAll('button')).toHaveLength(0);
+  });
+
+  it('says to sign in again on this console’s gateway, not the CLI’s default', async () => {
+    gateway.url = 'https://agent-gateway.compute.test.ddcdragon.com';
+    await open(`state=${STATE}&port=53682`);
+    expect(document.body.textContent).toContain(`Run cere login --api-url ${gateway.url} again`);
+    act(() => root.unmount());
+    root = createRoot(host);
+    await open(`key=${KEY}&state=${STATE}&port=53682`);
+    await act(async () => button('Approve').click());
+    await act(async () => {
+      document.dispatchEvent(
+        Object.assign(new Event('securitypolicyviolation'), { effectiveDirective: 'form-action' }),
+      );
+    });
+    expect(document.body.textContent).toContain(`run cere login --no-browser --api-url ${gateway.url}`);
   });
 });

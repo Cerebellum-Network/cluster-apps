@@ -4,6 +4,7 @@ import { observer } from 'mobx-react-lite';
 
 import { ExperimentalPill, PageHeader, Section } from '~/components';
 import { useAccount } from '~/hooks';
+import { cliLogin } from '~/compute/cliLogin';
 import { computeConfig } from '~/compute/computeConfig';
 import { errorMessage } from '~/compute/client';
 import { NO_WALLET_HERE, useCanSign } from '~/compute/walletSigning';
@@ -229,11 +230,11 @@ const AccessTokens = () => {
 
       <Stack spacing="16px" maxWidth={860}>
         <Section title="On your own computer">
-          <CodeBlock code="cere login" />
+          <CodeBlock code={cliLogin()} />
           <Typography sx={{ ...text.secondary, marginTop: '8px' }}>
             Opens this console in your browser and asks you to approve the CLI for a bucket. Your wallet signs a grant
             bound to a key the CLI made, so what reaches the CLI works only with that key. On a machine without a
-            browser, <Mono>cere login --no-browser</Mono> prints the link to open elsewhere and asks for the code the
+            browser, <Mono>{cliLogin('--no-browser')}</Mono> prints the link to open elsewhere and asks for the code the
             page shows.
           </Typography>
         </Section>

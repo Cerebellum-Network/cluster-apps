@@ -6,6 +6,7 @@
  * the model key stored once in the bucket (`cere secret set ddc-inference
  * --from-login`, reference/cli.md), so the developer pastes no key.
  */
+import { cliLogin } from '~/compute/cliLogin';
 import type { Sandbox } from '~/compute/types';
 
 export type GuideId = 'inference' | 'agent';
@@ -44,7 +45,7 @@ export const AGENT_MODEL = 'glm-5.3';
 /** The bucket secret the CLI stores the login as (`--from-login`). */
 export const MODEL_SECRET = 'ddc-inference';
 
-export const CLI_INSTALL = 'pip install cere\ncere login';
+export const CLI_INSTALL = `pip install cere\n${cliLogin()}`;
 export const CLI_SECRET = `cere secret set ${MODEL_SECRET} --from-login`;
 
 /** The gateway's host, from its URL; the URL itself when it does not parse. */
