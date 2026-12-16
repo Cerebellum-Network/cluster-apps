@@ -43,6 +43,8 @@ export interface ConnectView {
   checksPassed: boolean;
   /** Fees, registration, deposit, joining. */
   earn: Row[];
+  /** The cluster has not kept this machine a place yet: ask for it. Without one no deposit comes. */
+  needsPlace: boolean;
   /** The registration can be sent now. */
   confirm: 'register' | null;
 }
@@ -53,6 +55,8 @@ export interface PageState {
   spendable: bigint | null;
   /** The registration was signed at sign-in, so the wallet is not asked again. */
   presigned?: boolean;
+  /** The registration was sent; the backend has not read it from the chain yet. */
+  sent?: boolean;
   /** The page is running the checks now. */
   checking: boolean;
   /** The wallet is asked to confirm, or the transaction is on its way. */
@@ -243,14 +247,16 @@ export function connectView(inv: ProviderInvite | null, page: PageState): Connec
   const register: Row = {
     key: 'register',
     title: 'Register on the blockchain',
-    detail: page.presigned
-      ? `We register ${name} as yours. You confirmed it when you signed in.`
-      : `Your wallet asks you to confirm once: ${name} is registered as yours.`,
+    detail: page.sent
+      ? `Waiting for the blockchain to confirm that ${name} is yours.`
+      : page.presigned
+        ? `We register ${name} as yours. You confirmed it when you signed in.`
+        : `Your wallet asks you to confirm once: ${name} is registered as yours.`,
     state: 'wait',
   };
   if (registered) Object.assign(register, { detail: `${cap(name)} is registered as yours.`, state: 'ok' });
   else if (page.signing) register.state = 'run';
-  else if (feesReady && phase === 'earn') register.state = 'act';
+  else if (feesReady && phase === 'earn' && inv?.allowlist) register.state = 'act';
 
   const deposit: Row = {
     key: 'deposit',
@@ -279,6 +285,7 @@ export function connectView(inv: ProviderInvite | null, page: PageState): Connec
     setup: setupRows(inv, page),
     checksPassed,
     earn: [fees, register, deposit, join],
+    needsPlace: phase === 'earn' && checksPassed && !inv?.allowlist && !STAKED.includes(stage),
     confirm: register.state === 'act' ? 'register' : null,
   };
 }
@@ -342,6 +349,8 @@ export function endedText(inv: ProviderInvite): { title: string; body: string } 
 export const installCommand = (template: string, code: string, backend: string, cluster: string) =>
   template.split('{code}').join(code).split('{backend}').join(backend).split('{cluster}').join(cluster);
 
+/** How long the page waits before it asks for a place again, after the backend refused or was not reached. */
+export const ASK_AGAIN_MS = 10_000;
 /** How often the page checks a machine again after a failed run: the backend's MACHINE_CHECK_EVERY default. */
 export const RECHECK_EVERY_MS = 20_000;
 /** How long after its first report a machine's node may still be starting: it connects to the blockchain first. */
