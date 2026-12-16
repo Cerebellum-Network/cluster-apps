@@ -80,19 +80,20 @@ const credit = (cents: number): string => (cents % 100 === 0 ? `$${cents / 100}`
 /**
  * The strip that asks an account with no card yet to add one, for the card
  * trial (Home and Inference): saving a card is Stripe in setup mode, so it
- * charges nothing. With a sign-up credit too, the card brings the account to
- * the full trial (it also makes up a sign-up credit the account missed), so
- * the strip states that total. Null when the cluster gives no card trial or
- * the account has a card: never an amount the cluster does not give.
+ * charges nothing. The card brings the account up to the full trial (making
+ * up a sign-up credit it missed), so the strip offers the full trial less the
+ * trial credits already received (`received`, USD, as `trialCreditsReceived`)
+ * — the same figure as the header's credits summary. Null when the cluster
+ * gives no card trial, the account has a card, or nothing is left to unlock.
  */
-export function cardCreditStrip(trials: Trials | null, hasCard: boolean): string | null {
+export function cardCreditStrip(trials: Trials | null, hasCard: boolean, received: number): string | null {
   if (!trials || hasCard || trials.card_cents <= 0) return null;
+  const receivedCents = Math.round(received * 100);
+  const offer = (trials.full_cents ?? trials.signup_cents + trials.card_cents) - receivedCents;
+  if (offer <= 0) return null;
   const tail = 'Nothing is charged until they are used.';
-  if (trials.signup_cents > 0) {
-    const full = trials.full_cents ?? trials.signup_cents + trials.card_cents;
-    return `Add a card to bring your credits to ${credit(full)}. ${tail}`;
-  }
-  return `Add a card to get ${credit(trials.card_cents)} in credits. ${tail}`;
+  if (receivedCents > 0) return `Add a card to unlock ${credit(offer)} more in credits. ${tail}`;
+  return `Add a card to get ${credit(offer)} in credits. ${tail}`;
 }
 
 /**
@@ -414,4 +415,25 @@ export function accountPlan(
   return (
     plans?.find((p) => p.id === account.plan) ?? (account.plan_terms?.id === account.plan ? account.plan_terms : null)
   );
+}
+
+/** The trial credits the account received (succeeded `credit`s with a `trial_*` reason), as USD. */
+export function trialCreditsReceived(payments: PaymentLike[] | null | undefined): number {
+  return (payments ?? [])
+    .filter((p) => p.kind === 'credit' && p.status === 'succeeded' && (p.reason ?? '').startsWith('trial_'))
+    .reduce((sum, p) => sum + p.amount_cents / 100, 0);
+}
+
+/**
+ * The header's credits summary: what the trial gave, and what a card still
+ * unlocks (null with a card, or when the cluster gives no card trial).
+ */
+export function creditsSummary(
+  trials: Trials | null,
+  hasCard: boolean,
+  received: number,
+): { received: number; unlock: number | null; full: number | null } {
+  const full = trials ? (trials.full_cents ?? trials.signup_cents + trials.card_cents) / 100 : null;
+  const unlock = !trials || hasCard || trials.card_cents <= 0 ? null : Math.max(0, (full ?? 0) - received);
+  return { received, unlock: unlock && unlock > 0 ? unlock : null, full: full && full > 0 ? full : null };
 }

@@ -1,5 +1,5 @@
-import { Box, Typography, Stack, Button, IconButton, Alert } from '@cluster-apps/ui';
-import { Dialog, DialogTitle, DialogContent } from '@mui/material';
+import { Box, Typography, Stack, Button, IconButton, Alert, LoadingButton } from '@cluster-apps/ui';
+import { Dialog, DialogTitle, DialogContent, Link, Popover } from '@mui/material';
 import { Close } from '@mui/icons-material';
 import { observer } from 'mobx-react-lite';
 import { useState, useEffect, useMemo, useRef } from 'react';
@@ -7,7 +7,7 @@ import { useSearchParams } from 'react-router-dom';
 
 import { useAccount } from '~/hooks';
 import { PageHeader, Section } from '~/components';
-import { text } from '~/theme/tokens';
+import { color, text } from '~/theme/tokens';
 import {
   useStatements,
   useProfile,
@@ -20,6 +20,7 @@ import {
 import { money, num, usdExact, brandName, runway } from '~/billing/format';
 import { balanceUsd, normalizeAccount, newIdempotencyKey, toCents } from '~/billing/api';
 import { cereOf } from '~/billing/model';
+import { onItsWay, pendingCents } from '~/billing/accountBar';
 import {
   cardReturnStatus,
   readCardBefore,
@@ -39,12 +40,12 @@ import {
 } from '~/billing/checkout';
 import { accountPlan, planNamer, planState } from '~/billing/plans';
 import { isBillingConfigured } from '~/billing/billingConfig';
+import { useAddCard } from '~/billing/useAddCard';
 import { ComputeProvider } from '~/compute/ComputeProvider';
 import { BillingPayments } from './BillingPayments';
 import { BillingMonths } from './BillingMonths';
 import { BillingTransactions } from './BillingTransactions';
-import { ReplaceCardDialog } from './ReplaceCardDialog';
-import { sandboxLimit } from '~/billing/welcome';
+import { planRows, planSummary } from '~/billing/welcome';
 import { ChangePlanDialog } from './ChangePlanDialog';
 
 /**
@@ -69,6 +70,8 @@ const Billing = () => {
   const registration = useEnsureRegistered(profile);
   const [addOpen, setAddOpen] = useState(false);
   const [planOpen, setPlanOpen] = useState(false);
+  // "What's included": the current plan's rows in a popover, so the card stays one glance.
+  const [includedAt, setIncludedAt] = useState<HTMLElement | null>(null);
   // `?plan=<id>` (the sign-in page's Choose): Change plan opens on that plan's confirm step.
   const [initialPlan, setInitialPlan] = useState<string | null>(null);
   const [planNote, setPlanNote] = useState<string | null>(null);
@@ -183,19 +186,36 @@ const Billing = () => {
   // Back from Replace card: the card on file before Stripe (see checkout.ts), until dismissed.
   const [cardReturn, setCardReturn] = useState<{ before: string | null } | null>(null);
   const [pollDone, setPollDone] = useState(false);
-  const [cardOpen, setCardOpen] = useState(false);
-  // Home's credit strip deep-links to `/billing?card=1`: Add card opens directly
-  // (Stripe in setup mode, nothing charged), and the card brings the trial credit.
-  useEffect(() => {
-    if (searchParams.get('card') === '1') setCardOpen(true);
-  }, [searchParams]);
-  const closeCard = () => {
-    setCardOpen(false);
-    if (searchParams.has('card')) {
-      searchParams.delete('card');
-      setSearchParams(searchParams, { replace: true });
-    }
+  // Add card / Replace card go straight to Stripe's card page (setup mode,
+  // nothing charged); `cardFrom` names the button that spins meanwhile.
+  const addCard = useAddCard();
+  const [cardFrom, setCardFrom] = useState<'plan' | 'method' | null>(null);
+  const startCard = (from: 'plan' | 'method') => {
+    setCardFrom(from);
+    return addCard.start(profile.data?.card ?? null);
   };
+  // `/billing?card=1` (a deep link to Add a card) leaves for Stripe as soon as
+  // the account has loaded: once, even when StrictMode runs the effect twice.
+  // On failure the param goes, so a reload doesn't try again.
+  const wantsCard = searchParams.get('card') === '1';
+  const accountLoaded = addCard.ready && !!profile.data;
+  const cardLinkStarted = useRef(false);
+  useEffect(() => {
+    if (!wantsCard || !accountLoaded || cardLinkStarted.current) return;
+    cardLinkStarted.current = true;
+    void startCard('method').then((ok) => {
+      if (ok) return;
+      cardLinkStarted.current = false;
+      setSearchParams(
+        (p) => {
+          p.delete('card');
+          return p;
+        },
+        { replace: true },
+      );
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wantsCard, accountLoaded]);
   useEffect(() => {
     const q = new URLSearchParams(window.location.search);
     const result = q.get('checkout');
@@ -276,6 +296,8 @@ const Billing = () => {
   // A registered account whose balance the service couldn't read from the chain: say so, never $0.
   const balanceError = profile.data && bal == null ? 'The balance is unavailable right now.' : null;
   const direct = cereOf(profile.data?.balance?.direct_planck);
+  // A credit or top-up whose deposit is under way (the app shell reads it again until it lands).
+  const landing = pendingCents(payments.data);
   // How long the balance lasts at this month's use, as the open month's statement estimates it.
   const runwayDays = statements.data?.find((s) => s.status === 'open')?.estimate?.runway_days;
   const runwayText =
@@ -286,7 +308,8 @@ const Billing = () => {
   const card = profile.data?.card ?? null;
   const plan = planState(profile.data ?? null, plans.data, card, new Date());
   const mine = accountPlan(profile.data, plans.data);
-  const sandboxes = mine ? sandboxLimit(mine.limits) : null;
+  const summary = mine ? planSummary(mine) : null;
+  const included = mine ? planRows(mine, plans.trials, !!card) : [];
   // The new card shows only once the PSP webhook lands: "saving" until the profile has it.
   const cardStatus = cardReturn && cardReturnStatus(cardReturn.before, profile.data ? card : undefined, pollDone);
   const auto = card ? (profile.data?.auto_topup ?? null) : null;
@@ -318,6 +341,11 @@ const Billing = () => {
       )}
 
       {registration.refused && <Alert severity="warning">{registration.refused}</Alert>}
+      {addCard.error && (
+        <Alert severity="error" onClose={addCard.clearError}>
+          {addCard.error}
+        </Alert>
+      )}
       {cardStatus === 'saving' && <Alert severity="info">Card saved, updating…</Alert>}
       {cardStatus === 'updated' && (
         <Alert severity="success" onClose={() => setCardReturn(null)}>
@@ -372,8 +400,10 @@ const Billing = () => {
       >
         <Section title="Balance" fill>
           <Typography sx={{ ...text.amount, fontVariantNumeric: 'tabular-nums' }}>{usdExact(bal)}</Typography>
-          {topUp?.phase === 'adding' && (
+          {topUp?.phase === 'adding' ? (
             <Typography sx={{ ...text.secondary, marginTop: '4px' }}>{topUpAdding(topUp.cents)}</Typography>
+          ) : (
+            landing > 0 && <Typography sx={{ ...text.secondary, marginTop: '4px' }}>{onItsWay(landing)}</Typography>
           )}
           {direct > 0 && (
             <Typography
@@ -389,17 +419,58 @@ const Billing = () => {
           </Stack>
         </Section>
         <Section title="Plan" fill>
-          <Typography sx={text.value}>{plan ? plan.name : profile.loading ? 'Loading…' : '—'}</Typography>
-          {plan?.fee && <Typography sx={{ ...text.secondary, marginTop: '4px' }}>{plan.fee}</Typography>}
-          {sandboxes && (
-            <Typography sx={{ ...text.secondary, marginTop: '4px' }}>{`Sandboxes: ${sandboxes}`}</Typography>
-          )}
+          {/* What the plan is and costs, then what it gives in one line; the
+              full list on demand, so the card reads at a glance. */}
+          <Typography sx={text.value}>
+            {plan ? plan.name : profile.loading ? 'Loading…' : '—'}
+            {plan?.fee && (
+              <Box component="span" sx={{ fontWeight: 400, color: color.textSecondary }}>{` · ${plan.fee}`}</Box>
+            )}
+          </Typography>
+          {summary && <Typography sx={{ ...text.secondary, marginTop: '4px' }}>{summary}</Typography>}
           {plan?.detail && (
             <Typography
               sx={{ ...text.secondary, marginTop: '4px', color: plan.tone === 'warning' ? 'warning.main' : undefined }}
             >
               {plan.detail}
             </Typography>
+          )}
+          {included.length > 0 && (
+            <Box sx={{ marginTop: '6px' }}>
+              <Link
+                component="button"
+                onClick={(e) => setIncludedAt(e.currentTarget)}
+                aria-haspopup="dialog"
+                aria-expanded={!!includedAt}
+                sx={{ ...text.secondary, color: color.primary, verticalAlign: 'baseline' }}
+              >
+                What’s included
+              </Link>
+              <Popover
+                open={!!includedAt}
+                anchorEl={includedAt}
+                onClose={() => setIncludedAt(null)}
+                anchorOrigin={{ vertical: 'bottom', horizontal: 'left' }}
+                transformOrigin={{ vertical: 'top', horizontal: 'left' }}
+                slotProps={{
+                  paper: { sx: { width: 320, padding: '6px 16px', marginTop: '6px', borderRadius: '12px' } },
+                }}
+              >
+                {included.map((r, i) => (
+                  <Stack
+                    key={r.label}
+                    direction="row"
+                    justifyContent="space-between"
+                    alignItems="baseline"
+                    spacing={2}
+                    sx={{ padding: '8px 0', borderTop: i ? `1px solid ${color.border}` : 'none' }}
+                  >
+                    <Typography sx={text.secondary}>{r.label}</Typography>
+                    <Typography sx={{ ...text.body, fontWeight: 600, textAlign: 'right' }}>{r.value}</Typography>
+                  </Stack>
+                ))}
+              </Popover>
+            </Box>
           )}
           <Stack direction="row" spacing={1.5} sx={{ marginTop: 'auto', paddingTop: '16px' }}>
             <Button
@@ -413,15 +484,16 @@ const Billing = () => {
             </Button>
             {/* The fee failed: replacing the card is what the developer can do. */}
             {plan?.replaceCard && (
-              <Button
+              <LoadingButton
                 variant="outlined"
                 color="warning"
                 size="small"
-                disabled={!pubkey}
-                onClick={() => setCardOpen(true)}
+                disabled={!pubkey || addCard.starting}
+                loading={addCard.starting && cardFrom === 'plan'}
+                onClick={() => void startCard('plan')}
               >
                 Replace card
-              </Button>
+              </LoadingButton>
             )}
           </Stack>
         </Section>
@@ -440,15 +512,19 @@ const Billing = () => {
           )}
           {!profile.loading && (
             <Box sx={{ marginTop: 'auto', paddingTop: '16px' }}>
-              <Button
+              <LoadingButton
                 variant="outlined"
                 color="secondary"
                 size="small"
-                disabled={!pubkey}
-                onClick={() => setCardOpen(true)}
+                disabled={!pubkey || addCard.starting}
+                loading={addCard.starting && cardFrom === 'method'}
+                onClick={() => void startCard('method')}
               >
                 {card ? 'Replace card' : 'Add card'}
-              </Button>
+              </LoadingButton>
+              {!card && (
+                <Typography sx={{ ...text.caption, marginTop: '6px' }}>Nothing is charged until you use it.</Typography>
+              )}
             </Box>
           )}
         </Section>
@@ -504,8 +580,6 @@ const Billing = () => {
           }}
         />
       )}
-
-      {pubkey && <ReplaceCardDialog open={cardOpen} account={pubkey} card={card} onClose={closeCard} />}
 
       {/* The months: Used (live, from the gateways), Charged and Top-ups (statements). */}
       <ComputeProvider>

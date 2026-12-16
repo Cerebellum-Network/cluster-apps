@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 
 import {
   accountPlan,
+  creditsSummary,
+  trialCreditsReceived,
   deliveryAllowance,
   nextPeriod,
   planChangeError,
@@ -296,21 +298,48 @@ describe('storage and delivery allowances (boards 7 and 8)', () => {
 
 describe('cardCreditStrip', () => {
   it('offers the card trial to an account with no card', () => {
-    expect(cardCreditStrip({ signup_cents: 0, card_cents: 1000, full_cents: 1000 }, false)).toBe(
+    expect(cardCreditStrip({ signup_cents: 0, card_cents: 1000, full_cents: 1000 }, false, 0)).toBe(
       'Add a card to get $10 in credits. Nothing is charged until they are used.',
     );
   });
-  it('states the full trial when a sign-up credit comes first', () => {
-    expect(cardCreditStrip({ signup_cents: 100, card_cents: 900, full_cents: 1000 }, false)).toBe(
-      'Add a card to bring your credits to $10. Nothing is charged until they are used.',
+  it('states what the card unlocks once the sign-up credit was received', () => {
+    expect(cardCreditStrip({ signup_cents: 100, card_cents: 900, full_cents: 1000 }, false, 1)).toBe(
+      'Add a card to unlock $9 more in credits. Nothing is charged until they are used.',
     );
-    expect(cardCreditStrip({ signup_cents: 100, card_cents: 950 }, false)).toBe(
-      'Add a card to bring your credits to $10.50. Nothing is charged until they are used.',
+    expect(cardCreditStrip({ signup_cents: 100, card_cents: 950 }, false, 1)).toBe(
+      'Add a card to unlock $9.50 more in credits. Nothing is charged until they are used.',
     );
   });
-  it('is null with a card, with no card trial, or before the plans load', () => {
-    expect(cardCreditStrip({ signup_cents: 0, card_cents: 1000 }, true)).toBeNull();
-    expect(cardCreditStrip({ signup_cents: 100, card_cents: 0 }, false)).toBeNull();
-    expect(cardCreditStrip(null, false)).toBeNull();
+  it('offers the missed sign-up credit too when none was received', () => {
+    expect(cardCreditStrip({ signup_cents: 100, card_cents: 900 }, false, 0)).toBe(
+      'Add a card to get $10 in credits. Nothing is charged until they are used.',
+    );
+  });
+  it('is null with a card, with no card trial, before the plans load, or with nothing left', () => {
+    expect(cardCreditStrip({ signup_cents: 0, card_cents: 1000 }, true, 0)).toBeNull();
+    expect(cardCreditStrip({ signup_cents: 100, card_cents: 0 }, false, 0)).toBeNull();
+    expect(cardCreditStrip(null, false, 0)).toBeNull();
+    expect(cardCreditStrip({ signup_cents: 100, card_cents: 900 }, false, 10)).toBeNull();
+  });
+});
+
+describe('credits summary', () => {
+  const pay = (reason: string, amount_cents: number, status = 'succeeded') =>
+    ({ kind: 'credit', reason, amount_cents, status, created_at: '2026-12-01T00:00:00Z' }) as never;
+  it('sums the trial credits only', () => {
+    expect(
+      trialCreditsReceived([pay('trial_signup', 100), pay('included', 5000), pay('trial_card', 900, 'failed')]),
+    ).toBe(1);
+  });
+  it('says what a card unlocks until there is one', () => {
+    const trials = { signup_cents: 100, card_cents: 900, full_cents: 1000 };
+    expect(creditsSummary(trials, false, 1)).toEqual({ received: 1, unlock: 9, full: 10 });
+    expect(creditsSummary(trials, true, 10)).toEqual({ received: 10, unlock: null, full: 10 });
+    expect(creditsSummary({ signup_cents: 0, card_cents: 1000 }, false, 0)).toEqual({
+      received: 0,
+      unlock: 10,
+      full: 10,
+    });
+    expect(creditsSummary(null, false, 0)).toEqual({ received: 0, unlock: null, full: null });
   });
 });

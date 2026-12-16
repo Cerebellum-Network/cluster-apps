@@ -10,7 +10,7 @@ import { useAccountStore } from '~/hooks';
 import { DISCORD_LINK, DEVELOPER_DOCS_LINK } from '~/constants.ts';
 import { docsConfig } from '~/docs/docsConfig';
 import { useSession } from '~/wallet/session';
-import { useEnsureRegistered, useProfile } from '~/billing/useBilling';
+import { useEnsureRegistered, useFundingWatch, useProfile } from '~/billing/useBilling';
 import { homeGate, type LoginState } from '../authGate';
 
 export type HomeProps = {
@@ -29,9 +29,12 @@ const Loading = styled(LoadingAnimation)({
  * Registers the signed-in account with payment-service on whatever page the
  * developer lands, not only on Billing: registration is what gives the
  * sign-up credit, so the first model call or sandbox can be paid from it.
+ * Then, while that credit (or any top-up) is on its way to the balance, every
+ * page's balance and payments are read again until it lands.
  */
 const EnsureRegistered = () => {
   useEnsureRegistered(useProfile());
+  useFundingWatch();
   return null;
 };
 

@@ -208,7 +208,7 @@ describe('snippets', () => {
     const s = code('speech', { apiKey: KEY, speechModel: 'parakeet' });
     expect(speechHttpUrl().endsWith('/api/v1/inference')).toBe(true);
     expect(s).toContain(`curl "${speechHttpUrl()}"`);
-    expect(s).toContain(`Authorization: Bearer ${KEY}`);
+    expect(s).toContain('Authorization: Bearer $DDC_API_KEY');
     expect(s).toContain('"model": {"alias": "parakeet"}');
     expect(s).toContain('"input": {"audio"');
     expect(s).not.toContain('-F ');
@@ -221,9 +221,17 @@ describe('snippets', () => {
       expect(s, t.id).not.toContain(KEY_PLACEHOLDER);
       if (t.id !== 'speech') expect(s, t.id).toContain('glm-5.3');
     }
-    expect(code('curl', { apiKey: KEY })).toContain(`Authorization: Bearer ${KEY}`);
-    expect(code('python', { apiKey: KEY })).toContain(`api_key="${KEY}"`);
-    expect(code('javascript', { apiKey: KEY })).toContain(`apiKey: '${KEY}'`);
+    expect(code('curl', { apiKey: KEY })).toContain('Authorization: Bearer $DDC_API_KEY');
+    expect(code('python', { apiKey: KEY })).toContain('api_key=os.environ["DDC_API_KEY"]');
+    expect(code('javascript', { apiKey: KEY })).toContain('apiKey: process.env.DDC_API_KEY');
+  });
+
+  it('keeps the key out of the code: it is set once in the shell', () => {
+    for (const t of ['curl', 'python', 'javascript', 'anthropic', 'speech'] as SnippetTabId[]) {
+      const [shell, run] = snippetsFor(t, { apiKey: KEY, model: 'glm-5.3' });
+      expect(shell.code, t).toBe(`export DDC_API_KEY="${KEY}"`);
+      expect(run.code, t).not.toContain(KEY);
+    }
   });
 
   it('uses the <YOUR_API_KEY> placeholder in every tab when there is no key', () => {
