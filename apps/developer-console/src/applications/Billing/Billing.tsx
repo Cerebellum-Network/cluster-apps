@@ -19,6 +19,7 @@ import {
 } from '~/billing/useBilling';
 import { money, num, usdExact, brandName, runway } from '~/billing/format';
 import { balanceUsd, normalizeAccount, newIdempotencyKey, toCents } from '~/billing/api';
+import { dropHeldTopUp, readHeldTopUp } from '~/billing/topUpKey';
 import { cereOf } from '~/billing/model';
 import { onItsWay, pendingCents } from '~/billing/accountBar';
 import {
@@ -58,6 +59,7 @@ import { ChangePlanDialog } from './ChangePlanDialog';
  */
 const Billing = () => {
   const account = useAccount();
+  const pubkey = account.account ? normalizeAccount(account.account) : null;
   const statements = useStatements();
   // One read of the account: balance, card, auto top-up and top-up limits.
   const profile = useProfile();
@@ -160,17 +162,22 @@ const Billing = () => {
   // and reopening Add funds cannot mint a new key for the same charge and
   // double-charge. Tied to the body — editing the amount or switching to a new
   // card starts a fresh key, since payment-service refuses another body under a
-  // key — and cleared by the dialog only on a definite outcome.
+  // key — and cleared by the dialog only on a definite outcome. A saved-card
+  // charge left without an answer before a reload is taken up from storage.
   const idemRef = useRef<{ cents: number; newCard: boolean; key: string } | null>(null);
-  const idemKeyFor = (amt: number, newCard: boolean): string => {
+  const idemKeyFor = (amt: number, newCard: boolean): { key: string; repeat: boolean } => {
     const cents = toCents(amt);
-    if (!idemRef.current || idemRef.current.cents !== cents || idemRef.current.newCard !== newCard) {
-      idemRef.current = { cents, newCard, key: newIdempotencyKey() };
+    if (!idemRef.current && pubkey) {
+      const held = readHeldTopUp(pubkey);
+      if (held) idemRef.current = { cents: held.cents, newCard: false, key: held.key };
     }
-    return idemRef.current.key;
+    const repeat = idemRef.current?.cents === cents && idemRef.current.newCard === newCard;
+    if (!idemRef.current || !repeat) idemRef.current = { cents, newCard, key: newIdempotencyKey() };
+    return { key: idemRef.current.key, repeat };
   };
   const clearIdem = () => {
     idemRef.current = null;
+    if (pubkey) dropHeldTopUp(pubkey);
   };
 
   // Back from Stripe Checkout the page lands on `/billing?checkout=success` with
@@ -316,7 +323,6 @@ const Billing = () => {
     );
   }
 
-  const pubkey = account.account ? normalizeAccount(account.account) : null;
   const bal = profile.data ? balanceUsd(profile.data) : null;
   // A registered account whose balance the service couldn't read from the chain: say so, never $0.
   const balanceError = profile.data && bal == null ? 'The balance is unavailable right now.' : null;
