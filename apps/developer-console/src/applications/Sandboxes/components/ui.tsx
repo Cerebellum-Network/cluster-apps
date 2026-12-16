@@ -4,7 +4,7 @@ import { keyframes } from '@mui/material';
 import { NavLink } from 'react-router-dom';
 
 import { exitReasonInfo, type ExitContext } from '~/compute/exitReasons';
-import { endedBadly, type EgressDecision, type Sandbox, type SandboxStatus } from '~/compute/types';
+import { shownStatus, type EgressDecision, type Sandbox, type SandboxStatus } from '~/compute/types';
 import { color, mono, text } from '~/theme/tokens';
 
 /** Sandbox-specific colours, on top of the console tokens. */
@@ -74,8 +74,7 @@ export const ExitReason = ({ reason, sb }: { reason: string; sb?: ExitContext })
 
 /**
  * Dot + word, for tables and headers, and the exit reason in plain words when `withReason`. A sandbox that ended
- * badly (out of memory, memory reclaimed, lost, a non-zero exit) reads Failed, as the list's Failed filter counts it,
- * whatever status the API gives it.
+ * badly (`endedBadly`) reads Failed, as Home and the list's Failed filter count it, whatever status the API gives it.
  */
 export const SandboxStatusLabel = ({
   sb,
@@ -84,7 +83,7 @@ export const SandboxStatusLabel = ({
   sb: Pick<Sandbox, 'status' | 'exit_reason' | 'exit_kind' | 'exit_code'> & ExitContext;
   withReason?: boolean;
 }) => {
-  const status: SandboxStatus = endedBadly(sb) ? 'failed' : sb.status;
+  const status = shownStatus(sb);
   return (
     <Stack direction="row" alignItems="center" gap="8px" component="span">
       <StatusDot status={status} />

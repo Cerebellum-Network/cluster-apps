@@ -7,7 +7,7 @@
 import { usd } from '~/billing/format';
 import type { Part } from '~/billing/useMonthUsage';
 import { METRICS_KEPT_MS, type UnitPrices } from '~/billing/usage';
-import { isLive, type ExitKind, type Sandbox } from '~/compute/types';
+import { endedBadly, isLive, type Sandbox } from '~/compute/types';
 import type { Series } from '~/inference/metricsApi';
 import { stepsByModel, usageRows, usageTiles, type UsageWindow } from '~/inference/usageMath';
 import type { UsageData, UsageState } from '~/inference/usageReads';
@@ -228,16 +228,6 @@ export function coveredFrom(timesMs: number[], truncated: boolean): number | nul
 
 // ── The three charts ────────────────────────────────────────────────────────
 
-/** Endings a developer can act on; a terminate or a clean exit needs nothing. */
-export const ACTIONABLE: ExitKind[] = [
-  'oom',
-  'memory_reclaimed',
-  'timeout',
-  'disk_limit',
-  'insufficient_balance',
-  'failed',
-];
-
 /** The most refused egress requests read for Needs attention (newest first). */
 export const EGRESS_MAX = 400;
 
@@ -457,9 +447,7 @@ export function activityCharts(input: {
   // ── Sandboxes
   let sandboxChart: ActivityChart;
   if (sb) {
-    const ended = sb.items
-      .filter((s) => s.exit_kind && ACTIONABLE.includes(s.exit_kind) && s.ended_at)
-      .map((s) => Date.parse(s.ended_at!));
+    const ended = sb.items.filter((s) => endedBadly(s) && s.ended_at).map((s) => Date.parse(s.ended_at!));
     const line = (key: string, label: string, color: string, times: number[], upIs: Polarity): ActivityLine => {
       const c = countInRange(times, range, nowMs, covered);
       return {

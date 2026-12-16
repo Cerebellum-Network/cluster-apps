@@ -7,7 +7,7 @@ import { cliLogin } from '~/compute/cliLogin';
 import { useCompute } from '~/compute/ComputeProvider';
 import { useNow, useSandboxes } from '~/compute/hooks';
 import { fmtAgo, fmtCpu, fmtMib, shortImage } from '~/compute/format';
-import { isLive } from '~/compute/types';
+import { isLive, shownStatus } from '~/compute/types';
 import { color, text } from '~/theme/tokens';
 import { CodeBlock } from '../components/bits';
 import ComputeGate from '../components/ComputeGate';
@@ -91,7 +91,7 @@ const RightNow = () => {
               '&:hover .sb-id': { color: color.primary },
             }}
           >
-            <StatusDot status={s.status} />
+            <StatusDot status={shownStatus(s)} />
             <Box minWidth={0} flex={1}>
               <Typography
                 className="sb-id"
