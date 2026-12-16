@@ -1,16 +1,16 @@
 /**
  * The Billing page's live "Used": each month's inference (GPU units, with
  * tokens as the label) read from the inference gateway's meters, and its
- * sandboxes (CPU and RAM as billed) from the compute gateway's usage records,
+ * sandboxes (CPU and RAM as billed) from the compute gateway's usage summary,
  * both priced at the cluster's unit prices from payment-service's /v1/prices,
- * as the chain charges. The meters and records are read with the console's
+ * as the chain charges. The meters and summary are read with the console's
  * COMPUTE token for the wallet's first bucket (the one Inference and Sandboxes
  * bill to), shared with those pages. The arithmetic is in usage.ts.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { useCompute } from '~/compute/ComputeProvider';
-import { useUsageRecords } from '~/compute/hooks';
+import { useUsageTotals } from '~/compute/hooks';
 import { GatewayError, nameOf, queryMetrics } from '~/inference/metricsApi';
 import type { ModelCard } from '~/inference/model';
 import { byLabel, secondsWindow } from '~/inference/usageMath';
@@ -19,12 +19,10 @@ import { useUsageKey } from '~/inference/useUsage';
 import type { Prices } from './api';
 import type { Loadable } from './useBilling';
 import {
-  monthOf,
   monthRead,
-  monthSpan,
   priceInference,
   priceSandboxes,
-  sandboxTotals,
+  recordsWindow,
   unitPrices,
   type InferenceMeters,
   type InferenceUsage,
@@ -35,10 +33,6 @@ import {
 
 /** How often the open month is read again. */
 export const LIVE_MS = 30_000;
-/** Usage records read for the open month's sandboxes, at most, every LIVE_MS. */
-const RECORDS_LIVE_MAX = 2000;
-/** Usage records read once for the past months' sandboxes, at most. */
-const RECORDS_PAST_MAX = 5000;
 
 export type Part<T> =
   | { kind: 'loading' }
@@ -235,42 +229,32 @@ export function useMonthInference(
 export type PricedSandboxes = SandboxUsage & ReturnType<typeof priceSandboxes>;
 
 /**
- * Sandbox totals per month: the open month's records read every LIVE_MS, the
- * past months' read once (since the oldest month the page shows), so the live
- * read doesn't grow with the history.
+ * A month's sandboxes, as billed: the gateway's own sum over the month's usage
+ * records, so it is whole however long they ran. The open month (`live`) is
+ * read again every LIVE_MS; a past month once (its records don't change).
  */
-export function useSandboxMonths(
-  oldestMonth: string | null,
-  prices: Part<UnitPrices>,
-): (month: string) => Part<PricedSandboxes> {
+export function useMonthSandboxes(month: string, live: boolean, prices: Part<UnitPrices>): Part<PricedSandboxes> {
   const compute = useCompute();
-  const current = monthOf(Date.now());
-  const liveSince = new Date(monthSpan(current).start).toISOString();
-  const pastSince =
-    oldestMonth && oldestMonth < current ? new Date(monthSpan(oldestMonth).start).toISOString() : undefined;
-  const live = useUsageRecords({ since: liveSince }, RECORDS_LIVE_MAX, LIVE_MS);
-  // Read once: a past month's records don't change. With no past month this is one unused read.
-  const past = useUsageRecords({ since: pastSince ?? liveSince }, RECORDS_PAST_MAX, null);
-  const totals = (month: string): Part<SandboxUsage> => {
+  const polled = useUsageTotals(recordsWindow(month), live ? LIVE_MS : null);
+  const usage = (): Part<SandboxUsage> => {
     if (compute.status === 'not-configured')
       return { kind: 'unavailable', message: 'Sandboxes aren’t available on this network yet.' };
     if (compute.status === 'no-bucket')
-      return { kind: 'ready', data: { cpuSeconds: 0, ramGibSeconds: 0, partial: false }, at: Date.now() };
+      return { kind: 'ready', data: { cpuSeconds: 0, ramGibSeconds: 0 }, at: Date.now() };
     if (compute.status === 'buckets-error' || compute.status === 'token-error')
       return {
         kind: 'error',
         message: compute.error?.message ?? 'Couldn’t read your sandboxes.',
         detail: compute.error?.detail,
       };
-    const polled = month >= current ? live : past;
     if (polled.data)
       return {
         kind: 'ready',
-        data: sandboxTotals(polled.data.items, month, polled.data.truncated),
+        data: { cpuSeconds: polled.data.billed_cpu_s, ramGibSeconds: polled.data.billed_ram_gib_s },
         at: polled.at ?? Date.now(),
       };
     if (polled.error) return { kind: 'error', message: sandboxReadNote(polled.error), detail: polled.error };
     return { kind: 'loading' };
   };
-  return (month) => withPrices(totals(month), prices, (t, p) => ({ ...t, ...priceSandboxes(t, p) }));
+  return withPrices(usage(), prices, (t, p) => ({ ...t, ...priceSandboxes(t, p) }));
 }

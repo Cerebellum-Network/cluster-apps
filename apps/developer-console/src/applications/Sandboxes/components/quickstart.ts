@@ -1,16 +1,19 @@
+import { cliLogin } from '~/compute/cliLogin';
+
 /**
  * The canonical quickstart, verbatim: the CLI and Python SDK's own text (ddc-node
  * `docs/compute/sandboxes/README.md`, quickstart section, and `API.md` 3.10), one
  * block per tab. The console shows it exactly as written, so a reader can diff the
- * page against the docs. Change it there first, then here.
+ * page against the docs. Change it there first, then here. Only the sign-in differs:
+ * off the CLI's default network it names this console's gateway (compute/cliLogin.ts).
  */
 export const QUICKSTART_CLI = `pip install cere
-cere login
+${cliLogin()}
 cere sandbox create --image python:3.12-slim --timeout 300
 cere sandbox exec <id> -- python -c "print('hello from a DDC sandbox')"`;
 
 export const QUICKSTART_PYTHON_SETUP = `pip install cere
-cere login`;
+${cliLogin()}`;
 
 export const QUICKSTART_PYTHON = `import cere
 

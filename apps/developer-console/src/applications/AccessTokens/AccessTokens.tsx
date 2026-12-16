@@ -4,7 +4,7 @@ import { observer } from 'mobx-react-lite';
 
 import { ExperimentalPill, PageHeader, Section } from '~/components';
 import { useAccount } from '~/hooks';
-import { computeConfig } from '~/compute/computeConfig';
+import { cliLogin } from '~/compute/cliLogin';
 import { errorMessage } from '~/compute/client';
 import { NO_WALLET_HERE, useCanSign } from '~/compute/walletSigning';
 import { useOwnerBuckets } from '~/inference/useInference';
@@ -193,7 +193,6 @@ const AccessTokens = () => {
   const canSign = useCanSign();
   const owner = useOwnerBuckets();
   const bucketId = owner.buckets[0] ? String(owner.buckets[0].id) : null;
-  const gatewayUrl = computeConfig.gatewayUrl;
   const [ttlDays, setTtlDays] = useState(7);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -229,11 +228,11 @@ const AccessTokens = () => {
 
       <Stack spacing="16px" maxWidth={860}>
         <Section title="On your own computer">
-          <CodeBlock code="cere login" />
+          <CodeBlock code={cliLogin()} />
           <Typography sx={{ ...text.secondary, marginTop: '8px' }}>
             Opens this console in your browser and asks you to approve the CLI for a bucket. Your wallet signs a grant
             bound to a key the CLI made, so what reaches the CLI works only with that key. On a machine without a
-            browser, <Mono>cere login --no-browser</Mono> prints the link to open elsewhere and asks for the code the
+            browser, <Mono>{cliLogin('--no-browser')}</Mono> prints the link to open elsewhere and asks for the code the
             page shows.
           </Typography>
         </Section>
@@ -301,7 +300,7 @@ const AccessTokens = () => {
             </Box>
           )}
           <Box marginTop="16px">
-            <CodeBlock code={`printenv CERE_TOKEN | cere login --token-stdin --api-url ${gatewayUrl}`} />
+            <CodeBlock code={`printenv CERE_TOKEN | ${cliLogin('--token-stdin')}`} />
             <Typography sx={{ ...text.secondary, marginTop: '8px' }}>
               Or leave the CLI unconfigured: the CLI and the Python SDK both read <Mono>CERE_TOKEN</Mono> and{' '}
               <Mono>CERE_API_URL</Mono> from the environment, ahead of the config file.

@@ -10,13 +10,13 @@ import type { UnitPrices } from '~/billing/usage';
 import { usd } from '~/billing/format';
 import { Section } from '~/components';
 import { denials } from '~/compute/egressRules';
-import { EXIT_KIND_LABEL, exitReasonSentence } from '~/compute/exitReasons';
+import { endingLabel, exitReasonSentence } from '~/compute/exitReasons';
 import { fmtAgo, shortId } from '~/compute/format';
 import { useEgressLog, useNow } from '~/compute/hooks';
-import { isLive, type Sandbox } from '~/compute/types';
+import { endedBadly, isLive, type Sandbox } from '~/compute/types';
 import type { UsageData } from '~/inference/usageReads';
 import { color, text } from '~/theme/tokens';
-import { ACTIONABLE, activityCharts, EGRESS_MAX, type ActivityRange, type Source } from './activity';
+import { activityCharts, EGRESS_MAX, type ActivityRange, type Source } from './activity';
 import { Activity } from './ActivityCharts';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -26,8 +26,8 @@ export type AttentionItem = { tone: 'bad' | 'warn'; title: string; detail: strin
 /**
  * What needs the developer, most urgent first: no balance, a balance that runs
  * out within three days (unless the account bar at the top of every page
- * already says it), sandboxes that ended on something they can fix in the
- * last day, and hosts the egress proxy refused in the last day. Pure.
+ * already says it), sandboxes that failed in the last day (`endedBadly`, as
+ * the list counts them), and hosts the egress proxy refused in the last day. Pure.
  */
 export function attentionItems(input: {
   balance: number | null;
@@ -59,8 +59,7 @@ export function attentionItems(input: {
   const ended = input.sandboxes
     .filter(
       (s) =>
-        s.exit_kind &&
-        ACTIONABLE.includes(s.exit_kind) &&
+        endedBadly(s) &&
         s.ended_at &&
         input.now - Date.parse(s.ended_at) < DAY_MS &&
         // Out of balance is said once, above.
@@ -71,7 +70,7 @@ export function attentionItems(input: {
   for (const s of ended)
     out.push({
       tone: 'bad',
-      title: `Sandbox ${shortId(s.id)} stopped: ${EXIT_KIND_LABEL[s.exit_kind!].toLowerCase()}`,
+      title: `Sandbox ${shortId(s.id)} stopped: ${endingLabel(s).toLowerCase()}`,
       detail: exitReasonSentence(s.exit_reason ?? '', s),
       to: `/sandboxes/list/${s.id}`,
       action: 'Open sandbox',
@@ -231,14 +230,10 @@ const RecentSandboxes = ({ items, now }: { items: Sandbox[]; now: number }) => (
           <Typography
             sx={{
               ...text.secondary,
-              color: isLive(s.status)
-                ? color.success
-                : s.exit_kind && ACTIONABLE.includes(s.exit_kind)
-                  ? color.danger
-                  : color.textSecondary,
+              color: isLive(s.status) ? color.success : endedBadly(s) ? color.danger : color.textSecondary,
             }}
           >
-            {isLive(s.status) ? 'Running' : s.exit_kind ? EXIT_KIND_LABEL[s.exit_kind] : s.status}
+            {isLive(s.status) ? 'Running' : endingLabel(s)}
           </Typography>
           <Typography sx={text.caption}>{fmtAgo(s.created_at, now)}</Typography>
         </Box>

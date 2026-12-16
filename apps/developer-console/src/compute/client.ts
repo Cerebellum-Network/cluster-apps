@@ -27,6 +27,7 @@ import type {
   SecretSummary,
   Usage,
   UsageRecord,
+  UsageSummary,
 } from './types';
 
 export class ComputeError extends Error {
@@ -83,6 +84,14 @@ export interface UsageRecordsQuery {
   cursor?: string;
 }
 
+export interface UsageSummaryQuery {
+  /** Records whose `period_end` is in [since, until), RFC 3339. */
+  since?: string;
+  until?: string;
+  /** Sandboxes listed beside the totals, at least 1. */
+  limit?: number;
+}
+
 /** Which secret a secrets call means: the bucket's (no `agent`), or that agent's. */
 export interface SecretScope {
   agent?: string;
@@ -129,6 +138,8 @@ export interface ComputeClient {
   setSandboxSecret(id: string, name: string, value: string, signal?: AbortSignal): Promise<void>;
   egressLog(q?: EgressLogQuery, signal?: AbortSignal): Promise<Page<EgressEntry>>;
   usageRecords(q?: UsageRecordsQuery, signal?: AbortSignal): Promise<Page<UsageRecord>>;
+  /** The bucket's usage records summed by the gateway, however many there are. */
+  usageSummary(q?: UsageSummaryQuery, signal?: AbortSignal): Promise<UsageSummary>;
 }
 
 /** Build `?a=1&b=x&b=y`, skipping empty values. Arrays repeat the key. */
@@ -336,6 +347,8 @@ export function createComputeClient(
       page<EgressEntry>(await json('GET', `/v1/sandboxes/egress/log${queryString({ ...q })}`, { signal })),
     usageRecords: async (q, signal) =>
       page<UsageRecord>(await json('GET', `/v1/sandboxes/usage/records${queryString({ ...q })}`, { signal })),
+    usageSummary: (q, signal) =>
+      json<UsageSummary>('GET', `/v1/sandboxes/usage/summary${queryString({ ...q })}`, { signal }),
   };
 }
 

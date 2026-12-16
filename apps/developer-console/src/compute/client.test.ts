@@ -200,6 +200,21 @@ describe('createComputeClient', () => {
     ]);
   });
 
+  it('reads the summed usage of a window', async () => {
+    const totals = { sandboxes: 1, records: 3000, billed_cpu_s: 45_000, billed_ram_gib_s: 90_000 };
+    const { calls, fetchImpl } = stubFetch(() => json(200, { totals, sandboxes: [], next_cursor: null }));
+    const c = createComputeClient('tok', BASE, fetchImpl);
+    const got = await c.usageSummary({
+      since: '2026-12-01T00:00:00.001Z',
+      until: '2027-01-01T00:00:00.001Z',
+      limit: 1,
+    });
+    expect(got.totals).toEqual(totals);
+    expect(calls[0].url).toBe(
+      `${BASE}/v1/sandboxes/usage/summary?since=2026-12-01T00%3A00%3A00.001Z&until=2027-01-01T00%3A00%3A00.001Z&limit=1`,
+    );
+  });
+
   it('puts a secret without echoing it and lists names only', async () => {
     const { calls, fetchImpl } = stubFetch((c) =>
       c.method === 'PUT'

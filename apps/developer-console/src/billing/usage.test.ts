@@ -1,6 +1,5 @@
 import { describe, it, expect } from 'vitest';
 
-import type { UsageRecord } from '~/compute/types';
 import type { ModelCard } from '~/inference/model';
 import {
   METRICS_KEPT_MS,
@@ -10,7 +9,7 @@ import {
   monthSpan,
   priceInference,
   priceSandboxes,
-  sandboxTotals,
+  recordsWindow,
   unitPrices,
   usageText,
 } from './usage';
@@ -161,31 +160,20 @@ describe('inference, as the chain charges it', () => {
 });
 
 describe('sandboxes', () => {
-  const rec = (period_start: string, billed_cpu_s: number, billed_ram_gib_s: number) =>
-    ({ period_start, billed_cpu_s, billed_ram_gib_s }) as UsageRecord;
-
-  it('sums the records that started in the month, as billed (CPU-seconds, GiB-seconds)', () => {
-    const t = sandboxTotals(
-      [
-        rec('2026-12-01T00:00:00Z', 3600, 7200),
-        rec('2026-12-02T10:00:00Z', 1800, 0),
-        rec('2026-11-30T23:59:59Z', 99_999, 99_999),
-        rec('2027-01-01T00:00:00Z', 99_999, 99_999),
-      ],
-      '2026-12',
-    );
-    expect(t).toEqual({ cpuSeconds: 5400, ramGibSeconds: 7200, partial: false });
+  it('asks for the records whose minute started in the month, by the period_end the gateway filters on', () => {
+    const { since, until } = recordsWindow('2026-12');
+    const picked = (end: string) => Date.parse(end) >= Date.parse(since) && Date.parse(end) < Date.parse(until);
+    expect(picked('2026-12-01T00:00:00Z')).toBe(false); // 23:59 to 00:00 is November's
+    expect(picked('2026-12-01T00:01:00Z')).toBe(true);
+    expect(picked('2027-01-01T00:00:00Z')).toBe(true);
+    expect(picked('2027-01-01T00:01:00Z')).toBe(false);
   });
 
   it('prices billed CPU and RAM at the chain’s unit prices', () => {
-    const p = priceSandboxes({ cpuSeconds: 5400, ramGibSeconds: 7200, partial: false }, unit);
+    const p = priceSandboxes({ cpuSeconds: 5400, ramGibSeconds: 7200 }, unit);
     expect(p.cpu).toBeCloseTo(5400 * 0.000005, 12);
     expect(p.ram).toBeCloseTo(7200 * 0.0000001, 12);
     expect(p.usd).toBeCloseTo(0.027 + 0.00072, 12);
-  });
-
-  it('a cut-short read is a floor', () => {
-    expect(sandboxTotals([], '2026-12', true).partial).toBe(true);
   });
 
   it('shows hours readably', () => {

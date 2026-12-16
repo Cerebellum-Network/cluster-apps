@@ -9,23 +9,23 @@ describe('endedBadly', () => {
     exit_code,
   });
 
-  it('counts a failed start, an OOM kill, reclaimed memory, a lost sandbox and a non-zero exit as failures', () => {
-    expect(endedBadly(ended('failed', null, 'failed'))).toBe(true);
-    expect(endedBadly(ended('oom', 137))).toBe(true);
-    expect(endedBadly(ended('memory_reclaimed', 137))).toBe(true);
-    expect(endedBadly(ended('lost'))).toBe(true);
+  it('counts whatever cut a sandbox short as a failure', () => {
     expect(endedBadly(ended('main_exited', 2))).toBe(true);
+    expect(endedBadly(ended('oom', 137))).toBe(true);
+    expect(endedBadly(ended('failed', null, 'failed'))).toBe(true);
+    expect(endedBadly(ended('timeout', 137))).toBe(true);
+    expect(endedBadly(ended('memory_reclaimed', 137))).toBe(true);
+    expect(endedBadly(ended('disk_limit', 137))).toBe(true);
+    expect(endedBadly(ended('insufficient_balance', 137))).toBe(true);
+    expect(endedBadly(ended('lost'))).toBe(true);
   });
 
-  it('counts a terminate, a time limit, an idle limit, a full disk, running out of balance and a clean exit as finished', () => {
-    expect(endedBadly(ended('terminated', 137))).toBe(false);
-    expect(endedBadly(ended('timeout', 137))).toBe(false);
-    expect(endedBadly(ended('idle_timeout', 137))).toBe(false);
-    expect(endedBadly(ended('disk_limit', 137))).toBe(false);
-    expect(endedBadly(ended('insufficient_balance', 137))).toBe(false);
-    expect(endedBadly(ended('insufficient_balance', null, 'failed'))).toBe(false);
+  it('does not count a clean exit, a terminate or an idle timeout, nor one still running', () => {
     expect(endedBadly(ended('main_exited', 0))).toBe(false);
+    expect(endedBadly(ended('terminated', 137))).toBe(false);
+    expect(endedBadly(ended('idle_timeout', 137))).toBe(false);
     expect(endedBadly({ status: 'running', exit_kind: null, exit_code: null })).toBe(false);
+    expect(endedBadly({ status: 'unknown', exit_kind: null, exit_code: null })).toBe(false);
   });
 });
 

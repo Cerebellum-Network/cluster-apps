@@ -4,12 +4,15 @@ import { Box, Button, LoadingButton, Stack, Typography } from '@cluster-apps/ui'
 import { Popover } from '@mui/material';
 
 import { onItsWay, pendingCents } from '~/billing/accountBar';
-import { usd } from '~/billing/format';
-import { monthLabel } from '~/billing/format';
+import { monthLabel, usd, usdExact } from '~/billing/format';
 import { creditsSummary, trialCreditsReceived } from '~/billing/plans';
 import { useAddCard } from '~/billing/useAddCard';
-import { useBalance, usePayments, usePlans, useProfile, useStatements } from '~/billing/useBilling';
+import { useBalance, usePayments, usePlans, usePrices, useProfile } from '~/billing/useBilling';
 import { monthOf } from '~/billing/usage';
+import { pricesPart, useMeterKey, useMonthInference, useMonthSandboxes } from '~/billing/useMonthUsage';
+import { usedOf } from '~/billing/usedOf';
+import { ComputeProvider } from '~/compute/ComputeProvider';
+import type { ModelManifest } from '~/inference/gateway';
 import { color, text } from '~/theme/tokens';
 
 const Row = ({ label, value }: { label: string; value: string }) => (
@@ -18,6 +21,36 @@ const Row = ({ label, value }: { label: string; value: string }) => (
     <Typography sx={{ ...text.body, fontWeight: 600 }}>{value}</Typography>
   </Stack>
 );
+
+/** Manifests only name a model's unit, which this figure doesn't show. */
+const NO_MANIFESTS = new Map<string, ModelManifest['pricing']>();
+
+/**
+ * The month's use so far: Billing's "Used this month", from the same reads.
+ * Mounted while the popover is open, so the header reads nothing until then.
+ */
+const CurrentSpend = ({ month }: { month: string }) => {
+  const prices = usePrices();
+  const unit = useMemo(() => pricesPart(prices), [prices]);
+  const meter = useMeterKey();
+  const inference = useMonthInference(month, true, meter, NO_MANIFESTS, unit);
+  const sandboxes = useMonthSandboxes(month, true, unit);
+  const used = usedOf(inference, sandboxes);
+  const note = meter.signIn
+    ? 'Open Usage and billing to read it.'
+    : used.kind === 'ready' && sandboxes.kind === 'error'
+      ? sandboxes.message
+      : null;
+  return (
+    <>
+      <Row
+        label="Current spend"
+        value={used.kind === 'ready' ? usdExact(used.data.usd) : used.kind === 'loading' && !note ? '…' : '—'}
+      />
+      {note && <Typography sx={text.secondary}>{note}</Typography>}
+    </>
+  );
+};
 
 /**
  * The header's balance chip: the balance at a glance and, on click, the
@@ -29,19 +62,13 @@ const CreditsChip = () => {
   const profile = useProfile();
   const plans = usePlans();
   const payments = usePayments();
-  const statements = useStatements();
   const anchor = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const addCard = useAddCard();
 
   const month = monthOf(Date.now());
-  const statement = useMemo(
-    () => (statements.data ?? []).find((s) => s.month === month) ?? null,
-    [statements.data, month],
-  );
   const hasCard = !!profile.data?.card;
   const summary = creditsSummary(plans.trials, hasCard, trialCreditsReceived(payments.data));
-  const spent = statement?.estimate?.month_total_cents;
   const landing = pendingCents(payments.data);
 
   if (!profile.data) return null;
@@ -75,7 +102,9 @@ const CreditsChip = () => {
       >
         <Stack spacing={1.25}>
           <Typography sx={text.label}>{`${monthLabel(month)} so far`}</Typography>
-          <Row label="Current spend" value={spent == null ? '—' : usd(spent / 100)} />
+          <ComputeProvider>
+            <CurrentSpend month={month} />
+          </ComputeProvider>
           <Row label="Balance" value={balance.data == null ? '…' : usd(balance.data)} />
           {landing > 0 && <Typography sx={text.secondary}>{onItsWay(landing)}</Typography>}
           {summary.full != null && (

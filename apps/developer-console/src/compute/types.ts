@@ -402,6 +402,20 @@ export interface UsageRecord {
   cpu_peak: number;
 }
 
+/** A set of usage records summed, as billed (`GET /v1/sandboxes/usage/summary`; the fields the console reads). */
+export interface UsageTotals {
+  /** How many sandboxes, and how many of their records, are in the sum. */
+  sandboxes: number;
+  records: number;
+  billed_cpu_s: number;
+  billed_ram_gib_s: number;
+}
+
+/** `totals` covers every matching sandbox, whatever the page of `sandboxes` (not read here). */
+export interface UsageSummary {
+  totals: UsageTotals;
+}
+
 /** The sandbox reached its own memory limit (`memory_limit`). */
 export const EXIT_OOM_KILLED = 'oom_killed';
 /** The sandbox used more than its memory request while its node was short of memory, and was stopped to free it. */
@@ -431,25 +445,35 @@ export const EMPTY_USAGE: Usage = {
 };
 
 /**
- * An ending that is a failure: it never started (`failed`), the node stopped it
- * for memory (`oom`, `memory_reclaimed`), it was lost with its node or runtime (`lost`),
- * or its main process exited with a non-zero code. A timeout or idle timeout is
- * the limit you set, a terminate is yours, a full disk is the size you gave it, and running out of balance
- * (`insufficient_balance`) is fixed by a top-up: those are Finished.
+ * The one rule for what failed, on Home (alerts and chart) and in the sandbox
+ * list (status and Failed filter): the sandbox was cut short. Its main process
+ * exited with a non-zero code, it never started, or the node ended it (out of
+ * memory, its time limit, a full disk, no balance left, lost). A clean exit, a
+ * terminate and an idle timeout are ends it was meant to have.
  */
 export function endedBadly(s: Pick<Sandbox, 'status' | 'exit_kind' | 'exit_code'>): boolean {
-  if (s.exit_kind === 'insufficient_balance') return false;
-  if (s.status === 'failed') return true;
-  if (s.status !== 'terminated') return false;
+  if (isLive(s.status)) return false;
   switch (s.exit_kind) {
-    case 'oom':
-    case 'memory_reclaimed':
-    case 'lost':
-    case 'failed':
-      return true;
     case 'main_exited':
       return s.exit_code != null && s.exit_code !== 0;
-    default:
+    case 'terminated':
+    case 'idle_timeout':
       return false;
+    case 'failed':
+    case 'oom':
+    case 'memory_reclaimed':
+    case 'timeout':
+    case 'disk_limit':
+    case 'insufficient_balance':
+    case 'lost':
+      return true;
+    default:
+      return s.status === 'failed';
   }
 }
+
+/** The status a page shows: an ended sandbox is Failed or Finished by `endedBadly`, whichever the API calls it. */
+export const shownStatus = (s: Pick<Sandbox, 'status' | 'exit_kind' | 'exit_code'>): SandboxStatus => {
+  if (isLive(s.status)) return s.status;
+  return endedBadly(s) ? 'failed' : 'terminated';
+};
