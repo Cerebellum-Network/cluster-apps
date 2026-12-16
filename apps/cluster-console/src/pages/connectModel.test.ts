@@ -268,7 +268,22 @@ describe('start earning', () => {
     expect(connectView(ready, page()).earn[0]).toMatchObject({ state: 'ok', detail: 'Your wallet pays them.' });
   });
 
+  it('registers nothing until the cluster keeps a place, and asks for one even once it is registered', () => {
+    const none = { ...ready, allowlist: undefined };
+    const v = connectView(none, page({ spendable: 500n }));
+    expect(v).toMatchObject({ needsPlace: true, confirm: null });
+    expect(states(v.earn).register).toBe('wait');
+    expect(connectView({ ...none, join: stage('created') }, page()).needsPlace).toBe(true);
+    expect(connectView(ready, page()).needsPlace).toBe(false);
+    for (const s of ['staked', 'joined'] as const)
+      expect(connectView({ ...none, join: stage(s) }, page()).needsPlace).toBe(false);
+    expect(connectView({ ...none, checks: checks([fail('node_info')]) }, page()).needsPlace).toBe(false);
+  });
+
   it('says whether the wallet is asked again', () => {
+    expect(connectView(ready, page({ signing: true, sent: true })).earn[1].detail).toMatch(
+      /Waiting for the blockchain/,
+    );
     expect(connectView(ready, page()).earn[1].detail).toMatch(/asks you to confirm once/);
     expect(connectView(ready, page({ presigned: true })).earn[1].detail).toMatch(/when you signed in/);
   });

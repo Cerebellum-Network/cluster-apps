@@ -19,6 +19,7 @@ import { useSession } from '~/session/SessionProvider';
 import { useWalletSignIn } from '~/session/useWalletSignIn';
 
 import {
+  ASK_AGAIN_MS,
   cap,
   clusterName,
   connectView,
@@ -404,23 +405,34 @@ function SignedIn({ token, chain, onTaken }: { token: string | null; chain: Chai
     presigned,
     checking: setup.checking,
     signing: inFlight,
+    sent: sentAt !== null && inFlight,
     starting: mayBeStarting(inv, Date.now()),
     deposit: amount,
     words: cereWords,
   });
 
-  // Every check passed: ask the cluster for the fees now, so the wallet need not wait later.
+  // Every check passed: ask the cluster for a place and the fees now, so the wallet need not wait later.
+  // A refusal is asked again as the page polls: until there is a place, nothing is registered.
   const inviteId = inv?.id;
-  const askedToJoin = useRef<string | null>(null);
+  const online = !!inv?.machine?.online;
+  const nextAsk = useRef(0);
+  const [placeError, setPlaceError] = useState<string | null>(null);
   useEffect(() => {
-    if (view.phase !== 'earn' || !inviteId || !view.checksPassed || inv?.allowlist || stage !== 'none') return;
-    if (askedToJoin.current === inviteId) return;
-    askedToJoin.current = inviteId;
+    if (!inv || !view.needsPlace || !online || Date.now() < nextAsk.current) return;
+    nextAsk.current = Date.now() + ASK_AGAIN_MS;
     join
       .askToJoin()
-      .then(() => read())
-      .catch((e: unknown) => setError(`Cannot reserve the place: ${message(e)}`));
-  }, [view.phase, inviteId, view.checksPassed, inv?.allowlist, stage, join, read]);
+      .then(() => {
+        setPlaceError(null);
+        return read();
+      })
+      .catch((e: unknown) => setPlaceError(message(e)));
+  }, [inv, view.needsPlace, online, join, read]);
+  const placeAlert = !view.needsPlace
+    ? null
+    : !online
+      ? `${cap(view.name)} has stopped reporting. Start it again: this page goes on by itself.`
+      : placeError && `Cannot reserve the place yet: ${placeError}. The page keeps trying.`;
 
   // Register the node as the wallet's (create_node): what was signed at sign-in, else the wallet signs now.
   const walletKey = wallet.wallet ? normalizeKey(wallet.wallet.publicKeyHex) : null;
@@ -577,6 +589,7 @@ function SignedIn({ token, chain, onTaken }: { token: string | null; chain: Chai
       steps={view.steps}
       alerts={[
         ...(error ? [{ text: error, onClose: () => setError(null) }] : []),
+        ...(placeAlert ? [{ text: placeAlert }] : []),
         ...(chain.error && view.phase === 'earn' ? [{ text: chain.error }] : []),
       ]}
     >
