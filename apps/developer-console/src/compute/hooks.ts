@@ -93,7 +93,33 @@ export function usePolled<T>(
   return { data: cur.data, error: cur.error, loading: cur.loading, at: cur.at, reload };
 }
 
-export const POLL = { list: 5000, detail: 3000, egress: 5000, records: 15000 } as const;
+export const POLL = { buckets: 5000, list: 5000, detail: 3000, egress: 5000, records: 15000 } as const;
+
+/**
+ * While mounted and the account has no bucket, look for one made elsewhere (`cere login` creates it in another
+ * tab): every few seconds while this tab is visible, and as soon as it becomes visible again.
+ */
+export function useBucketWatch(): void {
+  const { status, refreshBuckets } = useCompute();
+  const waiting = status === 'no-bucket';
+  useEffect(() => {
+    if (!waiting) return undefined;
+    let reading = false;
+    const read = () => {
+      if (reading || !visible()) return;
+      reading = true;
+      void refreshBuckets().finally(() => {
+        reading = false;
+      });
+    };
+    const t = window.setInterval(read, POLL.buckets);
+    document.addEventListener('visibilitychange', read);
+    return () => {
+      window.clearInterval(t);
+      document.removeEventListener('visibilitychange', read);
+    };
+  }, [waiting, refreshBuckets]);
+}
 
 /** Up to this many sandboxes are listed (newest first). */
 export const LIST_MAX = 500;

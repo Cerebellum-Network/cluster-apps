@@ -62,6 +62,7 @@ const compute = (): Compute => ({
   onAuthError: () => {},
   retry: () => {},
   ensureBucket: async () => '4116',
+  refreshBuckets: async () => {},
   tokenExpiresAt: status === 'ready' ? Date.UTC(2026, 10, 27) : null,
   storeTokenAsSecret: status === 'ready' ? async () => {} : null,
 });
