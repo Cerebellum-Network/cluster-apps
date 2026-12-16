@@ -2,7 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { Attention, type AttentionItem } from './Overview';
 
@@ -53,5 +53,19 @@ describe('Attention', () => {
     act(() => more.click());
     expect(rows()).toHaveLength(5);
     expect(host.textContent).toContain('Show less');
+  });
+
+  it('says what to do about it to a screen reader, and on keyboard focus', () => {
+    render([item(1), item(2)]);
+    const link = host.querySelector('a')!;
+    const described = document.getElementById(link.getAttribute('aria-describedby')!);
+    expect(described?.textContent).toBe('It used more memory than its limit.');
+
+    expect(document.querySelector('[role="tooltip"]')).toBeNull();
+    vi.useFakeTimers();
+    act(() => link.focus());
+    act(() => void vi.advanceTimersByTime(500));
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('It used more memory than its limit.');
+    vi.useRealTimers();
   });
 });

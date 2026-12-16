@@ -10,5 +10,5 @@ export * from './Pill';
 export * from './PlanCard';
 export * from './Experimental';
 export * from './AgentSetup';
-export * from './FundsNotice';
+export * from './AccountBarStrip';
 export * from './CreditsChip';

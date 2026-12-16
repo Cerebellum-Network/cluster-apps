@@ -74,9 +74,6 @@ export function startNotice(trials: Trials | null, hasCard: boolean): string {
   return 'Add funds to start: you pay only for what you use.';
 }
 
-/** "$10", "$9.50": a credit in whole dollars when it is one. */
-const credit = (cents: number): string => (cents % 100 === 0 ? `$${cents / 100}` : `$${(cents / 100).toFixed(2)}`);
-
 /**
  * The strip that asks an account with no card yet to add one, for the card
  * trial (Home and Inference): saving a card is Stripe in setup mode, so it
@@ -92,8 +89,8 @@ export function cardCreditStrip(trials: Trials | null, hasCard: boolean, receive
   const offer = (trials.full_cents ?? trials.signup_cents + trials.card_cents) - receivedCents;
   if (offer <= 0) return null;
   const tail = 'Nothing is charged until they are used.';
-  if (receivedCents > 0) return `Add a card to unlock ${credit(offer)} more in credits. ${tail}`;
-  return `Add a card to get ${credit(offer)} in credits. ${tail}`;
+  if (receivedCents > 0) return `Add a card to unlock ${money(offer / 100)} more in credits. ${tail}`;
+  return `Add a card to get ${money(offer / 100)} in credits. ${tail}`;
 }
 
 /**

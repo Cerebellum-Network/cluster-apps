@@ -6,7 +6,7 @@ import HomePage from './HomePage';
 /** An old guide link (`/home/guides/agent`) opens the guide over Home. */
 const GuideRedirect = () => {
   const { id } = useParams();
-  return <Navigate to={`/home?guide=${id ?? ''}`} replace />;
+  return <Navigate to={`/home?guide=${encodeURIComponent(id ?? '')}`} replace />;
 };
 
 /** Home, under one compute context: the overview and the guides read sandboxes. */

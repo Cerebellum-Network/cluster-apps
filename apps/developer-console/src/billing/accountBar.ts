@@ -3,8 +3,9 @@
  * account's money, or nothing. Pure, unit-tested.
  *
  * - red: the balance is $0, so new model requests and sandboxes are refused;
- * - amber: a paid top-up that hasn't reached the balance (held, delayed), or a
- *   balance that runs out within LOW_DAYS at this month's pace;
+ * - amber: a top-up or credit that hasn't reached the balance (held, or still
+ *   under way after FUNDING_GIVE_UP_MS), or a balance that runs out within
+ *   LOW_DAYS at this month's pace;
  * - green: the card trial (`cardCreditStrip`), while there is no card.
  *
  * With no card and a card trial on offer, an empty balance shows the green bar:
@@ -27,17 +28,22 @@ export const ADD_CARD_TO = '/billing?card=1';
 /** Days of balance left at which the bar warns. */
 export const LOW_DAYS = 3;
 
-type PaymentLike = Pick<Payment, 'kind' | 'status' | 'funding_status' | 'amount_cents'>;
+type PaymentLike = Pick<Payment, 'id' | 'kind' | 'status' | 'funding_status' | 'amount_cents'>;
 
 const ADDS: ReadonlySet<string> = new Set(['topup_checkout', 'topup_card', 'topup_auto', 'credit']);
 
-/** Paid money that has not reached the balance: its on-chain deposit is held, expired or failed. */
-export function stuckDeposits(payments: PaymentLike[]) {
+/**
+ * Paid money that has not reached the balance: its on-chain deposit is held,
+ * expired or failed, or is still under way though it is one of `late`.
+ */
+export function stuckDeposits<P extends PaymentLike>(payments: P[], late?: ReadonlySet<string>): P[] {
+  const overdue = pendingDeposits(payments).filter((p) => late?.has(p.id));
   return payments.filter(
     (p) =>
-      ADDS.has(p.kind) &&
-      p.status === 'succeeded' &&
-      (p.funding_status === 'held' || p.funding_status === 'expired' || p.funding_status === 'failed'),
+      overdue.includes(p) ||
+      (ADDS.has(p.kind) &&
+        p.status === 'succeeded' &&
+        (p.funding_status === 'held' || p.funding_status === 'expired' || p.funding_status === 'failed')),
   );
 }
 
@@ -66,11 +72,20 @@ export const FUNDING_POLL_MS = 5_000;
 export const FUNDING_GIVE_UP_MS = 2 * 60_000;
 
 /**
- * Read balance and payments again now? While a deposit is under way, for at
- * most FUNDING_GIVE_UP_MS from `since` (when these deposits were first seen).
+ * Read balance and payments again now? While a deposit is under way, until
+ * these deposits have been watched for FUNDING_GIVE_UP_MS (`watchedMs`: only
+ * time the tab was visible).
  */
-export const shouldPollFunding = (payments: PaymentLike[] | null | undefined, since: number, now: number): boolean =>
-  pendingDeposits(payments).length > 0 && now - since < FUNDING_GIVE_UP_MS;
+export const shouldPollFunding = (payments: PaymentLike[] | null | undefined, watchedMs: number): boolean =>
+  pendingDeposits(payments).length > 0 && watchedMs < FUNDING_GIVE_UP_MS;
+
+/** "$20.00 you paid", "$1.00 in credits": a granted credit was never paid for. Both at once: the amount alone. */
+const stuckAmount = (stuck: PaymentLike[]): string => {
+  const sum = usd(stuck.reduce((n, p) => n + p.amount_cents, 0) / 100);
+  const credits = stuck.filter((p) => p.kind === 'credit').length;
+  if (credits === 0) return `${sum} you paid`;
+  return credits === stuck.length ? `${sum} in credits` : sum;
+};
 
 const days = (n: number) => {
   const d = Math.max(1, Math.round(n));
@@ -85,16 +100,17 @@ export function accountBar(input: {
   /** The card-trial line, or null (a card on file, or no card trial). */
   cardStrip: string | null;
   payments: PaymentLike[] | null;
+  /** The ids of deposits under way for longer than they should be (`useLateDeposits`). */
+  late?: ReadonlySet<string>;
 }): AccountBar | null {
   const billing = { label: 'Add funds', to: '/billing?add=1' };
   const card = input.cardStrip ? { label: 'Add a card', to: ADD_CARD_TO } : null;
 
-  const stuck = stuckDeposits(input.payments ?? []);
+  const stuck = stuckDeposits(input.payments ?? [], input.late);
   if (stuck.length) {
-    const sum = stuck.reduce((n, p) => n + p.amount_cents, 0) / 100;
     return {
       tone: 'amber',
-      message: `${usd(sum)} you paid hasn’t reached your balance yet. We’re on it; nothing more is charged.`,
+      message: `${stuckAmount(stuck)} hasn’t reached your balance yet. We’re on it; nothing more is charged.`,
       action: { label: 'See billing', to: '/billing' },
     };
   }

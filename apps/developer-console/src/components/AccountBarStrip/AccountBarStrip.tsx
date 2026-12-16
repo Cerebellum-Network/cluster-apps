@@ -6,7 +6,7 @@ import { accountBar, ADD_CARD_TO, type BarTone } from '~/billing/accountBar';
 import { cardCreditStrip, trialCreditsReceived } from '~/billing/plans';
 import { useAddCard } from '~/billing/useAddCard';
 import { monthOf } from '~/billing/usage';
-import { useBalance, usePayments, usePlans, useProfile, useStatements } from '~/billing/useBilling';
+import { useBalance, useLateDeposits, usePayments, usePlans, useProfile, useStatements } from '~/billing/useBilling';
 
 import { color } from '~/theme/tokens';
 
@@ -20,7 +20,8 @@ const TONES: Record<BarTone, { bg: string; fg: string }> = {
  * The bar across the top of every page (the mockup's green bar): the most
  * urgent thing about the account's money, from `accountBar` — $0 (red), money
  * that hasn't landed or a balance about to run out (amber), the card trial
- * (green) — or nothing.
+ * (green) — or nothing. Red waits until plans, payments and balance have all
+ * been read: a card offer or a credit on its way is then no longer unknown.
  */
 export const AccountBarStrip = () => {
   const profile = useProfile();
@@ -28,6 +29,7 @@ export const AccountBarStrip = () => {
   const balance = useBalance();
   const payments = usePayments();
   const statements = useStatements();
+  const late = useLateDeposits();
   const addCard = useAddCard();
   const month = monthOf(Date.now());
   const statement = (statements.data ?? []).find((s) => s.month === month) ?? null;
@@ -37,8 +39,10 @@ export const AccountBarStrip = () => {
     runwayDays: statement?.estimate?.runway_days ?? null,
     cardStrip: cardCreditStrip(plans.trials, !!profile.data.card, trialCreditsReceived(payments.data)),
     payments: payments.data ?? null,
+    late,
   });
-  if (!bar) return null;
+  const settled = plans.settled && payments.settled && balance.settled;
+  if (!bar || (bar.tone === 'red' && !settled)) return null;
   const tone = TONES[bar.tone];
   const linkSx = { color: 'inherit', fontWeight: 600, marginLeft: '6px', textDecorationColor: 'inherit' };
   // Add a card goes straight to Stripe's card page (no dialog first).
