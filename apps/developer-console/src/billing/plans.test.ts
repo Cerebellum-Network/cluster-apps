@@ -13,6 +13,7 @@ import {
   restOfMonth,
   restOfMonthLabel,
   startNotice,
+  cardCreditStrip,
   storageAllowance,
   termsInForce,
   trialLines,
@@ -290,5 +291,26 @@ describe('storage and delivery allowances (boards 7 and 8)', () => {
     expect(deliveryAllowance(free)).toBe('No monthly delivery limit on Free');
     expect(storageAllowance(null)).toBeNull();
     expect(deliveryAllowance(null)).toBeNull();
+  });
+});
+
+describe('cardCreditStrip', () => {
+  it('offers the card trial to an account with no card', () => {
+    expect(cardCreditStrip({ signup_cents: 0, card_cents: 1000, full_cents: 1000 }, false)).toBe(
+      'Add a card to get $10 in credits. Nothing is charged until they are used.',
+    );
+  });
+  it('states the full trial when a sign-up credit comes first', () => {
+    expect(cardCreditStrip({ signup_cents: 100, card_cents: 900, full_cents: 1000 }, false)).toBe(
+      'Add a card to bring your credits to $10. Nothing is charged until they are used.',
+    );
+    expect(cardCreditStrip({ signup_cents: 100, card_cents: 950 }, false)).toBe(
+      'Add a card to bring your credits to $10.50. Nothing is charged until they are used.',
+    );
+  });
+  it('is null with a card, with no card trial, or before the plans load', () => {
+    expect(cardCreditStrip({ signup_cents: 0, card_cents: 1000 }, true)).toBeNull();
+    expect(cardCreditStrip({ signup_cents: 100, card_cents: 0 }, false)).toBeNull();
+    expect(cardCreditStrip(null, false)).toBeNull();
   });
 });

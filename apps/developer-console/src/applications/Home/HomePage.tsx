@@ -2,10 +2,10 @@ import { Box, Button, Stack, Typography, styled } from '@cluster-apps/ui';
 import { Link } from '@mui/material';
 
 import { useCopy } from '~/hooks/useCopy';
-import { planLine, startNotice } from '~/billing/plans';
+import { cardCreditStrip, planLine, startNotice } from '~/billing/plans';
 import { usd } from '~/billing/format';
 import { useBalance, usePlans, useProfile } from '~/billing/useBilling';
-import { AgentSetupCard, FundsNotice, PageHeader, Section } from '~/components';
+import { AgentSetupCard, CreditNotice, FundsNotice, PageHeader, Section } from '~/components';
 import { DEVELOPER_DOCS_LINK } from '~/constants';
 import { docsConfig } from '~/docs/docsConfig';
 import { AGENT_PROMPTS, homeGuides, type AgentPrompt } from './content';
@@ -121,6 +121,8 @@ const HomePage = () => {
   const line = planLine(profile.data?.plan, plans.data);
   const docs = docsConfig.url;
   const hasBalance = (balance.data ?? 0) > 0;
+  // No card yet and the cluster gives a card trial: ask for the card, whatever the balance.
+  const creditStrip = profile.settled && !profile.error ? cardCreditStrip(plans.trials, !!profile.data?.card) : null;
 
   return (
     <Box>
@@ -136,7 +138,11 @@ const HomePage = () => {
         />
       </Box>
 
-      {!balance.loading && !hasBalance && <FundsNotice message={startNotice(plans.trials, !!profile.data?.card)} />}
+      {creditStrip ? (
+        <CreditNotice message={creditStrip} />
+      ) : (
+        !balance.loading && !hasBalance && <FundsNotice message={startNotice(plans.trials, !!profile.data?.card)} />
+      )}
 
       {docs && (
         <Stack spacing={2} marginBottom="16px">

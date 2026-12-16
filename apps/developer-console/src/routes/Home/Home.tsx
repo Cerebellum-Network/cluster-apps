@@ -10,6 +10,7 @@ import { useAccountStore } from '~/hooks';
 import { DISCORD_LINK, DEVELOPER_DOCS_LINK } from '~/constants.ts';
 import { docsConfig } from '~/docs/docsConfig';
 import { useSession } from '~/wallet/session';
+import { useEnsureRegistered, useProfile } from '~/billing/useBilling';
 import { homeGate, type LoginState } from '../authGate';
 
 export type HomeProps = {
@@ -23,6 +24,16 @@ const Loading = styled(LoadingAnimation)({
   width: 200,
   height: 200,
 });
+
+/**
+ * Registers the signed-in account with payment-service on whatever page the
+ * developer lands, not only on Billing: registration is what gives the
+ * sign-up credit, so the first model call or sandbox can be paid from it.
+ */
+const EnsureRegistered = () => {
+  useEnsureRegistered(useProfile());
+  return null;
+};
 
 const Home = ({ apps }: HomeProps) => {
   const session = useSession();
@@ -72,6 +83,7 @@ const Home = ({ apps }: HomeProps) => {
       }
     >
       {/* A page that throws while rendering (a run's output is the agent's) loses only itself, and resets on navigation. */}
+      <EnsureRegistered />
       <ErrorBoundary
         key={location.pathname}
         fallback={

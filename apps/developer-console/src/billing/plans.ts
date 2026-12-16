@@ -74,6 +74,27 @@ export function startNotice(trials: Trials | null, hasCard: boolean): string {
   return 'Add funds to start: you pay only for what you use.';
 }
 
+/** "$10", "$9.50": a credit in whole dollars when it is one. */
+const credit = (cents: number): string => (cents % 100 === 0 ? `$${cents / 100}` : `$${(cents / 100).toFixed(2)}`);
+
+/**
+ * The strip that asks an account with no card yet to add one, for the card
+ * trial (Home and Inference): saving a card is Stripe in setup mode, so it
+ * charges nothing. With a sign-up credit too, the card brings the account to
+ * the full trial (it also makes up a sign-up credit the account missed), so
+ * the strip states that total. Null when the cluster gives no card trial or
+ * the account has a card: never an amount the cluster does not give.
+ */
+export function cardCreditStrip(trials: Trials | null, hasCard: boolean): string | null {
+  if (!trials || hasCard || trials.card_cents <= 0) return null;
+  const tail = 'Nothing is charged until they are used.';
+  if (trials.signup_cents > 0) {
+    const full = trials.full_cents ?? trials.signup_cents + trials.card_cents;
+    return `Add a card to bring your credits to ${credit(full)}. ${tail}`;
+  }
+  return `Add a card to get ${credit(trials.card_cents)} in credits. ${tail}`;
+}
+
 /**
  * The credits to try a plan card states (mockup boards 0 and 12), the same on
  * the sign-in page and in Change plan: on the cluster's free plan, to someone

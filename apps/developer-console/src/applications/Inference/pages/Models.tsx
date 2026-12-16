@@ -18,9 +18,9 @@ import { QuickstartDialog } from './Quickstart';
 
 import { useModels } from '~/inference/useInference';
 import { useBalance, usePlans, useProfile } from '~/billing/useBilling';
-import { planLine, startNotice } from '~/billing/plans';
+import { cardCreditStrip, planLine, startNotice } from '~/billing/plans';
 import { usd } from '~/billing/format';
-import { FundsNotice, PageHeader, Section, ComingSoon, Pill } from '~/components';
+import { CreditNotice, FundsNotice, PageHeader, Section, ComingSoon, Pill } from '~/components';
 import { color, text } from '~/theme/tokens';
 import { atCapacityNotice, taskLabel, type ModelCard, type StatusTone } from '~/inference/model';
 import type { GatewayModelStatus } from '~/inference/gateway';
@@ -98,6 +98,8 @@ const Models = () => {
   );
 
   const hasBalance = (balance.data ?? 0) > 0;
+  // No card yet and the cluster gives a card trial: ask for the card, whatever the balance.
+  const creditStrip = profile.settled && !profile.error ? cardCreditStrip(plans.trials, !!profile.data?.card) : null;
 
   return (
     <Box>
@@ -135,7 +137,11 @@ const Models = () => {
       </Box>
 
       {/* Funds notice (no balance yet). */}
-      {!balance.loading && !hasBalance && <FundsNotice message={startNotice(plans.trials, !!profile.data?.card)} />}
+      {creditStrip ? (
+        <CreditNotice message={creditStrip} />
+      ) : (
+        !balance.loading && !hasBalance && <FundsNotice message={startNotice(plans.trials, !!profile.data?.card)} />
+      )}
 
       {/* Plan line (mockup boards 1 and 3): the account's plan and its limit,
           the next plan up, and "See plans" (Change plan on Billing). Read from

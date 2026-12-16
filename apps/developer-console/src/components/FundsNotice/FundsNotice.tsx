@@ -21,3 +21,22 @@ export const FundsNotice = ({ message }: { message: string }) => (
     </Button>
   </Stack>
 );
+
+/** The card-trial strip (`cardCreditStrip`): Add a card opens Billing's card form, which charges nothing. */
+export const CreditNotice = ({ message }: { message: string }) => (
+  <Stack
+    direction="row"
+    alignItems="center"
+    justifyContent="space-between"
+    spacing={2}
+    marginBottom="16px"
+    padding="14px 20px"
+    borderRadius="12px"
+    sx={{ backgroundColor: color.primaryTint, border: `1px solid ${color.primary}` }}
+  >
+    <Typography variant="body2">{message}</Typography>
+    <Button component={NavLink} to="/billing?card=1" sx={{ flexShrink: 0 }}>
+      Add a card
+    </Button>
+  </Stack>
+);

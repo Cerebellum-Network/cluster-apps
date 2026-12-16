@@ -29,39 +29,16 @@ const sidebar = (url: string) => {
 const link = (host: HTMLElement, path: string) => host.querySelector<HTMLAnchorElement>(`a[href="${path}"]`);
 
 describe('Navigation', () => {
-  it('shows Agents, after Sandboxes, with an "Exp" label that reads as Experimental', () => {
+  it('has no Agents item: agents run in sandboxes, set up by a coding agent', () => {
     const host = sidebar('/inference');
-    const agents = link(host, '/agents');
-    expect(agents).not.toBeNull();
-    const labels = [...host.querySelectorAll('a')].map((a) => a.getAttribute('href'));
-    expect(labels.indexOf('/agents')).toBe(labels.indexOf('/sandboxes') + 1);
-
-    // Seen: "Agents" then "Exp"; heard: "Agents Experimental"; on hover: what experimental means.
-    const shown = agents!.querySelector('span[aria-hidden="true"]');
-    expect(shown?.textContent).toBe('Exp');
-    const badge = shown!.parentElement!;
-    expect(badge.getAttribute('title')).toBe('Experimental: this may still change.');
-    const heard = [...badge.childNodes].filter((n) => !(n instanceof Element && n.getAttribute('aria-hidden')));
-    expect(heard.map((n) => n.textContent).join('')).toBe('Experimental');
-    expect(agents!.textContent).toBe('AgentsExpExperimental');
+    expect(link(host, '/agents')).toBeNull();
+    for (const a of host.querySelectorAll('a')) expect(a.textContent).not.toContain('Exp');
   });
 
-  it('labels nothing else', () => {
+  it('starts at Home and calls the token page Access', () => {
     const host = sidebar('/inference');
-    for (const a of host.querySelectorAll('a')) {
-      if (a.getAttribute('href') === '/agents') continue;
-      expect(a.textContent).not.toContain('Exp');
-    }
-  });
-
-  it('is the same with the old ?experimental= parameter, which nothing reads any more', () => {
-    for (const url of [
-      '/inference?experimental=agents',
-      '/access-tokens?experimental=agents',
-      '/agents?experimental=off',
-    ]) {
-      const agents = link(sidebar(url), '/agents');
-      expect(agents?.textContent).toBe('AgentsExpExperimental');
-    }
+    const hrefs = [...host.querySelectorAll('a')].map((a) => a.getAttribute('href'));
+    expect(hrefs[0]).toBe('/home');
+    expect(link(host, '/access-tokens')?.textContent).toBe('Access');
   });
 });
