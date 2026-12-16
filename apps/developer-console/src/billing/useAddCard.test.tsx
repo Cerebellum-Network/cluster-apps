@@ -5,12 +5,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AppStoreContext } from '../hooks';
 import type { AppStore } from '../stores';
-import type { CardSummary } from './api';
+import type { Account, CardSummary } from './api';
 import { cardSignature, readCardBefore } from './checkout';
 import { useAddCard } from './useAddCard';
 
 const saveCard = vi.fn<(a: string) => Promise<string>>();
-vi.mock('./useBilling', () => ({ usePaymentApi: () => ({ saveCard }) }));
+let profile: Partial<Account> | null = null;
+vi.mock('./useBilling', () => ({ usePaymentApi: () => ({ saveCard }), useProfile: () => ({ data: profile }) }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -23,6 +24,7 @@ beforeEach(() => {
   root = createRoot(host);
   sessionStorage.clear();
   saveCard.mockReset();
+  profile = { status: 'active', plan_status: 'active' };
   assign = vi.fn();
   vi.spyOn(window, 'location', 'get').mockReturnValue({ ...window.location, assign } as unknown as Location);
 });
@@ -101,5 +103,43 @@ describe('Add a card', () => {
     expect(ok).toBe(true);
     expect(hook().error).toBeNull();
     expect(assign).toHaveBeenCalledWith('https://checkout.stripe.test/setup');
+  });
+
+  it('does not start for a suspended account, and says why', async () => {
+    profile = { status: 'suspended', plan_status: 'active' };
+    const hook = mount();
+    expect(hook().blocked).toMatch(/suspended/);
+    let ok: boolean | undefined;
+    await act(async () => {
+      ok = await hook().start(CARD, { noticeShown: true });
+    });
+    expect(ok).toBe(false);
+    expect(saveCard).not.toHaveBeenCalled();
+    expect(hook().error).toBe(hook().blocked);
+  });
+
+  it('with a plan fee overdue, starts only from a button that shows the notice', async () => {
+    profile = { status: 'active', plan_status: 'past_due' };
+    saveCard.mockResolvedValue('https://checkout.stripe.test/setup');
+    const hook = mount();
+    expect(hook().notice).toBe('The overdue plan fee is charged to this card once it is saved.');
+    let ok: boolean | undefined;
+    await act(async () => {
+      ok = await hook().start(CARD); // a deep link: nothing shown
+    });
+    expect(ok).toBe(false);
+    expect(saveCard).not.toHaveBeenCalled();
+    expect(hook().error).toBeNull();
+    await act(async () => {
+      ok = await hook().start(CARD, { noticeShown: true });
+    });
+    expect(ok).toBe(true);
+    expect(assign).toHaveBeenCalledWith('https://checkout.stripe.test/setup');
+  });
+
+  it('has no notice and no block for an active account in good standing', () => {
+    const hook = mount();
+    expect(hook().notice).toBeNull();
+    expect(hook().blocked).toBeNull();
   });
 });

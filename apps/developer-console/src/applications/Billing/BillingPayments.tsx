@@ -6,6 +6,7 @@ import { ApiError, isUnconfirmed, toCents, type Account, type Payment } from '~/
 import { saveCheckoutAmount } from '~/billing/checkout';
 import { usePaymentApi } from '~/billing/useBilling';
 import { brandName, usd, longDate } from '~/billing/format';
+import { autoTopUpLimited, rangeText, topUpRange } from '~/billing/notices';
 import { ComingSoon, Pill } from '~/components';
 import { color, text } from '~/theme/tokens';
 
@@ -22,14 +23,16 @@ import { color, text } from '~/theme/tokens';
  *    Any answer with a `checkout_url` is a redirect; on return the page carries
  *    `?checkout=success` and polls the reload briefly.
  *  - Auto-top-up needs a card; defaults $10 threshold / $20 amount. A declined
- *    card or a bank asking the cardholder pauses it; saving the settings resumes.
+ *    card or a bank asking the cardholder pauses it; saving the settings or a
+ *    new card resumes.
  */
 const PRESETS = [10, 25, 50, 100];
 
-/** Why auto top-up stopped (Account.auto_topup.paused); saving the settings resumes it. */
+/** Why auto top-up stopped (Account.auto_topup.paused); saving the settings or a new card resumes it. */
 const PAUSED: Record<NonNullable<Account['auto_topup']>['paused'] & string, string> = {
   declined: 'Paused: the last automatic charge was declined. Replace the card or resume to try it again.',
-  requires_action: 'Paused: your bank asked to confirm an automatic charge. Top up once by card, then resume.',
+  requires_action:
+    'Paused: your bank asked to confirm an automatic charge. Replace the card, or top up once by card and resume.',
   cap: 'Paused: a spending cap was reached. Resume to charge again.',
 };
 const DEFAULT_THRESHOLD = 10;
@@ -95,10 +98,14 @@ export function BillingPayments({
   // The service refuses an amount outside the account's limits (invalid_amount), so the form does first.
   // No guessed range: until the account's limits arrive, nothing can be typed or chosen.
   const limits = profile?.topup_limits ?? null;
-  const min = limits ? limits.min_cents / 100 : NaN;
-  const max = limits ? limits.max_cents / 100 : NaN;
-  const inRange = (n: number) => !!limits && Number.isFinite(n) && n >= min && n <= max;
-  const range = limits ? `${usd(min)} to ${usd(max)}` : 'Reading your top-up limits…';
+  // A top-up now is also under what today leaves; auto top-up's amount is for any day.
+  const now = topUpRange(limits);
+  const range = rangeText(now);
+  const inRange = (n: number) => !!now && Number.isFinite(n) && n >= now.min && n <= now.max;
+  const autoMin = limits ? limits.min_cents / 100 : NaN;
+  const autoMax = limits ? limits.max_cents / 100 : NaN;
+  const autoInRange = (n: number) => Number.isFinite(n) && n >= autoMin && n <= autoMax;
+  const autoRange = limits ? `${usd(autoMin)} to ${usd(autoMax)}` : range;
 
   const amount = Number(input);
   const outOfRange = input !== '' && Number.isFinite(amount) && !inRange(amount);
@@ -157,6 +164,7 @@ export function BillingPayments({
   const atAmount = auto ? auto.amount_cents / 100 : null;
   const autoOn = hasCard && auto != null;
   const paused = autoOn ? auto.paused : null;
+  const limited = autoOn && !paused && profile ? autoTopUpLimited(profile) : null;
   const lastAuto = payments?.find((p) => p.kind === 'topup_auto' && p.status === 'succeeded');
 
   const [thr, setThr] = useState('');
@@ -185,7 +193,7 @@ export function BillingPayments({
   const thrNum = Number(thr);
   const amtNum = Number(amt);
   // The threshold is any positive amount; what auto top-up adds is one top-up, so within the limits.
-  const autoValid = Number.isFinite(thrNum) && thrNum > 0 && inRange(amtNum);
+  const autoValid = Number.isFinite(thrNum) && thrNum > 0 && autoInRange(amtNum);
 
   return (
     <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} alignItems="stretch">
@@ -229,8 +237,8 @@ export function BillingPayments({
           value={input}
           onChange={(e) => edit(e.target.value)}
           error={outOfRange}
-          helperText={outOfRange ? `A top-up is ${range}` : limits ? `${range}, two decimals` : range}
-          disabled={!limits}
+          helperText={!now || now.usedUp ? range : outOfRange ? `A top-up is ${range}` : `${range}, two decimals`}
+          disabled={!now || now.usedUp}
           inputMode="decimal"
           sx={{ marginTop: '16px' }}
         />
@@ -340,6 +348,11 @@ export function BillingPayments({
                 {PAUSED[paused]}
               </Alert>
             )}
+            {limited && (
+              <Alert severity="info" sx={{ marginTop: '12px' }}>
+                {limited}
+              </Alert>
+            )}
             <Stack direction="row" spacing={1} marginTop="16px">
               <TextField
                 label="Below (USD)"
@@ -352,8 +365,8 @@ export function BillingPayments({
                 label="Add (USD)"
                 value={amt}
                 onChange={(e) => /^\d{0,6}(\.\d{0,2})?$/.test(e.target.value) && setAmt(e.target.value)}
-                error={!!limits && amt !== '' && !inRange(amtNum)}
-                helperText={range}
+                error={!!limits && amt !== '' && !autoInRange(amtNum)}
+                helperText={autoRange}
                 disabled={!limits}
                 inputMode="decimal"
                 size="small"

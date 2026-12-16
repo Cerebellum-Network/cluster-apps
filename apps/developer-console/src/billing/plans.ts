@@ -243,11 +243,14 @@ export interface PlanState {
   tone: 'neutral' | 'warning';
   /** The fee failed: the card should be replaced. */
   replaceCard: boolean;
+  /** Stripe's page to pay the failed fee on; null when there is none to show. */
+  payUrl: string | null;
 }
 
 type PlanAccount = {
   plan: string;
   plan_status?: string;
+  plan_pay_url?: string;
   plan_ends_at?: string;
   next_plan?: string;
   plan_terms?: Pick<Plan, 'id' | 'name' | 'fee_cents'>;
@@ -274,20 +277,28 @@ export function planState(
     detail,
     tone,
     replaceCard,
+    payUrl: null,
   });
   // An ended plan states no fee: none is charged any more.
   if (account.plan_status === 'canceled')
     return { ...out('This plan has ended. No more fees are charged.'), fee: null };
+  // Before a scheduled move: the fee is owed now.
+  if (account.plan_status === 'past_due') {
+    const payUrl = account.plan_pay_url ?? null;
+    return {
+      ...out(
+        payUrl
+          ? 'The last fee didn’t go through. Pay it now on Stripe, where your bank can ask you to confirm, or replace the card.'
+          : 'The last fee didn’t go through. Stripe will try the card again; replace the card to pay with another one.',
+        'warning',
+        true,
+      ),
+      payUrl,
+    };
+  }
   if (account.plan_ends_at && account.next_plan) {
     const next = find(account.next_plan)?.name ?? account.next_plan;
     return out(`Moves to ${next} on ${dayLabel(account.plan_ends_at)}`);
-  }
-  if (account.plan_status === 'past_due') {
-    return out(
-      'The last fee didn’t go through. Stripe will try the card again; replace the card to pay with another one.',
-      'warning',
-      true,
-    );
   }
   if (priced && isPaid(priced) && (listed ? account.plan_paid_by_card !== false : true)) {
     const to = card?.last4 ? `, to ${brandName(card.brand)} •••• ${card.last4}` : '';

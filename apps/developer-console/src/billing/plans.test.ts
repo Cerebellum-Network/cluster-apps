@@ -117,6 +117,7 @@ describe('planState', () => {
       detail: 'Next fee on Jan 1, to Visa •••• 4242',
       tone: 'neutral',
       replaceCard: false,
+      payUrl: null,
     });
   });
   it('a move at the period end wins over the next fee', () => {
@@ -134,6 +135,24 @@ describe('planState', () => {
     expect(s?.replaceCard).toBe(true);
     expect(s?.detail).toMatch(/replace the card/);
   });
+  it('a failed fee with a page to pay it on offers that, even with a move scheduled', () => {
+    const s = planState(
+      {
+        plan: 'pro',
+        plan_status: 'past_due',
+        plan_pay_url: 'https://invoice.stripe.com/i/1',
+        plan_ends_at: '2027-01-01T00:00:00Z',
+        next_plan: 'free',
+      },
+      [free, pro],
+      visa,
+      now,
+    );
+    expect(s?.payUrl).toBe('https://invoice.stripe.com/i/1');
+    expect(s?.replaceCard).toBe(true);
+    expect(s?.detail).toMatch(/Pay it now on Stripe/);
+    expect(planState({ plan: 'pro', plan_status: 'past_due' }, [free, pro], visa, now)?.payUrl).toBeNull();
+  });
   it('an ended plan says so, never a next fee', () => {
     const s = planState({ plan: 'pro', plan_status: 'canceled' }, [free, pro], visa, now);
     expect(s?.detail).toBe('This plan has ended. No more fees are charged.');
@@ -150,6 +169,7 @@ describe('planState', () => {
       detail: null,
       tone: 'neutral',
       replaceCard: false,
+      payUrl: null,
     });
     expect(planState(null, [free], null, now)).toBeNull();
   });
@@ -161,6 +181,7 @@ describe('planState', () => {
       detail: null,
       tone: 'neutral',
       replaceCard: false,
+      payUrl: null,
     });
     const retired = { id: 'pro2025', name: 'Pro 2025', fee_cents: 4000 };
     const s = planState({ plan: 'pro2025', plan_terms: retired, plan_paid_by_card: true }, [free, pro], visa, now);
