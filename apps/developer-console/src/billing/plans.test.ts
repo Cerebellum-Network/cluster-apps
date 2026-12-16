@@ -299,12 +299,12 @@ describe('storage and delivery allowances (boards 7 and 8)', () => {
 describe('cardCreditStrip', () => {
   it('offers the card trial to an account with no card', () => {
     expect(cardCreditStrip({ signup_cents: 0, card_cents: 1000, full_cents: 1000 }, false, 0)).toBe(
-      'Add a card to get $10 in credits. Nothing is charged until they are used.',
+      'Add a card to get $10.00 in credits. Nothing is charged until they are used.',
     );
   });
   it('states what the card unlocks once the sign-up credit was received', () => {
     expect(cardCreditStrip({ signup_cents: 100, card_cents: 900, full_cents: 1000 }, false, 1)).toBe(
-      'Add a card to unlock $9 more in credits. Nothing is charged until they are used.',
+      'Add a card to unlock $9.00 more in credits. Nothing is charged until they are used.',
     );
     expect(cardCreditStrip({ signup_cents: 100, card_cents: 950 }, false, 1)).toBe(
       'Add a card to unlock $9.50 more in credits. Nothing is charged until they are used.',
@@ -312,7 +312,7 @@ describe('cardCreditStrip', () => {
   });
   it('offers the missed sign-up credit too when none was received', () => {
     expect(cardCreditStrip({ signup_cents: 100, card_cents: 900 }, false, 0)).toBe(
-      'Add a card to get $10 in credits. Nothing is charged until they are used.',
+      'Add a card to get $10.00 in credits. Nothing is charged until they are used.',
     );
   });
   it('is null with a card, with no card trial, before the plans load, or with nothing left', () => {

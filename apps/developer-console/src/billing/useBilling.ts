@@ -108,12 +108,6 @@ const loadAccount = (api: PaymentApi, a: string) => api.account(a);
 const loadPayments = (api: PaymentApi, a: string) => api.payments(a);
 
 /**
- * The account's months, newest first (Charged, Top-ups, the open month's
- * estimate); null data while the service doesn't serve statements yet.
- */
-export const useStatements = (): Loadable<Statement[] | null> => useAccountResource(loadStatements);
-
-/**
  * One load shared by every component that reads it: the header's plan badge,
  * the account menu and the page all show the same account (or catalogue) from
  * a single request, and a reload refetches it once for all of them. Keyed by
@@ -177,12 +171,18 @@ function sharedLoader<T>(staleMs: number, describe: (e: unknown) => string = raw
       else run();
     },
     reload: run,
+    /** Load again as if for the first time: what was read so far says nothing about the account as it is now. */
+    restart() {
+      set({ data: null, loadedFor: null });
+      run();
+    },
   };
 }
 
 const profileStore = sharedLoader<Account | null>(15_000, accountLoadError);
 const balanceStore = sharedLoader<number | null>(15_000);
 const paymentsStore = sharedLoader<Payment[]>(15_000);
+const statementsStore = sharedLoader<Statement[] | null>(15_000);
 const plansStore = sharedLoader<Awaited<ReturnType<PaymentApi['plans']>>>(5 * 60_000);
 
 /**
@@ -193,13 +193,23 @@ const plansStore = sharedLoader<Awaited<ReturnType<PaymentApi['plans']>>>(5 * 60
 export const notifyProfileChanged = (): void => profileStore.reload();
 
 /**
- * The account's money moved (it registered and got its sign-up credit, a
- * deposit landed): the balance, the payments and the account are read again,
- * once for everything on screen.
+ * The account's money moved (a deposit landed): the balance, the payments and
+ * the account are read again, once for everything on screen.
  */
 export const notifyFundsChanged = (): void => {
   balanceStore.reload();
   paymentsStore.reload();
+  profileStore.reload();
+};
+
+/**
+ * The account was just registered and got its sign-up credit: the balance and
+ * payments read before it existed are dropped, not kept on screen, so $0 is
+ * never shown as final before the credit's payment has been read.
+ */
+const notifyRegistered = (): void => {
+  balanceStore.restart();
+  paymentsStore.restart();
   profileStore.reload();
 };
 
@@ -242,10 +252,36 @@ export const useBalance = (): Loadable<number | null> => useSharedAccount(balanc
 export const usePayments = (): Loadable<Payment[]> => useSharedAccount(paymentsStore, loadPayments, []);
 
 /**
+ * The account's months, newest first (Charged, Top-ups, the open month's
+ * estimate); null data while the service doesn't serve statements yet. Shared
+ * like the account.
+ */
+export const useStatements = (): Loadable<Statement[] | null> =>
+  useSharedAccount(statementsStore, loadStatements, null);
+
+/** The deposits `useFundingWatch` gave up on, by payment id: still under way after the whole window. */
+let lateDeposits: ReadonlySet<string> = new Set();
+const lateSubs = new Set<() => void>();
+const setLateDeposits = (ids: string[]) => {
+  lateDeposits = new Set(ids);
+  lateSubs.forEach((f) => f());
+};
+const subscribeLate = (f: () => void) => {
+  lateSubs.add(f);
+  return () => {
+    lateSubs.delete(f);
+  };
+};
+const getLate = () => lateDeposits;
+export const useLateDeposits = (): ReadonlySet<string> => useSyncExternalStore(subscribeLate, getLate, getLate);
+
+/**
  * While a credit or top-up is on its way to the balance (its deposit queued,
  * signed or in a block), read the balance, payments and account every
- * FUNDING_POLL_MS, for at most FUNDING_GIVE_UP_MS from when those deposits
- * were first seen. Mounted once, in the app shell.
+ * FUNDING_POLL_MS, until those deposits have been watched for
+ * FUNDING_GIVE_UP_MS; then they are late (`useLateDeposits`). Only time the
+ * tab is visible counts, and a tab visible again reads at once (a late deposit
+ * may have landed meanwhile). Mounted once, in the app shell.
  */
 export function useFundingWatch(): void {
   const payments = usePayments();
@@ -258,12 +294,23 @@ export function useFundingWatch(): void {
     .join(',');
   useEffect(() => {
     if (!pendingKey) return;
-    const since = Date.now();
+    const pending = pendingKey.split(',');
+    let watchedMs = 0;
     const t = window.setInterval(() => {
-      if (!shouldPollFunding(latest.current, since, Date.now())) window.clearInterval(t);
-      else if (typeof document === 'undefined' || !document.hidden) notifyFundsChanged();
+      if (document.hidden) return;
+      watchedMs += FUNDING_POLL_MS;
+      if (shouldPollFunding(latest.current, watchedMs)) return notifyFundsChanged();
+      window.clearInterval(t);
+      setLateDeposits(pending);
     }, FUNDING_POLL_MS);
-    return () => window.clearInterval(t);
+    const onVisible = () => {
+      if (!document.hidden) notifyFundsChanged();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.clearInterval(t);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, [pendingKey]);
 }
 
@@ -303,7 +350,7 @@ export function useEnsureRegistered(profile: Loadable<Account | null>): { refuse
     }
     once.then(
       () => {
-        notifyFundsChanged();
+        notifyRegistered();
         if (reload !== profileStore.reload) reload();
       },
       (e: unknown) => {
@@ -392,12 +439,14 @@ export function usePlans(): Loadable<Plan[]> & { trials: Trials | null; custom: 
     if (key) plansStore.use(key, () => api.plans());
   }, [key, api]);
   const snap = useSyncExternalStore(plansStore.subscribe, plansStore.get, plansStore.get);
-  const c = snap.key === key ? snap.data : null;
+  const mine = snap.key === key;
+  const c = mine ? snap.data : null;
+  const state = resourceState(mine && snap.loading, !!key, mine ? snap.loadedFor : null, key ?? '');
   return {
     data: c?.plans ?? null,
-    loading: snap.loading,
+    loading: state.loading,
     error: snap.error,
-    settled: snap.loadedFor != null && !snap.loading,
+    settled: state.settled,
     reload: plansStore.reload,
     trials: c?.trials ?? null,
     custom: c?.custom ?? null,

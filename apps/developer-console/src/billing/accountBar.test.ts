@@ -10,7 +10,7 @@ import {
   stuckDeposits,
 } from './accountBar';
 
-const CARD = 'Add a card to unlock $9 more in credits. Nothing is charged until they are used.';
+const CARD = 'Add a card to unlock $9.00 more in credits. Nothing is charged until they are used.';
 const base = { balance: 5, runwayDays: 40, cardStrip: null, payments: [] };
 const credit = (funding_status: string | null, amount_cents = 100) =>
   ({ kind: 'credit', status: 'succeeded', reason: 'trial_signup', funding_status, amount_cents }) as never;
@@ -49,6 +49,29 @@ describe('accountBar', () => {
     const bar = accountBar({ ...base, balance: 0, payments: [topup('held'), topup('expired', 500)] });
     expect(bar?.tone).toBe('amber');
     expect(bar?.message).toMatch(/^\$25(\.00)? you paid hasn’t reached your balance yet/);
+  });
+
+  it('is amber for a deposit still under way once it is late, whatever the balance', () => {
+    const late = new Set(['p1']);
+    const one = (p: object, id = 'p1') => ({ ...p, id }) as never;
+    for (const status of ['queued', 'signed', 'submitted', 'in_block']) {
+      const bar = accountBar({ ...base, balance: 0, payments: [one(topup(status))], late });
+      expect(bar?.tone).toBe('amber');
+      expect(bar?.message).toBe(
+        '$20.00 you paid hasn’t reached your balance yet. We’re on it; nothing more is charged.',
+      );
+    }
+    expect(accountBar({ ...base, payments: [one(topup('signed'))], late })?.tone).toBe('amber');
+    // Landed since, or another deposit that is not late yet: no bar.
+    expect(accountBar({ ...base, payments: [one(topup('finalized'))], late })).toBeNull();
+    expect(accountBar({ ...base, payments: [one(topup('signed'), 'p2')], late })).toBeNull();
+  });
+
+  it('does not say a granted credit was paid for', () => {
+    expect(accountBar({ ...base, payments: [credit('held')] })?.message).toMatch(/^\$1\.00 in credits hasn’t reached/);
+    expect(accountBar({ ...base, payments: [credit('held'), topup('held')] })?.message).toMatch(
+      /^\$21\.00 hasn’t reached/,
+    );
   });
 
   it('is not red at $0 while a credit or top-up is on its way', () => {
@@ -94,17 +117,16 @@ describe('pendingDeposits', () => {
 });
 
 describe('shouldPollFunding', () => {
-  const since = 1_000_000;
   it('polls while a deposit is under way, for two minutes at most', () => {
-    expect(shouldPollFunding([credit('queued')], since, since + 5_000)).toBe(true);
-    expect(shouldPollFunding([credit('in_block')], since, since + FUNDING_GIVE_UP_MS - 1)).toBe(true);
-    expect(shouldPollFunding([credit('queued')], since, since + FUNDING_GIVE_UP_MS)).toBe(false);
+    expect(shouldPollFunding([credit('queued')], 5_000)).toBe(true);
+    expect(shouldPollFunding([credit('in_block')], FUNDING_GIVE_UP_MS - 1)).toBe(true);
+    expect(shouldPollFunding([credit('queued')], FUNDING_GIVE_UP_MS)).toBe(false);
     expect(FUNDING_GIVE_UP_MS).toBe(120_000);
   });
 
   it('stops once nothing is pending', () => {
-    expect(shouldPollFunding([credit('finalized'), topup('held')], since, since + 5_000)).toBe(false);
-    expect(shouldPollFunding([], since, since)).toBe(false);
-    expect(shouldPollFunding(null, since, since)).toBe(false);
+    expect(shouldPollFunding([credit('finalized'), topup('held')], 5_000)).toBe(false);
+    expect(shouldPollFunding([], 0)).toBe(false);
+    expect(shouldPollFunding(null, 0)).toBe(false);
   });
 });

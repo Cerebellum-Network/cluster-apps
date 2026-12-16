@@ -5,7 +5,15 @@ import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 
 import { cardCreditStrip, planLine, trialCreditsReceived } from '~/billing/plans';
-import { useBalance, usePayments, usePlans, usePrices, useProfile, useStatements } from '~/billing/useBilling';
+import {
+  useBalance,
+  useLateDeposits,
+  usePayments,
+  usePlans,
+  usePrices,
+  useProfile,
+  useStatements,
+} from '~/billing/useBilling';
 import { pricesPart, pricingByModel, useMeterKey, useMonthInference } from '~/billing/useMonthUsage';
 import { monthOf } from '~/billing/usage';
 import { useCompute } from '~/compute/ComputeProvider';
@@ -105,6 +113,7 @@ const HomePage = () => {
   const plans = usePlans();
   const statements = useStatements();
   const payments = usePayments();
+  const late = useLateDeposits();
   const owner = useAccount().account ?? null;
   const compute = useCompute();
   const sandboxes = useSandboxes();
@@ -161,7 +170,8 @@ const HomePage = () => {
   };
 
   const line = planLine(profile.data?.plan, plans.data);
-  // As the account bar decides it (it shows nothing until the profile is read).
+  // As the account bar decides it (it shows nothing until the profile is read). A $0 it still holds back, until
+  // plans and payments are read, counts as shown: the row must not flash instead of the bar.
   const moneyInBar =
     !!profile.data &&
     !profile.error &&
@@ -170,6 +180,7 @@ const HomePage = () => {
       runwayDays: statement?.estimate?.runway_days ?? null,
       cardStrip: cardCreditStrip(plans.trials, !!profile.data.card, trialCreditsReceived(payments.data)),
       payments: payments.data ?? null,
+      late,
     });
   const signIn = meter.signIn ?? (compute.status === 'needs-signing' ? compute.retry : undefined);
 

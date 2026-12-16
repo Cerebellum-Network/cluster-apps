@@ -1,7 +1,7 @@
-import { Box, Button, Stack, Typography } from '@cluster-apps/ui';
+import { Box, Button, Stack, Tooltip, Typography } from '@cluster-apps/ui';
 import { Link } from '@mui/material';
 import { ErrorOutline, WarningAmber } from '@mui/icons-material';
-import { useMemo, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import { NavLink } from 'react-router-dom';
 
 import { accountBar } from '~/billing/accountBar';
@@ -113,6 +113,54 @@ const ROW = {
   warn: { bg: color.warningTint, fg: color.warning, Icon: WarningAmber, word: 'Warning' },
 } as const;
 
+/** Read by screen readers, not shown. */
+const visuallyHidden = {
+  position: 'absolute',
+  width: 1,
+  height: 1,
+  padding: 0,
+  margin: -1,
+  overflow: 'hidden',
+  clip: 'rect(0 0 0 0)',
+  whiteSpace: 'nowrap',
+  border: 0,
+} as const;
+
+/**
+ * One item. What to do about it (`detail`) shows on hover and when the action
+ * has keyboard focus, and is the action's description to a screen reader.
+ */
+const AttentionRow = ({ item }: { item: AttentionItem }) => {
+  const { bg, fg, Icon, word } = ROW[item.tone];
+  const detailId = useId();
+  return (
+    // A fragment, not a string: MUI would also put a string in the row's `title`.
+    <Tooltip title={<>{item.detail}</>} describeChild>
+      <Stack
+        direction="row"
+        alignItems="center"
+        gap="10px"
+        sx={{ position: 'relative', backgroundColor: bg, borderRadius: '10px', padding: '8px 14px' }}
+      >
+        <Icon titleAccess={word} sx={{ fontSize: 18, color: fg, flexShrink: 0 }} />
+        <Typography sx={{ ...text.body, color: color.text, flex: 1, minWidth: 0 }}>{item.title}</Typography>
+        <Box component="span" id={detailId} sx={visuallyHidden}>
+          {item.detail}
+        </Box>
+        <Link
+          component={NavLink}
+          to={item.to}
+          aria-describedby={detailId}
+          underline="hover"
+          sx={{ fontSize: 13, fontWeight: 600, color: fg, flexShrink: 0, whiteSpace: 'nowrap' }}
+        >
+          {item.action}
+        </Link>
+      </Stack>
+    </Tooltip>
+  );
+};
+
 /**
  * Needs attention, above the charts: one tinted row per item (icon, one
  * sentence, an action on the right), three at most until "Show N more".
@@ -124,31 +172,9 @@ export const Attention = ({ items }: { items: AttentionItem[] }) => {
   const shown = open ? items : items.slice(0, ATTENTION_SHOWN);
   return (
     <Stack component="section" aria-label="Needs attention" spacing="6px">
-      {shown.map((i) => {
-        const { bg, fg, Icon, word } = ROW[i.tone];
-        return (
-          <Stack
-            key={i.title}
-            direction="row"
-            alignItems="center"
-            gap="10px"
-            sx={{ backgroundColor: bg, borderRadius: '10px', padding: '8px 14px' }}
-          >
-            <Icon titleAccess={word} sx={{ fontSize: 18, color: fg, flexShrink: 0 }} />
-            <Typography sx={{ ...text.body, color: color.text, flex: 1, minWidth: 0 }} title={i.detail}>
-              {i.title}
-            </Typography>
-            <Link
-              component={NavLink}
-              to={i.to}
-              underline="hover"
-              sx={{ fontSize: 13, fontWeight: 600, color: fg, flexShrink: 0, whiteSpace: 'nowrap' }}
-            >
-              {i.action}
-            </Link>
-          </Stack>
-        );
-      })}
+      {shown.map((i) => (
+        <AttentionRow key={i.title} item={i} />
+      ))}
       {items.length > ATTENTION_SHOWN && (
         <Box>
           <Link

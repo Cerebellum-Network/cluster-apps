@@ -5,7 +5,7 @@ import { useLocation } from 'react-router-dom';
 import { Box, styled, MobileOverlay } from '@cluster-apps/ui';
 
 import { AppHeader } from '../AppHeader';
-import { AccountBarStrip } from '../FundsNotice';
+import { AccountBarStrip } from '../AccountBarStrip';
 import { color } from '~/theme/tokens';
 import { useApplicationTour } from '~/components/ApplicationTour';
 

@@ -1,7 +1,8 @@
 import { Typography } from '@cluster-apps/ui';
 import { NamedSteps } from './TourController';
 
-export const initialTourSteps: NamedSteps = [
+/** Where both tours start. */
+const initialTourSteps: NamedSteps = [
   {
     selector: '[data-tour="bucket"]',
     content: (
@@ -12,8 +13,6 @@ export const initialTourSteps: NamedSteps = [
     ),
   },
 ];
-
-initialTourSteps.name = 'initialTourSteps';
 
 export const createBucketTourSteps: NamedSteps = [...initialTourSteps];
 
