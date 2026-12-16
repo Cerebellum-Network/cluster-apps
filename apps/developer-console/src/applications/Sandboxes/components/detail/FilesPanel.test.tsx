@@ -41,6 +41,7 @@ const compute: Compute = {
   onAuthError: vi.fn(),
   retry: vi.fn(),
   ensureBucket: vi.fn(),
+  refreshBuckets: async () => {},
   tokenExpiresAt: null,
   storeTokenAsSecret: null,
 };

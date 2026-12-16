@@ -222,6 +222,7 @@ describe('usePolled', () => {
     onAuthError,
     retry: vi.fn(),
     ensureBucket: vi.fn(),
+    refreshBuckets: async () => {},
     tokenExpiresAt: null,
     storeTokenAsSecret: null,
   });

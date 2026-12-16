@@ -11,7 +11,7 @@ import { monthOf } from '~/billing/usage';
 import { Section } from '~/components';
 import { useCompute } from '~/compute/ComputeProvider';
 import { shortId } from '~/compute/format';
-import { useSandboxes } from '~/compute/hooks';
+import { useBucketWatch, useSandboxes } from '~/compute/hooks';
 import { isLive } from '~/compute/types';
 import { docsConfig } from '~/docs/docsConfig';
 import { inferenceConfig } from '~/inference/inferenceConfig';
@@ -139,6 +139,7 @@ const InferenceGuideBody = ({ onSwitch }: { onSwitch: (id: GuideId) => void }) =
 /** Step 4 of the agent guide: the example's sandbox, once one starts after the guide opened. */
 const AgentRun = ({ since }: { since: number }) => {
   const compute = useCompute();
+  useBucketWatch(); // a new account gets its bucket from step 1's cere login, in another tab
   const list = useSandboxes();
   const run = useMemo(() => newestExampleRun(list.data?.items ?? [], since), [list.data, since]);
   if (compute.status === 'needs-signing')

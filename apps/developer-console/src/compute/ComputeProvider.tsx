@@ -39,6 +39,8 @@ export interface Compute {
   retry: () => void;
   /** Create the billing bucket when there is none (wallet consent). */
   ensureBucket: () => Promise<string>;
+  /** Read the wallet's buckets again when there was none (see `useBucketWatch`). */
+  refreshBuckets: () => Promise<void>;
   /** When the console's COMPUTE token stops working (ms since the epoch); set when `status` is `ready`. */
   tokenExpiresAt: number | null;
   /**
@@ -58,7 +60,7 @@ const TOKEN_MESSAGES = {
 export const ComputeContext = createContext<Compute | null>(null);
 
 export function ComputeProvider({ children }: { children: ReactNode }) {
-  const { buckets, loading, error: bucketsError, ensureBucket } = useOwnerBuckets();
+  const { buckets, loading, error: bucketsError, ensureBucket, refresh: refreshBuckets } = useOwnerBuckets();
   const configured = isComputeConfigured();
   const bucketId = buckets[0]?.id ?? null;
   // No gateway, no token: the wallet is not asked to sign for a gateway that isn't there.
@@ -110,6 +112,7 @@ export function ComputeProvider({ children }: { children: ReactNode }) {
       onAuthError,
       retry,
       ensureBucket,
+      refreshBuckets,
       tokenExpiresAt: status === 'ready' ? tokenExpiresAt : null,
       storeTokenAsSecret: status === 'ready' ? storeToken : null,
     };
@@ -123,6 +126,7 @@ export function ComputeProvider({ children }: { children: ReactNode }) {
     onAuthError,
     retry,
     ensureBucket,
+    refreshBuckets,
     tokenExpiresAt,
     storeToken,
   ]);
