@@ -178,7 +178,7 @@ export function ProviderEarnings() {
                 label={`Earned, ${days} days`}
                 value={cereText(e.rewarded)}
                 unit="CERE"
-                sub={`${e.eras_in_window.toLocaleString('en-US')} eras paid`}
+                sub={`${e.eras_in_window.toLocaleString('en-US')} ${e.eras_in_window === 1 ? 'era' : 'eras'} paid`}
               />
               <Figure
                 label="Last payout"
