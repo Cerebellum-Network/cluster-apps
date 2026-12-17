@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   AGENT_IMAGE,
+  AGENT_NAME,
   AGENT_OUTPUT,
   agentCommands,
   guideParam,
@@ -10,6 +11,7 @@ import {
   isExampleAgent,
   newestExampleRun,
 } from './guides';
+import langgraph from '../Agents/examples/langgraph.json';
 
 const GW = 'https://inference-gateway.compute.dev.ddcdragon.com';
 
@@ -35,6 +37,13 @@ describe('agentCommands', () => {
     expect(python).toContain(`retain=["${AGENT_OUTPUT}"]`);
     expect(python).toContain('for stream, text in sb.logs():');
     expect(python).not.toContain('sb.exec');
+  });
+
+  it('labels the run with the example’s own name, before the command the sandbox runs', () => {
+    expect(AGENT_NAME).toBe(langgraph.name);
+    const { cli, python } = agentCommands(GW);
+    expect(cli.split('  -- ')[0]).toContain('  --label agent=langgraph \\\n');
+    expect(python).toContain('    labels={"agent": "langgraph"},\n');
   });
 
   it('puts no key on a command line', () => {
