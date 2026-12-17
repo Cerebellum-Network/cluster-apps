@@ -65,6 +65,19 @@ function timeFormats(starts: number[], stepMs: number) {
   };
 }
 
+/** A reading with no neighbour makes no line: it is drawn as a point, or it would not show at all. */
+const lonePoint =
+  (s: TimeSeries) =>
+  ({ key, index, cx, cy }: { key?: string | null; index?: number; cx?: number; cy?: number }) => {
+    const at = (i: number) => s.values[i] ?? null;
+    const i = index ?? 0;
+    return at(i) !== null && at(i - 1) === null && at(i + 1) === null ? (
+      <circle key={key} cx={cx} cy={cy} r={3} fill={s.color} />
+    ) : (
+      <g key={key} />
+    );
+  };
+
 export interface TimeSeries {
   key: string;
   label: string;
@@ -91,10 +104,13 @@ export function TimeChart({
   tableLabel = 'Hour',
   levels = [],
   axisWidth = 48,
+  max,
 }: {
   starts: number[];
   stepMs: number;
   series: TimeSeries[];
+  /** The top of the y-axis when the measure has a fixed whole (100 %, the machine's memory). */
+  max?: number;
   /** Levels across the chart (request, limit); the y-axis always reaches the highest. */
   levels?: ChartLevel[];
   /** Room for the y-axis labels, in px. */
@@ -141,7 +157,8 @@ export function TimeChart({
               tickLine={false}
               axisLine={false}
               allowDecimals
-              domain={[0, (max: number) => Math.max(max, ...levels.map((l) => l.value))]}
+              ticks={max === undefined ? undefined : [0, max / 2, max]}
+              domain={[0, max ?? ((top: number) => Math.max(top, ...levels.map((l) => l.value)))]}
             />
             {levels.map((l) => (
               <ReferenceLine
@@ -203,7 +220,7 @@ export function TimeChart({
                 strokeWidth={2}
                 strokeLinecap="round"
                 strokeLinejoin="round"
-                dot={false}
+                dot={lonePoint(s)}
                 connectNulls={false}
                 activeDot={{ r: 4, stroke: color.surface, strokeWidth: 2 }}
                 isAnimationActive={false}

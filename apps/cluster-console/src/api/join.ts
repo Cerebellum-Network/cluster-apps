@@ -45,9 +45,21 @@ export interface MachineReport {
     net_in_bytes_per_s: number;
     net_out_bytes_per_s: number;
     uptime_s: number;
+    /** Each GPU at the report; one that does not say its use is left out (hardware.gpus names them all). */
+    gpus?: GPULoad[];
   };
   /** What the agent found wrong on the machine, in words. */
   problems?: string[];
+}
+
+export interface GPULoad {
+  /** Its number on the machine, from 0. */
+  index: number;
+  name: string;
+  use_percent: number;
+  memory_used_mb: number;
+  memory_total_mb: number;
+  temperature_c?: number;
 }
 
 /** A machine's load averaged over one clock hour. */
@@ -55,8 +67,16 @@ export interface HourLoad {
   hour: string;
   cpu_percent: number;
   memory_used_mb: number;
+  disk_used_gb: number;
   net_in_bytes_per_s: number;
   net_out_bytes_per_s: number;
+  gpus?: { index: number; use_percent: number; memory_used_mb: number; temperature_c?: number }[];
+}
+
+/** One machine's load over time, oldest first; an hour with none reported is absent. */
+export interface MachineLoad {
+  hours_back: number;
+  hours: HourLoad[];
 }
 
 export interface Machine {
@@ -72,8 +92,6 @@ export interface Machine {
   reported_days?: { day: string; hours: number }[];
   /** The first hour the backend kept for it: hours before are unknown, not missed. */
   reported_since?: string;
-  /** Its load per clock hour over the last 24, oldest first, an hour with none left out; only in mine/all. */
-  load_hours?: HourLoad[];
 }
 
 export interface CheckResult {
@@ -178,6 +196,9 @@ export const joinApi = (api: ConsoleApi) => ({
   },
   /** Every invite the wallet has held, one per machine; empty when it never held one. */
   mineAll: (signal?: AbortSignal) => api.get<MyMachines>('/invites/mine/all', undefined, signal),
+  /** How busy one of the wallet's machines was in each of the last hours. */
+  load: (id: string, hours: number, signal?: AbortSignal) =>
+    api.get<MachineLoad>(`/invites/mine/${encodeURIComponent(id)}/load`, { hours }, signal),
   /** The invite for the wallet's next machine, taken by the wallet itself (its machines have all joined). */
   another: () => api.post<ProviderInvite>('/invites/another', {}),
   /** The wallet takes its own machine out: the cluster removes the node and takes its deposit back. */

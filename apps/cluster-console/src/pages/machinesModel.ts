@@ -50,6 +50,13 @@ function status(inv: ProviderInvite): [Tone, string] {
   return ['primary', 'Connecting'];
 }
 
+/** "8 × NVIDIA A100", or each kind with its count; the memory nvidia-smi adds to a name is left out. */
+export function gpuKinds(names: string[]): string {
+  const n = new Map<string, number>();
+  for (const name of names.map((x) => x.replace(/ \(\d+ MiB\)$/, ''))) n.set(name, (n.get(name) ?? 0) + 1);
+  return [...n].map(([name, c]) => (c > 1 ? `${c} × ${name}` : name)).join(', ');
+}
+
 export function machineRows(list: ProviderInvite[]): MachineRow[] {
   return list
     .filter((inv) => inv.machine || inv.status !== 'revoked') // a revoked invite that never got a machine is noise
@@ -66,7 +73,7 @@ export function machineRows(list: ProviderInvite[]): MachineRow[] {
               `${hw.cpus} cores`,
               hw.memory_mb > 0 && `${Math.round(hw.memory_mb / 1024)} GB`,
               `${hw.disk_free_gb} GB free`,
-              ...(hw.gpus ?? []),
+              gpuKinds(hw.gpus ?? []),
             ]
               .filter(Boolean)
               .join(' · ')
@@ -96,3 +103,6 @@ export function nextMachine(all: MyMachines | null): NextMachine {
   const live = all.invites.filter((i) => i.status !== 'revoked' && i.status !== 'expired').length;
   return live >= all.max ? { kind: 'limit', max: all.max } : { kind: 'none' };
 }
+
+/** The page of one of the provider's nodes, by its invite: a machine has one before it has a node key. */
+export const nodePath = (id: string) => `/provider/nodes/${encodeURIComponent(id)}`;

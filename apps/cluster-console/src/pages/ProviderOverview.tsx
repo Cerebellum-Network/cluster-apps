@@ -23,7 +23,7 @@ import { ago, shortTime } from '~/format';
 import { usePoll } from '~/hooks/useView';
 import { useSession } from '~/session/SessionProvider';
 
-import { machineRows, type MachineRow } from './machinesModel';
+import { machineRows, type MachineRow, nodePath } from './machinesModel';
 import { ConnectButton, useMyMachines } from './MyMachines';
 import {
   cereText,
@@ -262,7 +262,7 @@ export function ProviderOverview() {
                     rowKey={(r) => r.id}
                     rowHeight={56}
                     empty="No machines yet."
-                    onOpen={(r) => navigate(`/provider/nodes?machine=${encodeURIComponent(r.id)}`)}
+                    onOpen={(r) => navigate(nodePath(r.id))}
                     columns={[
                       {
                         label: 'Node',

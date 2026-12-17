@@ -100,6 +100,6 @@ export const earningsApi = (api: ConsoleApi) => ({
       provider ? { days, before, limit, provider } : { days, before, limit },
       signal,
     ),
-  /** The wallet's own nodes: what each did and earned in the last 24 hours. */
-  nodes: (signal?: AbortSignal) => api.get<NodeEarnings>('/earnings/nodes', undefined, signal),
+  /** The wallet's own nodes: what each did and earned in the last hours. */
+  nodes: (hours: number, signal?: AbortSignal) => api.get<NodeEarnings>('/earnings/nodes', { hours }, signal),
 });

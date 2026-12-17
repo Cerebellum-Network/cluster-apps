@@ -1,9 +1,21 @@
+import { gpuKinds } from './machinesModel';
 import { describe, expect, it } from 'vitest';
 
 import type { NodeEarning, NodeUsed } from '~/api/earnings';
 import type { HourLoad, Machine } from '~/api/join';
 
-import { disk, earningOf, hourBars, kindRows, onFor, share, workText } from './nodeHealthModel';
+import {
+  disk,
+  earningOf,
+  gpuRows,
+  hourStarts,
+  kindRows,
+  mean,
+  onFor,
+  share,
+  valuesAt,
+  workText,
+} from './nodeHealthModel';
 
 const used = (p: Partial<NodeUsed> = {}): NodeUsed => ({
   puts: 95,
@@ -48,27 +60,55 @@ describe('a node’s work', () => {
 
 describe('a machine’s load', () => {
   const now = Date.parse('2026-12-17T13:20:00Z');
-  const load = (hour: string, cpu: number): HourLoad => ({
+  const load = (hour: string, cpu: number, gpus?: HourLoad['gpus']): HourLoad => ({
     hour,
     cpu_percent: cpu,
     memory_used_mb: 700,
+    disk_used_gb: 4,
     net_in_bytes_per_s: 0,
     net_out_bytes_per_s: 0,
+    gpus,
   });
 
-  it('is one bar per hour up to now, a missing hour left as a gap', () => {
-    const bars = hourBars(
+  it('has a place for every hour up to now; one with no report is unknown, not zero', () => {
+    const starts = hourStarts(24, now);
+    expect(starts).toHaveLength(24);
+    expect(new Date(starts[0]).toISOString()).toBe('2026-12-16T14:00:00.000Z');
+    expect(new Date(starts[23]).toISOString()).toBe('2026-12-17T13:00:00.000Z');
+    const cpu = valuesAt(
+      starts,
       [load('2026-12-16T13:00:00Z', 9), load('2026-12-17T11:00:00Z', 5), load('2026-12-17T13:00:00Z', 0)],
-      now,
       (h) => h.cpu_percent,
-      (h) => `${h.cpu_percent}%`,
     );
-    expect(bars).toHaveLength(24);
-    expect(bars[23]).toEqual({ hour: '2026-12-17T13:00:00.000Z', value: 0, text: '0%' });
-    expect(bars[22]).toMatchObject({ value: null, text: 'no report' });
-    expect(bars[21].value).toBe(5);
-    expect(bars[0].hour).toBe('2026-12-16T14:00:00.000Z');
-    expect(hourBars(undefined, now, () => 1, String).every((b) => b.value === null)).toBe(true);
+    expect(cpu.slice(21)).toEqual([5, null, 0]);
+    expect(cpu.slice(0, 21).every((v) => v === null)).toBe(true);
+    expect(mean(cpu)).toBe(2.5);
+    expect(mean(valuesAt(starts, undefined, (h) => h.cpu_percent))).toBeNull();
+    expect(hourStarts(168, now)).toHaveLength(168);
+  });
+
+  it('lists every GPU, also one that does not say how busy it is', () => {
+    const g = (index: number, name = 'NVIDIA A100') => ({
+      index,
+      name,
+      use_percent: 50,
+      memory_used_mb: 1,
+      memory_total_mb: 81920,
+    });
+    const m = (names: string[], gpus?: object[]) =>
+      ({ report: { hardware: { gpus: names }, load: gpus && { gpus } } }) as unknown as Machine;
+    const rows = gpuRows(
+      m(['NVIDIA A100 (81920 MiB)', 'NVIDIA A100 (81920 MiB)', 'NVIDIA L4 (23034 MiB)'], [g(0), g(1)]),
+    );
+    expect(rows.map((r) => [r.index, r.name, !!r.load])).toEqual([
+      [0, 'NVIDIA A100', true],
+      [1, 'NVIDIA A100', true],
+      [2, 'NVIDIA L4 (23034 MiB)', false],
+    ]);
+    expect(gpuKinds(rows.map((r) => r.name))).toBe('2 × NVIDIA A100, NVIDIA L4');
+    expect(gpuRows(m([], [g(0)]))).toHaveLength(1);
+    expect(gpuRows(m(['L4']))[0].load).toBeNull();
+    expect(gpuRows({ report: {} } as unknown as Machine)).toEqual([]);
   });
 
   it('counts the used disk only when the agent reports its size', () => {
