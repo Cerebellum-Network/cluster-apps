@@ -15,6 +15,10 @@ export interface MachineRow {
   name: string;
   host: string;
   hardware: string;
+  /** Whether it has a GPU; null before its first report. */
+  gpu: boolean | null;
+  /** The node key, once the machine reported. */
+  nodeKey: string | null;
   status: [Tone, string];
   /** The last report, ISO; null before the first. */
   lastReport: string | null;
@@ -36,8 +40,10 @@ function status(inv: ProviderInvite): [Tone, string] {
     return inv.left_at ? ['neutral', 'Left'] : ['neutral', 'Removed'];
   }
   if (inv.status === 'expired') return ['neutral', 'Expired'];
-  if (stage === 'joined')
-    return inv.machine && !inv.machine.online ? ['danger', 'Offline'] : ['success', 'In the cluster'];
+  if (stage === 'joined') {
+    if (inv.machine && !inv.machine.online) return ['danger', 'Offline'];
+    return inv.machine?.report.problems?.length ? ['warning', 'Needs attention'] : ['success', 'In the cluster'];
+  }
   if (stage === 'leaving') return ['warning', 'Leaving'];
   if (stage === 'left') return ['neutral', 'Left'];
   if (!inv.machine) return ['primary', 'Waiting for the command'];
@@ -65,6 +71,8 @@ export function machineRows(list: ProviderInvite[]): MachineRow[] {
               .filter(Boolean)
               .join(' · ')
           : '—',
+        gpu: hw ? (hw.gpus?.length ?? 0) > 0 : null,
+        nodeKey: m?.node_key ?? null,
         status: st,
         lastReport: m?.last_report_at ?? null,
         connecting: st[1] === 'Connecting' || st[1] === 'Waiting for the command',

@@ -35,7 +35,28 @@ export interface MachineReport {
   name?: string;
   ports?: Record<string, number>;
   hardware?: { cpus: number; memory_mb: number; disk_free_gb: number; gpus?: string[] };
+  /** How busy the machine was since its last report; absent from an agent that does not measure it. */
+  load?: {
+    cpu_percent: number;
+    memory_used_mb: number;
+    disk_total_gb: number;
+    /** What the node's own data takes on the disk. */
+    node_data_mb: number;
+    net_in_bytes_per_s: number;
+    net_out_bytes_per_s: number;
+    uptime_s: number;
+  };
+  /** What the agent found wrong on the machine, in words. */
   problems?: string[];
+}
+
+/** A machine's load averaged over one clock hour. */
+export interface HourLoad {
+  hour: string;
+  cpu_percent: number;
+  memory_used_mb: number;
+  net_in_bytes_per_s: number;
+  net_out_bytes_per_s: number;
 }
 
 export interface Machine {
@@ -51,6 +72,8 @@ export interface Machine {
   reported_days?: { day: string; hours: number }[];
   /** The first hour the backend kept for it: hours before are unknown, not missed. */
   reported_since?: string;
+  /** Its load per clock hour over the last 24, oldest first, an hour with none left out; only in mine/all. */
+  load_hours?: HourLoad[];
 }
 
 export interface CheckResult {

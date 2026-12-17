@@ -47,6 +47,48 @@ export interface EarnedErasPage {
   more: boolean;
 }
 
+/** A node's work, from the eras' usage documents. */
+export interface NodeUsed {
+  puts: number;
+  gets: number;
+  stored_bytes: number;
+  transferred_bytes: number;
+  cpu_units: number;
+  ram_units: number;
+  gpu_units: number;
+}
+
+export interface NodeHour {
+  hour: string;
+  eras: number;
+  used: NodeUsed;
+  earned: string;
+  /** verifying while any of its eras is still to be paid; unpaid when the paid ones gave this provider nothing. */
+  payout: 'paid' | 'verifying' | 'unpaid';
+}
+
+/** One node's work and its part of the account's rewards. */
+export interface NodeEarning {
+  node_key: string;
+  used: NodeUsed;
+  earned: string;
+  earned_by: { storage: string; delivery: string; requests: string; compute: string };
+  verifying_eras: number;
+  /** Newest first. */
+  hours: NodeHour[];
+}
+
+/**
+ * The rewards paid in the last hours split between the nodes by what each
+ * one's work was worth. `not_split` is of eras whose work per node was not recorded.
+ */
+export interface NodeEarnings {
+  account: string;
+  hours_back: number;
+  nodes: NodeEarning[];
+  not_split: { eras: number; rewarded: string };
+}
+
 export const earningsApi = (api: ConsoleApi) => ({
   /** `provider` is an account the wallet acts for; omitted, the wallet's own. */
   read: (days: number, provider?: string | null, signal?: AbortSignal) =>
@@ -58,4 +100,6 @@ export const earningsApi = (api: ConsoleApi) => ({
       provider ? { days, before, limit, provider } : { days, before, limit },
       signal,
     ),
+  /** The wallet's own nodes: what each did and earned in the last 24 hours. */
+  nodes: (signal?: AbortSignal) => api.get<NodeEarnings>('/earnings/nodes', undefined, signal),
 });

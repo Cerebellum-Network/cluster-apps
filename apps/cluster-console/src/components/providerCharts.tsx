@@ -2,6 +2,7 @@ import { Box, Stack, Typography } from '@cluster-apps/ui';
 import { Tooltip } from '@mui/material';
 
 import { color, text } from '~/components/ui';
+import type { Bar } from '~/pages/nodeHealthModel';
 import { cereText, possibleHours } from '~/pages/providerModel';
 
 const dayLabel = (day: string) =>
@@ -100,5 +101,53 @@ export function ReportStrip({
         </Tooltip>
       ))}
     </Stack>
+  );
+}
+
+const hourLabel = (iso: string) =>
+  new Date(iso).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false });
+
+/**
+ * One measure of a machine over the last 24 hours, a bar per clock hour on a
+ * scale from 0 to `max`. An hour with no report is a gap with a faint base,
+ * not a zero.
+ */
+export function HourBars({ label, bars, max, scale }: { label: string; bars: Bar[]; max: number; scale: string }) {
+  const known = bars.filter((b) => b.value !== null).length;
+  return (
+    <Box role="img" aria-label={`${label}, last 24 hours: reported in ${known} of them`}>
+      <Stack direction="row" justifyContent="space-between" sx={{ marginBottom: '4px' }}>
+        <Typography sx={{ fontSize: 13, fontWeight: 600 }}>{label}</Typography>
+        <Typography sx={text.caption}>{scale}</Typography>
+      </Stack>
+      <Stack
+        direction="row"
+        alignItems="flex-end"
+        spacing="2px"
+        sx={{ height: 44, borderBottom: `1px solid ${color.grid}` }}
+      >
+        {bars.map((b) => (
+          <Tooltip key={b.hour} title={`${hourLabel(b.hour)}: ${b.text}`}>
+            <Box sx={{ flex: 1, height: '100%', display: 'flex', alignItems: 'flex-end' }}>
+              {b.value !== null && (
+                <Box
+                  sx={{
+                    width: '100%',
+                    height: max > 0 ? `${Math.min(100, (b.value / max) * 100)}%` : 0,
+                    minHeight: '2px',
+                    borderRadius: '2px 2px 0 0',
+                    backgroundColor: color.primary,
+                  }}
+                />
+              )}
+            </Box>
+          </Tooltip>
+        ))}
+      </Stack>
+      <Stack direction="row" justifyContent="space-between" sx={{ marginTop: '4px' }}>
+        <Typography sx={text.caption}>{hourLabel(bars[0].hour)}</Typography>
+        <Typography sx={text.caption}>Now</Typography>
+      </Stack>
+    </Box>
   );
 }

@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { Link as RouterLink, useOutletContext } from 'react-router-dom';
+import { Link as RouterLink, useNavigate, useOutletContext } from 'react-router-dom';
 import { Box, Stack, Typography } from '@cluster-apps/ui';
 import { Alert, Button } from '@mui/material';
 
@@ -77,6 +77,7 @@ const CERE = (planck: string) => (
 export function ProviderOverview() {
   const { api, info } = useSession();
   const { provider } = useOutletContext<ShellContext>();
+  const navigate = useNavigate();
   // The machines are the wallet's own; a provider it acts for shows earnings only.
   const own = !provider || provider.self;
   const machines = useMyMachines(api);
@@ -261,6 +262,7 @@ export function ProviderOverview() {
                     rowKey={(r) => r.id}
                     rowHeight={56}
                     empty="No machines yet."
+                    onOpen={(r) => navigate(`/provider/nodes?machine=${encodeURIComponent(r.id)}`)}
                     columns={[
                       {
                         label: 'Node',
