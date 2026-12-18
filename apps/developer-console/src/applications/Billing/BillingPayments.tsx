@@ -6,6 +6,8 @@ import { ApiError, isUnconfirmed, toCents, type Account, type Payment } from '~/
 import { saveCheckoutAmount } from '~/billing/checkout';
 import { usePaymentApi } from '~/billing/useBilling';
 import { brandName, usd, longDate } from '~/billing/format';
+import { autoTopUpLimited, rangeText, topUpRange } from '~/billing/notices';
+import { dropHeldTopUp, holdTopUp, readHeldTopUp } from '~/billing/topUpKey';
 import { ComingSoon, Pill } from '~/components';
 import { color, text } from '~/theme/tokens';
 
@@ -14,22 +16,25 @@ import { color, text } from '~/theme/tokens';
  * AutoTopUp}.tsx) and rebuilt on @cluster-apps/ui, on payment-service's one
  * top-up call (POST …/topups):
  *  - With a saved card, a top-up is one off-session charge with an idempotency
- *    key held across retries, so a network failure cannot double-charge; a 402
- *    card_declined reads as "declined", nothing charged.
+ *    key held across retries and page reloads (topUpKey.ts), so a network
+ *    failure cannot double-charge; a 402 card_declined reads as "declined",
+ *    nothing charged.
  *  - Without a card (or "pay with a different card", `new_card`) the service
  *    answers with a Stripe Checkout URL, which charges the amount and saves the
  *    card; so does a saved-card charge the bank wants confirmed (3-D Secure).
  *    Any answer with a `checkout_url` is a redirect; on return the page carries
  *    `?checkout=success` and polls the reload briefly.
  *  - Auto-top-up needs a card; defaults $10 threshold / $20 amount. A declined
- *    card or a bank asking the cardholder pauses it; saving the settings resumes.
+ *    card or a bank asking the cardholder pauses it; saving the settings or a
+ *    new card resumes.
  */
 const PRESETS = [10, 25, 50, 100];
 
-/** Why auto top-up stopped (Account.auto_topup.paused); saving the settings resumes it. */
+/** Why auto top-up stopped (Account.auto_topup.paused); saving the settings or a new card resumes it. */
 const PAUSED: Record<NonNullable<Account['auto_topup']>['paused'] & string, string> = {
   declined: 'Paused: the last automatic charge was declined. Replace the card or resume to try it again.',
-  requires_action: 'Paused: your bank asked to confirm an automatic charge. Top up once by card, then resume.',
+  requires_action:
+    'Paused: your bank asked to confirm an automatic charge. Replace the card, or top up once by card and resume.',
   cap: 'Paused: a spending cap was reached. Resume to charge again.',
 };
 const DEFAULT_THRESHOLD = 10;
@@ -46,11 +51,11 @@ const Panel = styled(Box)(() => ({
 type TopUpStatus =
   | { kind: 'idle' }
   | { kind: 'processing' }
-  /** Paid; the on-chain deposit follows. */
-  | { kind: 'ok'; amount: number }
+  /** Paid; the on-chain deposit follows. `repeat`: the answer to a retry, so it may be the first try's charge. */
+  | { kind: 'ok'; amount: number; repeat: boolean }
   | { kind: 'declined' }
   /** Accepted by Stripe, not settled yet. */
-  | { kind: 'pending'; amount: number }
+  | { kind: 'pending'; amount: number; repeat: boolean }
   /** No answer or a 5xx: it may have been charged. */
   | { kind: 'unconfirmed' }
   | { kind: 'failed'; message: string };
@@ -77,8 +82,9 @@ export function BillingPayments({
   /** Close the Add funds dialog (the Cancel button). */
   onCancel: () => void;
   /** Idempotency key for a top-up of `amount` (and `newCard`), held by the page
-   *  so it survives this dialog closing; tied to the request body. */
-  idemKeyFor: (amount: number, newCard: boolean) => string;
+   *  so it survives this dialog closing; tied to the request body. `repeat`:
+   *  an earlier try under it got no definite answer. */
+  idemKeyFor: (amount: number, newCard: boolean) => { key: string; repeat: boolean };
   /** Drops the held key after a definite outcome (success / declined). */
   clearIdem: () => void;
 }) {
@@ -88,21 +94,29 @@ export function BillingPayments({
   const useCheckout = !card || newCard;
 
   // ── Top up ────────────────────────────────────────────────────────────────
-  const [input, setInput] = useState('25.00');
-  const [status, setStatus] = useState<TopUpStatus>({ kind: 'idle' });
+  // A charge sent before the page was reloaded, or the dialog closed, with no answer yet.
+  const [held, setHeld] = useState(() => readHeldTopUp(account));
+  const [input, setInput] = useState(held ? (held.cents / 100).toFixed(2) : '25.00');
+  const [status, setStatus] = useState<TopUpStatus>({ kind: held ? 'unconfirmed' : 'idle' });
   const [redirecting, setRedirecting] = useState(false);
 
   // The service refuses an amount outside the account's limits (invalid_amount), so the form does first.
   // No guessed range: until the account's limits arrive, nothing can be typed or chosen.
   const limits = profile?.topup_limits ?? null;
-  const min = limits ? limits.min_cents / 100 : NaN;
-  const max = limits ? limits.max_cents / 100 : NaN;
-  const inRange = (n: number) => !!limits && Number.isFinite(n) && n >= min && n <= max;
-  const range = limits ? `${usd(min)} to ${usd(max)}` : 'Reading your top-up limits…';
+  // A top-up now is also under what today leaves; auto top-up's amount is for any day.
+  const now = topUpRange(limits);
+  const range = rangeText(now);
+  const inRange = (n: number) => !!now && Number.isFinite(n) && n >= now.min && n <= now.max;
+  const autoMin = limits ? limits.min_cents / 100 : NaN;
+  const autoMax = limits ? limits.max_cents / 100 : NaN;
+  const autoInRange = (n: number) => Number.isFinite(n) && n >= autoMin && n <= autoMax;
+  const autoRange = limits ? `${usd(autoMin)} to ${usd(autoMax)}` : range;
 
   const amount = Number(input);
-  const outOfRange = input !== '' && Number.isFinite(amount) && !inRange(amount);
-  const valid = input !== '' && inRange(amount);
+  // Asking again about a charge already sent is allowed past today's limit: that charge may be what used it up.
+  const asksAgain = !!held && !useCheckout && toCents(amount) === held.cents;
+  const outOfRange = input !== '' && Number.isFinite(amount) && !inRange(amount) && !asksAgain;
+  const valid = input !== '' && (inRange(amount) || asksAgain);
 
   const edit = (next: string) => {
     if (!/^\d{0,6}(\.\d{0,2})?$/.test(next)) return;
@@ -116,32 +130,42 @@ export function BillingPayments({
     else setStatus({ kind: 'processing' });
     // The key is held by the page and tied to this body, so a retry after a
     // network failure reuses it and cannot double-charge.
-    const key = idemKeyFor(amount, withNewCard);
+    const { key, repeat } = idemKeyFor(amount, withNewCard);
+    if (!useCheckout) holdTopUp(account, toCents(amount), key);
     try {
       const p = await api.topUp(account, toCents(amount), withNewCard, key);
       if (p.checkout_url) {
         // Checkout: the amount is charged on Stripe's page (also when the bank
         // wants a saved-card charge confirmed). The return lands on the page.
+        dropHeldTopUp(account);
         saveCheckoutAmount(amount);
         window.location.assign(p.checkout_url);
         return;
       }
       clearIdem();
+      setHeld(null);
       setRedirecting(false);
       const paid = p.amount_cents / 100;
-      if (p.status === 'succeeded') setStatus({ kind: 'ok', amount: paid });
-      else if (p.status === 'processing') setStatus({ kind: 'pending', amount: paid });
+      if (p.status === 'succeeded') setStatus({ kind: 'ok', amount: paid, repeat });
+      else if (p.status === 'processing') setStatus({ kind: 'pending', amount: paid, repeat });
       else setStatus({ kind: 'failed', message: p.failure ?? `the payment is ${p.status.replace(/_/g, ' ')}` });
-      onPaid(p.status === 'succeeded' || p.status === 'processing' ? p.amount_cents : undefined);
+      // Nothing to wait for when a retry finds its first try already on the balance.
+      const coming = (p.status === 'succeeded' || p.status === 'processing') && p.funding_status !== 'finalized';
+      onPaid(coming ? p.amount_cents : undefined);
     } catch (e) {
       setRedirecting(false);
       if (e instanceof ApiError && (e.code === 'card_declined' || e.status === 402)) {
         clearIdem();
+        setHeld(null);
         setStatus({ kind: 'declined' });
       } else {
         // Keep the idempotency key so a retry cannot double-charge. Only a
         // saved-card charge can take money within this call; a Checkout one is
-        // paid on Stripe's page, so its failure here is a definite "no".
+        // paid on Stripe's page, so its failure here is a definite "no". A first
+        // try that was refused charged nothing; a refused retry says nothing of
+        // the try before it.
+        if (!repeat && !isUnconfirmed(e)) clearIdem();
+        setHeld(readHeldTopUp(account));
         const message = e instanceof Error ? e.message : String(e);
         setStatus(!useCheckout && isUnconfirmed(e) ? { kind: 'unconfirmed' } : { kind: 'failed', message });
       }
@@ -157,6 +181,7 @@ export function BillingPayments({
   const atAmount = auto ? auto.amount_cents / 100 : null;
   const autoOn = hasCard && auto != null;
   const paused = autoOn ? auto.paused : null;
+  const limited = autoOn && !paused && profile ? autoTopUpLimited(profile) : null;
   const lastAuto = payments?.find((p) => p.kind === 'topup_auto' && p.status === 'succeeded');
 
   const [thr, setThr] = useState('');
@@ -185,7 +210,7 @@ export function BillingPayments({
   const thrNum = Number(thr);
   const amtNum = Number(amt);
   // The threshold is any positive amount; what auto top-up adds is one top-up, so within the limits.
-  const autoValid = Number.isFinite(thrNum) && thrNum > 0 && inRange(amtNum);
+  const autoValid = Number.isFinite(thrNum) && thrNum > 0 && autoInRange(amtNum);
 
   return (
     <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} alignItems="stretch">
@@ -229,8 +254,8 @@ export function BillingPayments({
           value={input}
           onChange={(e) => edit(e.target.value)}
           error={outOfRange}
-          helperText={outOfRange ? `A top-up is ${range}` : limits ? `${range}, two decimals` : range}
-          disabled={!limits}
+          helperText={!now || now.usedUp ? range : outOfRange ? `A top-up is ${range}` : `${range}, two decimals`}
+          disabled={!now || now.usedUp}
           inputMode="decimal"
           sx={{ marginTop: '16px' }}
         />
@@ -290,7 +315,8 @@ export function BillingPayments({
 
         {status.kind === 'ok' && (
           <Alert severity="success" sx={{ marginTop: '16px' }} onClose={() => setStatus({ kind: 'idle' })}>
-            {usd(status.amount)} paid. It reaches your balance in a minute or two.
+            {usd(status.amount)} paid{status.repeat ? ', charged once' : ''}. It reaches your balance in a minute or
+            two.
           </Alert>
         )}
         {status.kind === 'declined' && (
@@ -300,12 +326,14 @@ export function BillingPayments({
         )}
         {status.kind === 'pending' && (
           <Alert severity="warning" sx={{ marginTop: '16px' }} onClose={() => setStatus({ kind: 'idle' })}>
-            {usd(status.amount)} is processing at the card provider. The balance updates when it clears.
+            {usd(status.amount)} is processing at the card provider{status.repeat ? ', charged once' : ''}. The balance
+            updates when it clears.
           </Alert>
         )}
         {status.kind === 'unconfirmed' && (
           <Alert severity="warning" sx={{ marginTop: '16px' }} onClose={() => setStatus({ kind: 'idle' })}>
-            We couldn’t confirm the top-up. Check your balance before trying again.
+            We couldn’t confirm the {valid ? `${usd(amount)} ` : ''}top-up. Try again with the same amount: if it was
+            already charged, it isn’t charged again.
           </Alert>
         )}
         {status.kind === 'failed' && (
@@ -340,6 +368,11 @@ export function BillingPayments({
                 {PAUSED[paused]}
               </Alert>
             )}
+            {limited && (
+              <Alert severity="info" sx={{ marginTop: '12px' }}>
+                {limited}
+              </Alert>
+            )}
             <Stack direction="row" spacing={1} marginTop="16px">
               <TextField
                 label="Below (USD)"
@@ -352,8 +385,8 @@ export function BillingPayments({
                 label="Add (USD)"
                 value={amt}
                 onChange={(e) => /^\d{0,6}(\.\d{0,2})?$/.test(e.target.value) && setAmt(e.target.value)}
-                error={!!limits && amt !== '' && !inRange(amtNum)}
-                helperText={range}
+                error={!!limits && amt !== '' && !autoInRange(amtNum)}
+                helperText={autoRange}
                 disabled={!limits}
                 inputMode="decimal"
                 size="small"

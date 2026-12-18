@@ -137,9 +137,16 @@ describe('transactions (board dv_13_bill)', () => {
       credit: true,
       details: 'Card •••• 4242',
     });
-    expect(transactionRow({ ...topup, card_last4: undefined, status: 'refunded' }).details).toBe(
-      'Card top-up · refunded',
-    );
+  });
+
+  it('a top-up whose money went back is not shown as added', () => {
+    expect(transactionRow({ ...topup, card_last4: undefined, status: 'refunded' })).toMatchObject({
+      tone: 'neutral',
+      amount: '$10.00',
+      credit: false,
+      details: 'Card top-up · refunded',
+    });
+    expect(transactionRow({ ...topup, status: 'disputed' }).details).toBe('Card •••• 4242 · disputed with your bank');
   });
 
   it('a charge: money out, empty details; one only on direct CERE is shown in CERE', () => {

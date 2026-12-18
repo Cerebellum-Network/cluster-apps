@@ -64,9 +64,9 @@ export const AccountBarStrip = () => {
         <Link
           component="button"
           type="button"
-          disabled={addCard.starting}
+          disabled={addCard.starting || !!addCard.blocked}
           aria-busy={addCard.starting}
-          onClick={() => void addCard.start(profile.data?.card ?? null)}
+          onClick={() => void addCard.start(profile.data?.card ?? null, { noticeShown: true })}
           sx={{ ...linkSx, font: 'inherit', fontWeight: 600, verticalAlign: 'baseline' }}
         >
           {bar.action.label}
@@ -79,7 +79,12 @@ export const AccountBarStrip = () => {
           {bar.action.label}
         </Link>
       )}
-      {isCard && addCard.error && (
+      {isCard && (addCard.blocked ?? addCard.notice) && (
+        <Box component="span" sx={{ display: 'block', marginTop: '4px' }}>
+          {addCard.blocked ?? addCard.notice}
+        </Box>
+      )}
+      {isCard && addCard.error && addCard.error !== addCard.blocked && (
         <Box component="span" role="alert" sx={{ display: 'block', marginTop: '4px', color: '#8e1c1c' }}>
           {addCard.error}
         </Box>
