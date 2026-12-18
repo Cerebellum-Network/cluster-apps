@@ -4,6 +4,7 @@ import { Box, Stack, Typography } from '@cluster-apps/ui';
 import { Button, ToggleButton, ToggleButtonGroup } from '@mui/material';
 
 import { earningsApi, type EarnedDay, type EarnedEra } from '~/api/earnings';
+import { feeShares, useChain, type FeeShares } from '~/chain/useChain';
 import type { ShellContext } from '~/components/Shell';
 import {
   CouldNotRead,
@@ -22,8 +23,19 @@ import {
 import { ago, shortKey, shortTime } from '~/format';
 import { useSession } from '~/session/SessionProvider';
 
-import { useEarnings } from './ProviderOverview';
-import { cereText, everyText, minutesText, payEveryMinutes, payoutsLate, shortfall, withOlder } from './providerModel';
+import { StaleRead, useEarnings } from './ProviderOverview';
+import {
+  cereText,
+  everyText,
+  minutesText,
+  notKnown,
+  payEveryMinutes,
+  payoutsLate,
+  readStale,
+  shareText,
+  shortfall,
+  withOlder,
+} from './providerModel';
 import { Alert } from '@mui/material';
 
 const PERIODS = [7, 30, 90] as const;
@@ -54,6 +66,7 @@ export function ProviderEarnings() {
   const [days, setDays] = useState<(typeof PERIODS)[number]>(30);
   const earnings = useEarnings(days, providerArg);
   const e = earnings.data;
+  const shares = useFeeShares(info?.cluster.id);
 
   // Both tables start short and grow by PAGE. Days are all here already; eras
   // past the newest come from the backend a page at a time.
@@ -116,9 +129,13 @@ export function ProviderEarnings() {
       </>
     );
 
+  const now = Date.now();
   const short = shortfall(e);
   const every = payEveryMinutes(e.eras);
-  const late = payoutsLate(e.last_paid, every, Date.now());
+  const unknown = notKnown(e, days, now);
+  const stale = readStale(e, now);
+  // A cluster that seems quiet while our reads are old is our gap, not the cluster's.
+  const late = stale === null ? payoutsLate(e.last_paid, every, now) : null;
   const anyShort = e.days.some((d) => shortfall(d) !== '0');
   const byDay = [...e.days].reverse();
   const eras = withOlder(e.eras, loaded);
@@ -147,6 +164,12 @@ export function ProviderEarnings() {
     <>
       {header}
       <Stack spacing={2}>
+        {stale !== null && <StaleRead minutes={stale} at={e.last_read_at} />}
+        {unknown && e.eras_in_window > 0 && (
+          <Alert severity="info">
+            <b>Not known yet.</b> {unknown}
+          </Alert>
+        )}
         {late !== null && every && (
           <Alert severity="warning">
             <b>The cluster has not paid an era for {minutesText(late)}.</b> Before that it paid {everyText(every)}; its
@@ -157,12 +180,14 @@ export function ProviderEarnings() {
           <Panel>
             <Stack spacing={1.25} alignItems="flex-start" sx={{ padding: '18px 4px' }}>
               <Typography component="h2" sx={{ fontSize: 18, fontWeight: 700 }}>
-                Nothing earned in the last {days} days
+                {unknown ? 'Not known yet' : `Nothing earned in the last ${days} days`}
               </Typography>
               <Typography sx={{ ...text.secondary, maxWidth: 560 }}>
-                {e.last_paid
-                  ? `Earnings show here once an era pays your nodes: their work is verified, then paid when the era’s payout finishes. The cluster last paid era ${e.last_paid.era}${e.last_paid.paid_at ? `, ${ago(e.last_paid.paid_at)}` : ''}, and it paid nothing to this wallet.`
-                  : 'This cluster has not paid any era yet, so there is nothing to show.'}
+                {unknown
+                  ? `${unknown} Your earnings show here once they are read.`
+                  : e.last_paid
+                    ? `Earnings show here once an era pays your nodes: their work is verified, then paid when the era’s payout finishes. The cluster last paid era ${e.last_paid.era}${e.last_paid.paid_at ? `, ${ago(e.last_paid.paid_at)}` : ''}, and it paid nothing to this wallet.`
+                    : 'This cluster has not paid any era yet, so there is nothing to show.'}
               </Typography>
               {own && (
                 <Button component={RouterLink} to="/provider/nodes" variant="outlined" size="small">
@@ -190,7 +215,17 @@ export function ProviderEarnings() {
                     : undefined
                 }
               />
-              {short !== '0' ? (
+              {short === '0' && unknown ? (
+                <Figure
+                  label="Paid in full"
+                  value="Not known yet"
+                  sub={
+                    e.unread_eras > 0
+                      ? `${e.unread_eras.toLocaleString('en-US')} ${e.unread_eras === 1 ? 'era is' : 'eras are'} not read yet`
+                      : 'Older payouts are still being read'
+                  }
+                />
+              ) : short !== '0' ? (
                 <Figure
                   label="Not paid in full"
                   value={cereText(short)}
@@ -303,14 +338,44 @@ export function ProviderEarnings() {
                   ? `At the end of each era, once its work is verified: ${everyText(every)} lately`
                   : 'At the end of each era, once its work is verified',
               ],
+              ['Taken first', <SharesText key="s" shares={shares} />],
               [
                 'Who is paid',
-                'The account that registered the node. The blockchain pays the account, not each node, so earnings are not split by node.',
+                'The account that registered the node. The blockchain pays the account, not each node; My nodes splits it between your nodes by what each one’s work was worth.',
               ],
             ]}
           />
         </Panel>
       </Stack>
+    </>
+  );
+}
+
+/** The cluster's fee shares, read from the chain once per cluster: undefined while reading, null when it cannot say. */
+function useFeeShares(cluster: string | undefined): FeeShares | null | undefined {
+  const chain = useChain();
+  const [shares, setShares] = useState<FeeShares | null | undefined>(undefined);
+  useEffect(() => {
+    if (!chain.api || !cluster) return;
+    let live = true;
+    feeShares(chain.api, cluster)
+      .then((s) => live && setShares(s))
+      .catch(() => live && setShares(null));
+    return () => {
+      live = false;
+    };
+  }, [chain.api, cluster]);
+  return chain.error && shares === undefined ? null : shares;
+}
+
+function SharesText({ shares }: { shares: FeeShares | null | undefined }) {
+  if (shares === undefined) return <>Reading from the blockchain…</>;
+  if (shares === null) return <>Not known: the blockchain could not be read.</>;
+  return (
+    <>
+      Of what customers pay for each era, {shareText(shares.clusterReserve)} goes to the cluster’s reserve,{' '}
+      {shareText(shares.validators)} to validators and {shareText(shares.treasury)} to the treasury. The rest is split
+      between the providers by their nodes’ work, so what you are paid is your part of that rest.
     </>
   );
 }

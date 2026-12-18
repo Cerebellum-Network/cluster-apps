@@ -36,7 +36,8 @@ import {
   payEveryMinutes,
   payoutsLate,
   recent,
-  sumDays,
+  notKnown,
+  readStale,
   uptime,
   uptimeText,
 } from './providerModel';
@@ -82,6 +83,8 @@ export function ProviderOverview() {
   const own = !provider || provider.self;
   const machines = useMyMachines(api);
   const earnings = useEarnings(30, own ? null : provider.account);
+  // The 7 days are the last 168 hours, as on Earnings: the backend sums them.
+  const week = useEarnings(7, own ? null : provider.account).data;
   const now = Date.now();
 
   const invites = useMemo(() => (own ? (machines.data?.invites ?? []) : []), [own, machines.data]);
@@ -95,10 +98,12 @@ export function ProviderOverview() {
   if (!machines.loaded || (earnings.loading && !earnings.data && !earnings.error)) return <Loading />;
 
   const nothingYet = rows.length === 0 && (!e || e.eras_in_window === 0);
-  const neverPaid = e && e.eras_in_window === 0 && inClusterCount > 0;
-  const week = e ? sumDays(e.days, 7, now) : null;
+  const unknown = e ? notKnown(e, 30, now) : null;
+  const stale = e ? readStale(e, now) : null;
+  const neverPaid = e && e.eras_in_window === 0 && inClusterCount > 0 && !unknown;
   const every = e ? payEveryMinutes(e.eras) : null;
-  const late = e ? payoutsLate(e.last_paid, every, now) : null;
+  // A cluster that seems quiet while our reads are old is our gap, not the cluster's.
+  const late = e && stale === null ? payoutsLate(e.last_paid, every, now) : null;
 
   return (
     <>
@@ -137,6 +142,19 @@ export function ProviderOverview() {
           >
             <b>{connecting[0].name === 'New machine' ? 'A machine' : connecting[0].name} is still connecting.</b> It
             starts earning once it is in the cluster.
+          </Alert>
+        )}
+        {e && stale !== null && <StaleRead minutes={stale} at={e.last_read_at} />}
+        {unknown && (
+          <Alert
+            severity="info"
+            action={
+              <Button component={RouterLink} to="/provider/earnings" color="inherit" size="small">
+                Earnings
+              </Button>
+            }
+          >
+            <b>Some earnings are not known yet.</b> {unknown}
           </Alert>
         )}
         {late !== null && every && (
@@ -188,10 +206,10 @@ export function ProviderOverview() {
               />
               <Figure
                 label="Earned, 7 days"
-                value={week ? CERE(week.planck) : '—'}
+                value={week ? CERE(week.rewarded) : '—'}
                 sub={
                   week
-                    ? `${week.eras} ${week.eras === 1 ? 'era' : 'eras'} paid${every ? `, ${everyText(every)}` : ''}`
+                    ? `${week.eras_in_window} ${week.eras_in_window === 1 ? 'era' : 'eras'} paid${every ? `, ${everyText(every)}` : ''}`
                     : ''
                 }
                 to="/provider/earnings"
@@ -319,5 +337,24 @@ function Recent({ earnings, invites }: { earnings: Earnings | null; invites: Par
         </Typography>
       ))}
     </Stack>
+  );
+}
+
+/** The backend's reads of the chain's payouts are old: newer payouts may be missing here. */
+export function StaleRead({ minutes, at }: { minutes: number; at: string | null }) {
+  return (
+    <Alert severity="warning">
+      {minutes < 0 || !at ? (
+        <>
+          <b>The cluster’s payouts have not been read from the chain yet.</b> Earnings show here once the console
+          backend reads them.
+        </>
+      ) : (
+        <>
+          <b>Payouts were last read from the chain {minutesText(minutes)} ago</b> ({shortTime(at)}). Payouts since then
+          may be missing here until the console backend reads the chain again.
+        </>
+      )}
+    </Alert>
   );
 }

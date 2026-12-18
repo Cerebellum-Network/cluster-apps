@@ -45,6 +45,33 @@ export function useChain() {
   return { api, error };
 }
 
+/** What the cluster's payouts take before the providers are paid, as Perquintills (10^18 is all of it). */
+export interface FeeShares {
+  treasury: bigint;
+  validators: bigint;
+  clusterReserve: bigint;
+}
+
+/** The cluster's fee shares, or null when the chain does not say. */
+export async function feeShares(api: ApiPromise, cluster: string): Promise<FeeShares | null> {
+  type Share = { toBigInt(): bigint };
+  const q = api.query.ddcClusters.clustersGovParams as unknown as
+    | ((id: string) => Promise<{
+        isSome: boolean;
+        unwrap(): { treasuryShare: Share; validatorsShare: Share; clusterReserveShare: Share };
+      }>)
+    | undefined;
+  if (!q) return null;
+  const p = await q('0x' + cluster.replace(/^0x/, ''));
+  if (!p.isSome) return null;
+  const g = p.unwrap();
+  return {
+    treasury: g.treasuryShare.toBigInt(),
+    validators: g.validatorsShare.toBigInt(),
+    clusterReserve: g.clusterReserveShare.toBigInt(),
+  };
+}
+
 /** 1 CERE in planck. */
 export const CERE = 10_000_000_000n;
 

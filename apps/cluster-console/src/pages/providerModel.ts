@@ -1,6 +1,8 @@
 import type { EarnedDay, EarnedEra, Earnings } from '~/api/earnings';
 import type { ProviderInvite } from '~/api/join';
 
+import { shortTime } from '~/format';
+
 import { machineName } from './connectModel';
 import { cere } from './customerModel';
 
@@ -44,20 +46,6 @@ export function dayBars(days: EarnedDay[], n: number, now: number): { day: strin
     const day = utcDay(now - (n - 1 - i) * DAY);
     return { day, planck: byDay.get(day) ?? '0' };
   });
-}
-
-/** The rewards of the last `n` UTC days up to today, in planck. */
-export function sumDays(days: EarnedDay[], n: number, now: number): { planck: string; eras: number } {
-  const from = utcDay(now - (n - 1) * DAY);
-  let sum = 0n;
-  let eras = 0;
-  for (const d of days) {
-    if (d.day >= from) {
-      sum += big(d.rewarded);
-      eras += d.eras;
-    }
-  }
-  return { planck: sum.toString(), eras };
 }
 
 /** From when a machine's hours count: its first kept hour, never before it first reported. None without kept hours. */
@@ -174,6 +162,54 @@ export function payoutsLate(
   if (!lastPaid?.paid_at || !everyMin) return null;
   const since = (now - Date.parse(lastPaid.paid_at)) / 60_000;
   return since > Math.max(3 * everyMin, 60) ? Math.round(since) : null;
+}
+
+/**
+ * What the totals of a `days` window leave out, in a sentence; null when every
+ * era of the window was read whole. An era not read is not an era that paid
+ * nothing, so a page must not count it as either.
+ */
+export function notKnown(
+  e: Pick<Earnings, 'known_since' | 'unread_eras' | 'filling_in'>,
+  days: number,
+  now: number,
+): string | null {
+  const parts: string[] = [];
+  if (e.unread_eras > 0)
+    parts.push(
+      e.unread_eras === 1
+        ? '1 era of this period is not read from the chain yet, so its rewards are not in these totals'
+        : `${e.unread_eras.toLocaleString('en-US')} eras of this period are not read from the chain yet, so their rewards are not in these totals`,
+    );
+  if (e.filling_in && (!e.known_since || Date.parse(e.known_since) > now - days * DAY))
+    parts.push(
+      e.known_since
+        ? `older payouts are still being read: known from ${shortTime(e.known_since)}`
+        : 'the cluster’s payouts are still being read',
+    );
+  if (parts.length === 0) return null;
+  const s = parts.join('; ');
+  return `${s[0].toUpperCase()}${s.slice(1)}.`;
+}
+
+/** How old the backend's last read of the chain's payouts may be before a page says so. */
+export const READ_STALE_MIN = 30;
+
+/**
+ * Minutes since the backend last read the chain's payouts, when that is past
+ * READ_STALE_MIN (-1: it has never finished a read); null while reads keep
+ * coming. While stale, a quiet cluster is our gap, not the cluster's.
+ */
+export function readStale(e: Pick<Earnings, 'last_read_at'>, now: number): number | null {
+  if (!e.last_read_at) return -1;
+  const since = Math.round((now - Date.parse(e.last_read_at)) / 60_000);
+  return since > READ_STALE_MIN ? since : null;
+}
+
+/** A share the chain keeps as a Perquintill (10^18 is all of it), as a percent. */
+export function shareText(perquintill: bigint): string {
+  const hundredths = Number((perquintill * 10_000n + 500_000_000_000_000_000n) / 1_000_000_000_000_000_000n);
+  return `${(hundredths / 100).toLocaleString('en-US', { maximumFractionDigits: 2 })}%`;
 }
 
 export const minutesText = (min: number) =>

@@ -9,12 +9,14 @@ import {
   dayChange,
   offline,
   minutesText,
+  notKnown,
+  readStale,
+  shareText,
   payEveryMinutes,
   payoutsLate,
   possibleHours,
   recent,
   shortfall,
-  sumDays,
   uptime,
   uptimeText,
   withOlder,
@@ -94,10 +96,6 @@ describe('days', () => {
       '2026-12-14',
     ]);
     expect(bars.map((b) => b.planck)).toEqual(['100', '0', '0', '0', '0', '0', '40']);
-  });
-  it('sums the last n days, today included', () => {
-    expect(sumDays(days, 7, NOW)).toEqual({ planck: '140', eras: 103 });
-    expect(sumDays(days, 1, NOW)).toEqual({ planck: '40', eras: 31 });
   });
 });
 
@@ -262,5 +260,51 @@ describe('older eras', () => {
   });
   it('takes the polled copy of an era it has twice', () => {
     expect(withOlder([e(9, '2')], [e(9, '1')])[0].rewarded).toBe('2');
+  });
+});
+
+describe('what is not known', () => {
+  const ago = (days: number) => new Date(NOW - days * 86_400_000).toISOString();
+  const known = { known_since: ago(40), unread_eras: 0, filling_in: false };
+  it('says nothing when every era of the window was read whole', () => {
+    expect(notKnown(known, 30, NOW)).toBeNull();
+    // Still reading eras older than the window: this window is whole.
+    expect(notKnown({ ...known, filling_in: true }, 30, NOW)).toBeNull();
+  });
+  it('counts the eras not read', () => {
+    expect(notKnown({ ...known, unread_eras: 1 }, 30, NOW)).toBe(
+      '1 era of this period is not read from the chain yet, so its rewards are not in these totals.',
+    );
+    expect(notKnown({ ...known, unread_eras: 1200 }, 30, NOW)).toMatch(/^1,200 eras of this period are not read/);
+  });
+  it('says the window is still being read', () => {
+    expect(notKnown({ ...known, known_since: ago(3), filling_in: true }, 30, NOW)).toMatch(
+      /^Older payouts are still being read: known from /,
+    );
+    expect(notKnown({ known_since: null, unread_eras: 2, filling_in: true }, 30, NOW)).toMatch(
+      /in these totals; the cluster’s payouts are still being read\.$/,
+    );
+    // Nothing older left to read: the chain has no older payouts, nothing is unknown.
+    expect(notKnown({ ...known, known_since: ago(3) }, 30, NOW)).toBeNull();
+  });
+});
+
+describe('stale reads', () => {
+  const at = (min: number) => ({ last_read_at: new Date(NOW - min * 60_000).toISOString() });
+  it('speaks up when the backend has not read the chain lately', () => {
+    expect(readStale(at(2), NOW)).toBeNull();
+    expect(readStale(at(30), NOW)).toBeNull();
+    expect(readStale(at(31), NOW)).toBe(31);
+    expect(readStale({ last_read_at: null }, NOW)).toBe(-1);
+  });
+});
+
+describe('fee shares', () => {
+  it('reads a Perquintill as a percent', () => {
+    expect(shareText(100_000_000_000_000_000n)).toBe('10%');
+    expect(shareText(12_345_000_000_000_000n)).toBe('1.23%');
+    expect(shareText(12_355_000_000_000_000n)).toBe('1.24%');
+    expect(shareText(0n)).toBe('0%');
+    expect(shareText(1_000_000_000_000_000_000n)).toBe('100%');
   });
 });

@@ -39,6 +39,14 @@ export interface Earnings {
   prev_24h: string;
   /** The cluster's newest paid era, whoever it paid: null when the cluster has paid none. */
   last_paid: { era: number; paid_at: string | null } | null;
+  /** When the oldest era the backend read whole was paid: null when it has read none whole. */
+  known_since: string | null;
+  /** Eras of the window not read whole from the chain yet: their rewards are in no total here. */
+  unread_eras: number;
+  /** The backend is still reading older eras of the chain. */
+  filling_in: boolean;
+  /** The end of the backend's last good read of the chain's payouts: null when it has finished none. */
+  last_read_at: string | null;
 }
 
 /** One page of older eras: `more` says still older ones remain in the window. */
