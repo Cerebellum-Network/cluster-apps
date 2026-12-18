@@ -4,6 +4,7 @@ import { isMobile } from 'react-device-detect';
 import { useLocation } from 'react-router-dom';
 import { Box, styled, MobileOverlay } from '@cluster-apps/ui';
 
+import { DDC_CLUSTER_NAME } from '~/constants';
 import { AppHeader } from '../AppHeader';
 import { AccountBarStrip } from '../AccountBarStrip';
 import { color } from '~/theme/tokens';
@@ -80,7 +81,12 @@ const HomeLayout = ({ children, rightElement, headerRight }: HomeLayoutProps) =>
         {rightElement && <SidebarNav aria-label="Main">{rightElement}</SidebarNav>}
         <Content ref={content}>{children}</Content>
       </Sheet>
-      {isMobile && <MobileOverlay />}
+      {isMobile && (
+        <MobileOverlay
+          title={DDC_CLUSTER_NAME || 'Developer Console'}
+          discordLabel={DDC_CLUSTER_NAME ? `Join ${DDC_CLUSTER_NAME} on Discord` : 'Join us on Discord'}
+        />
+      )}
     </Shell>
   );
 };
