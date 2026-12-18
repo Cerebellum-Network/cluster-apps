@@ -357,7 +357,8 @@ const AccessTokens = () => {
             </Box>
           )}
           <Box marginTop="16px">
-            <CodeBlock code={`printenv CERE_TOKEN | ${cliLogin('--token-stdin')}`} />
+            {/* A pipe at the end of a line continues on the next: the sign-in fits the block. */}
+            <CodeBlock code={`printenv CERE_TOKEN |\n  ${cliLogin('--token-stdin')}`} />
             <Typography sx={{ ...text.secondary, marginTop: '8px' }}>
               Or leave the CLI unconfigured: the CLI and the Python SDK both read <Mono>CERE_TOKEN</Mono> and{' '}
               <Mono>CERE_API_URL</Mono> from the environment, ahead of the config file

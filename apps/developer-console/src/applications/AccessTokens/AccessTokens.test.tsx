@@ -112,7 +112,7 @@ describe('Access tokens', () => {
     const login = 'cere login --url test.dragon-2.xyz --profile dragon-2-testnet --default';
     expect(host.textContent).toContain(login);
     expect(host.textContent).toContain(`${login} --no-browser`);
-    expect(host.textContent).toContain(`printenv CERE_TOKEN | ${login} --token-stdin`);
+    expect(host.textContent).toContain(`printenv CERE_TOKEN |\n  ${login} --token-stdin`);
     expect(host.textContent).toContain(`CERE_API_URL=${GATEWAY}`);
     close();
   });
@@ -127,7 +127,7 @@ describe('Access tokens', () => {
   it('prints a plain sign-in, and no note, where the console knows no cluster', () => {
     cluster.domain = '';
     const { host, close } = open();
-    expect(host.textContent).toContain('printenv CERE_TOKEN | cere login --token-stdin');
+    expect(host.textContent).toContain('printenv CERE_TOKEN |\n  cere login --token-stdin');
     expect(host.textContent).not.toMatch(/--url|--api-url|0\.1\.x/);
     close();
   });
