@@ -5,7 +5,7 @@ import { useSearchParams } from 'react-router-dom';
 
 import { CliLoginNote, ExperimentalPill, PageHeader, Section } from '~/components';
 import { useAccount } from '~/hooks';
-import { cliLogin } from '~/compute/cliLogin';
+import { cliApiUrl, cliLogin } from '~/compute/cliLogin';
 import { computeConfig } from '~/compute/computeConfig';
 import { errorMessage } from '~/compute/client';
 import { NO_WALLET_HERE, useCanSign } from '~/compute/walletSigning';
@@ -254,6 +254,8 @@ const AccessTokens = () => {
   const [error, setError] = useState<string | null>(null);
   const [shown, setShown] = useState<{ token: string; expiresAt: number; bucket: string } | null>(null);
   const [copied, copy] = useCopy();
+  // The cluster's API, as the CLI calls it; the console's own gateway where it knows no domain.
+  const apiUrl = cliApiUrl() || computeConfig.gatewayUrl;
 
   const create = async () => {
     setBusy(true);
@@ -362,10 +364,10 @@ const AccessTokens = () => {
             <Typography sx={{ ...text.secondary, marginTop: '8px' }}>
               Or leave the CLI unconfigured: the CLI and the Python SDK both read <Mono>CERE_TOKEN</Mono> and{' '}
               <Mono>CERE_API_URL</Mono> from the environment, ahead of the config file
-              {computeConfig.gatewayUrl ? (
+              {apiUrl ? (
                 <>
                   {' '}
-                  (<Mono>CERE_API_URL={computeConfig.gatewayUrl}</Mono>)
+                  (<Mono>CERE_API_URL={apiUrl}</Mono>)
                 </>
               ) : null}
               .

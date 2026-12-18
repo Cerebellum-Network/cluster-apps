@@ -39,6 +39,7 @@ vi.mock('../../cluster/clusterConfig', async (importOriginal) => {
     },
   };
 });
+// The console's own gateway as a testnet's /config.js still sets it; the page must show the cluster's api. host instead.
 const GATEWAY = vi.hoisted(() => 'https://agent-gateway.test.dragon-2.xyz');
 vi.mock('../../compute/computeConfig', async (importOriginal) => {
   const real = await importOriginal<typeof import('../../compute/computeConfig')>();
@@ -113,14 +114,17 @@ describe('Access tokens', () => {
     expect(host.textContent).toContain(login);
     expect(host.textContent).toContain(`${login} --no-browser`);
     expect(host.textContent).toContain(`printenv CERE_TOKEN |\n  ${login} --token-stdin`);
-    expect(host.textContent).toContain(`CERE_API_URL=${GATEWAY}`);
+    expect(host.textContent).toContain('CERE_API_URL=https://api.test.dragon-2.xyz');
+    expect(host.textContent).not.toContain('agent-gateway');
     close();
   });
 
-  it('gives the same sign-in for cere 0.1.x, on the API’s old name', () => {
+  it('gives the same sign-in for cere 0.1.x, on the cluster’s API', () => {
     const { host, close } = open();
     expect(host.textContent).toContain('needs cere 0.2.0 or later');
-    expect(host.textContent).toContain('cere login --api-url https://agent-gateway.test.dragon-2.xyz');
+    expect(host.textContent).toContain(
+      'cere login --api-url https://api.test.dragon-2.xyz --console-url https://developer.test.dragon-2.xyz',
+    );
     close();
   });
 

@@ -22,6 +22,7 @@ describe('domainOfService', () => {
   it('drops the service label of a contract host', () => {
     expect(domainOfService('https://inference-gateway.test.dragon-2.xyz')).toBe('test.dragon-2.xyz');
     expect(domainOfService('https://ddc-s3-gateway.compute.test.ddcdragon.com/')).toBe('compute.test.ddcdragon.com');
+    // The API's old name, as a deployed config.js may still set it, tells the domain too.
     expect(domainOfService('https://agent-gateway.compute.dev.ddcdragon.com')).toBe('compute.dev.ddcdragon.com');
     expect(domainOfService('developer.test.dragon-2.xyz')).toBe('test.dragon-2.xyz');
   });
@@ -66,7 +67,7 @@ describe('clusterDomainFrom', () => {
 describe('serviceUrl', () => {
   it('is the service’s subdomain, and nothing without a domain', () => {
     expect(serviceUrl('test.dragon-2.xyz', 'docs')).toBe('https://docs.test.dragon-2.xyz');
-    expect(serviceUrl('test.dragon-2.xyz', 'agent-gateway')).toBe('https://agent-gateway.test.dragon-2.xyz');
+    expect(serviceUrl('test.dragon-2.xyz', 'api')).toBe('https://api.test.dragon-2.xyz');
     expect(serviceUrl('', 'docs')).toBe('');
   });
 });

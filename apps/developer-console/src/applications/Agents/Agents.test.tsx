@@ -68,7 +68,7 @@ const compute = (): Compute => ({
 });
 
 // The Dragon 2 testnet console: another cluster than the release examples' (devnet).
-const gatewayUrl = vi.hoisted(() => 'https://agent-gateway.test.dragon-2.xyz');
+const gatewayUrl = vi.hoisted(() => 'https://api.test.dragon-2.xyz');
 vi.mock('../../cluster/clusterConfig', async (importOriginal) => {
   const real = await importOriginal<typeof import('../../cluster/clusterConfig')>();
   return {

@@ -4,8 +4,8 @@
  * Same pattern as storage/inference/billing: a deployed build reads these from
  * `/config.js` (`window.__RUNTIME_CONFIG__.compute`, mounted by the Helm chart
  * cef-developer-console), local `npm run dev` falls back to `VITE_*`, then to
- * the compute gateway of the console's cluster, `agent-gateway.<domain>`
- * (src/cluster/clusterDomain.ts), if the console knows its domain.
+ * the API of the console's cluster, `api.<domain>` (src/cluster/clusterDomain.ts),
+ * if the console knows its domain.
  *
  *   - gatewayUrl   The compute gateway (ddc-node cluster/agent-gateway): the
  *                  public sandbox API under `/v1` (sandboxes, exec, files, logs,
@@ -14,12 +14,11 @@
  *
  * The default follows the cluster on purpose: the token is minted for a bucket
  * of the console's cluster, and another cluster's gateway does not know that
- * bucket. It is `agent-gateway.<domain>`, the host every console calls today
- * (both testnets set it in `/config.js`, devnet by this default), not `api.`:
- * that one is the CLI's, and is not up on every cluster yet. A console that
- * knows no domain gets no gateway, and the Sandboxes and Agents pages say so
- * (`isComputeConfigured`), rather than reading buckets on one cluster and
- * calling a gateway on another.
+ * bucket. It is `api.<domain>`, the host the CLI and the SDK call too: every
+ * route the console uses (`/v1/sandboxes…`, `/v1/secrets…`) answers there. A
+ * console that knows no domain gets no gateway, and the Sandboxes and Agents
+ * pages say so (`isComputeConfigured`), rather than reading buckets on one
+ * cluster and calling a gateway on another.
  */
 import { clusterConfig } from '~/cluster/clusterConfig';
 import { serviceUrl } from '~/cluster/clusterDomain';
@@ -35,9 +34,9 @@ const runtime =
     (window as { __RUNTIME_CONFIG__?: { compute?: ComputeRuntime } }).__RUNTIME_CONFIG__) ||
   {};
 
-/** The gateway of the cluster at `domain`: the configured one, else `agent-gateway.<domain>`, else none (''). */
+/** The gateway of the cluster at `domain`: the configured one, else `api.<domain>`, else none (''). */
 export function computeGatewayUrl(domain: string, configured?: string): string {
-  return trim(configured || serviceUrl(domain, 'agent-gateway'));
+  return trim(configured || serviceUrl(domain, 'api'));
 }
 
 export const computeConfig = {

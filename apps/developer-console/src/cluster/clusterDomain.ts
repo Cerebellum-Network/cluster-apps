@@ -3,7 +3,8 @@
  *
  * Every cluster has one domain, and each of its services is a fixed subdomain of it (ddc-node
  * `docs/compute/proposals/cli-multi-cluster.md`): `api.`, `developer.` (this console), `inference-gateway.`,
- * `ddc-s3-gateway.`, `docs.`, and `agent-gateway.`, the API's old name, which cere 0.1.x signs in to.
+ * `ddc-s3-gateway.` and `docs.`. A configured URL on the API's old name, `agent-gateway.`, still tells the domain;
+ * the console never shows that name.
  *
  *   devnet             compute.dev.ddcdragon.com
  *   Dragon 1 testnet   compute.test.ddcdragon.com

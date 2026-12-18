@@ -14,7 +14,7 @@ import {
   watchHandover,
   type GrantDays,
 } from '~/compute/cliGrant';
-import { cliLogin } from '~/compute/cliLogin';
+import { cliApiUrl, cliLogin } from '~/compute/cliLogin';
 import { computeConfig } from '~/compute/computeConfig';
 import { errorMessage } from '~/compute/client';
 import { fmtDateTime } from '~/compute/format';
@@ -283,7 +283,7 @@ const CliAuthorize = () => {
             <Typography sx={text.secondary}>
               It is bound to this CLI’s key: what this page hands over works only together with the private key that
               stays in the CLI. It can’t be revoked one by one; it ends when it expires. The CLI calls{' '}
-              <Mono>{computeConfig.gatewayUrl}</Mono>.
+              <Mono>{cliApiUrl() || computeConfig.gatewayUrl}</Mono>.
             </Typography>
           </Stack>
         </Section>

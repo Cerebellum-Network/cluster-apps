@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { cliLogin, cliLoginLegacy } from './cliLogin';
+import { cliApiUrl, cliLogin, cliLoginLegacy } from './cliLogin';
 
 const D2 = { domain: 'test.dragon-2.xyz', name: 'Dragon 2 (TESTNET)' };
 const D1_TEST = { domain: 'compute.test.ddcdragon.com', name: 'Dragon 1 (TESTNET)' };
@@ -41,15 +41,31 @@ describe('cliLogin', () => {
 });
 
 describe('cliLoginLegacy', () => {
-  it('signs cere 0.1.x in to the API’s old name on the cluster', () => {
-    expect(cliLoginLegacy('', D2)).toBe('cere login --api-url https://agent-gateway.test.dragon-2.xyz');
+  it('signs cere 0.1.x in to the cluster’s API, naming its console (0.1.x finds it only from agent-gateway.)', () => {
+    expect(cliLoginLegacy('', D2)).toBe(
+      'cere login --api-url https://api.test.dragon-2.xyz --console-url https://developer.test.dragon-2.xyz',
+    );
     expect(cliLoginLegacy('--no-browser', D1_TEST)).toBe(
-      'cere login --api-url https://agent-gateway.compute.test.ddcdragon.com --no-browser',
+      'cere login --api-url https://api.compute.test.ddcdragon.com --console-url https://developer.compute.test.ddcdragon.com --no-browser',
+    );
+  });
+
+  it('gives a token sign-in the API alone: it opens no console', () => {
+    expect(cliLoginLegacy('--token-stdin', D2)).toBe(
+      'cere login --api-url https://api.test.dragon-2.xyz --token-stdin',
     );
   });
 
   it('is nothing without a domain', () => {
     expect(cliLoginLegacy('', { domain: '', name: '' })).toBe('');
+  });
+});
+
+describe('cliApiUrl', () => {
+  it('is the cluster’s api. host, never the old agent-gateway name', () => {
+    expect(cliApiUrl(D2)).toBe('https://api.test.dragon-2.xyz');
+    expect(cliApiUrl(DEVNET)).toBe('https://api.compute.dev.ddcdragon.com');
+    expect(cliApiUrl({ domain: '', name: '' })).toBe('');
   });
 });
 

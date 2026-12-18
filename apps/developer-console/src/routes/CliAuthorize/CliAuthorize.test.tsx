@@ -177,6 +177,7 @@ describe('/cli/authorize', () => {
 
   it('says to sign in again on this console’s cluster, not the CLI’s default', async () => {
     cluster.domain = 'test.dragon-2.xyz';
+    gateway.url = 'https://agent-gateway.test.dragon-2.xyz';
     const login = 'cere login --url test.dragon-2.xyz --profile dragon-2-testnet --default';
     await open(`state=${STATE}&port=53682`);
     expect(document.body.textContent).toContain(`Run ${login} again`);
@@ -184,6 +185,8 @@ describe('/cli/authorize', () => {
     root = createRoot(host);
     await open(`key=${KEY}&state=${STATE}&port=53682`);
     expect(document.body.textContent).toContain(`Run ${login} again then.`);
+    // The cluster's API, not the console's configured gateway (a testnet's config.js still names agent-gateway).
+    expect(document.body.textContent).toContain('The CLI calls https://api.test.dragon-2.xyz.');
     await act(async () => button('Approve').click());
     await act(async () => {
       document.dispatchEvent(

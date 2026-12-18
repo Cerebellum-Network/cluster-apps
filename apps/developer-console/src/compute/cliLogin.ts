@@ -10,8 +10,13 @@
  * commands that follow (the quickstarts' `cere sandbox create`, `cere secret
  * set`) run on this cluster, whichever one the CLI signed in to before.
  *
- * cere 0.1.x has no `--url`: it signs in to the API you name,
- * `--api-url https://agent-gateway.<domain>` (`cliLoginLegacy`).
+ * cere 0.1.x has no `--url`: it signs in to the API you name (`cliLoginLegacy`),
+ *
+ *   cere login --api-url https://api.<domain> --console-url https://developer.<domain>
+ *
+ * It finds the console from the API's URL only for the API's old name, so a
+ * browser sign-in names the console too. A token sign-in (`--token-stdin`)
+ * opens no console and gives `--api-url` alone.
  */
 import { clusterConfig } from '~/cluster/clusterConfig';
 import { profileSlug, serviceUrl } from '~/cluster/clusterDomain';
@@ -44,10 +49,26 @@ export function cliLogin(flags = '', cluster: CliCluster = thisCluster()): strin
     .join(' ');
 }
 
-/** The same sign-in for cere 0.1.x, which knows only the API's old name; '' when the console knows no domain. */
+/** The cluster's API, which the CLI and the Python SDK call (`CERE_API_URL`); '' when the console knows no domain. */
+export function cliApiUrl(cluster: CliCluster = thisCluster()): string {
+  return serviceUrl(cluster.domain, 'api');
+}
+
+/**
+ * The same sign-in for cere 0.1.x: the API's URL, and the console's for a browser sign-in (not with
+ * `--token-stdin`); '' when the console knows no domain.
+ */
 export function cliLoginLegacy(flags = '', cluster: CliCluster = thisCluster()): string {
   if (!cluster.domain) return '';
-  return ['cere login', `--api-url ${serviceUrl(cluster.domain, 'agent-gateway')}`, flags].filter(Boolean).join(' ');
+  const byToken = /(^|\s)--token-stdin(\s|$)/.test(flags);
+  return [
+    'cere login',
+    `--api-url ${cliApiUrl(cluster)}`,
+    !byToken && `--console-url ${serviceUrl(cluster.domain, 'developer')}`,
+    flags,
+  ]
+    .filter(Boolean)
+    .join(' ');
 }
 
 /** The CLI version that reads `--url` and `--profile`. */

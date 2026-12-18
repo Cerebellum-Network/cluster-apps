@@ -14,7 +14,7 @@ const M = ({ children }: { children: ReactNode }) => (
 
 /**
  * Under a `cere login --url` line: what its profile flags do, the CLI version that reads them, and the same sign-in
- * for cere 0.1.x, which signs in to the API's old name. Nothing when the console knows no domain (its line is then
+ * for cere 0.1.x, which takes the API's and the console's URLs. Nothing when the console knows no domain (its line is then
  * plain `cere login`).
  */
 export const CliLoginNote = ({ flags = '', marginTop = '6px' }: { flags?: string; marginTop?: string }) => {
