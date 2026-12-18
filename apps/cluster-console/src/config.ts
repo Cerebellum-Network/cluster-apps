@@ -19,6 +19,8 @@ const transport = (v: string): 'iframe' | 'popup' | undefined => (v === 'iframe'
  * key only.
  */
 const paymentUrl = (runtime.paymentUrl as string | undefined) || env.VITE_PAYMENT_URL;
+/** The chain, the same way: a console of another network must never sign on devnet's. */
+const chainUrl = (runtime.chainUrl as string | undefined) || env.VITE_CHAIN_URL;
 
 export const config = {
   /** This cluster's console backend (one per cluster). */
@@ -35,10 +37,11 @@ export const config = {
   walletTransport: transport(pick('walletTransport', env.VITE_WALLET_TRANSPORT, '')),
   network: pick('network', env.VITE_NETWORK, 'devnet'),
   /**
-   * The blockchain the provider's wallet sends its join transactions to (the
-   * join test page): the same chain as the backend's, read and written directly.
+   * The blockchain the provider's wallet sends its join transactions to: the
+   * same chain as the backend's, read and written directly. Local `npm start`
+   * falls back to devnet; a build without it connects to no chain and says so.
    */
-  chainUrl: trim(pick('chainUrl', env.VITE_CHAIN_URL, 'wss://archive.devnet.cere.network/ws')),
+  chainUrl: chainUrl ? trim(chainUrl) : env.DEV ? 'wss://archive.devnet.cere.network/ws' : undefined,
   paymentUrl: paymentUrl ? trim(paymentUrl) : env.DEV ? 'https://payments.compute.dev.ddcdragon.com' : undefined,
   /**
    * The command a provider runs on the machine to connect it, with `{code}`,

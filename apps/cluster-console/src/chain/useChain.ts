@@ -18,9 +18,12 @@ export function useChain() {
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
+    const url = config.chainUrl;
+    if (!url)
+      return setError('This console has no blockchain set (chainUrl in its config.js). Tell the cluster’s team.');
     let live = true;
     let retry: ReturnType<typeof setTimeout> | undefined;
-    const provider = new WsProvider(config.chainUrl, 2500);
+    const provider = new WsProvider(url, 2500);
     ApiPromise.create({ provider, noInitWarn: true, throwOnConnect: true })
       .then((a) => {
         if (!live) return void a.disconnect();
@@ -29,7 +32,7 @@ export function useChain() {
       })
       .catch((e: unknown) => {
         if (!live) return;
-        setError(`Cannot reach the blockchain at ${config.chainUrl}: ${reason(e)}. Trying again…`);
+        setError(`Cannot reach the blockchain at ${url}: ${reason(e)}. Trying again…`);
         void provider.disconnect().catch(() => {});
         retry = setTimeout(() => setAttempt((n) => n + 1), RETRY_MS);
       });

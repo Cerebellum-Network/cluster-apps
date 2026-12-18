@@ -19,7 +19,6 @@ import { useSession } from '~/session/SessionProvider';
 import { useWalletSignIn } from '~/session/useWalletSignIn';
 
 import {
-  ASK_AGAIN_MS,
   cap,
   clusterName,
   connectView,
@@ -49,14 +48,18 @@ export function ProviderConnect() {
   const navigate = useNavigate();
   const chain = useChain();
   const [token, setToken] = useState(() => readLink(location.search, location.hash).token ?? inviteLink.get());
+  const [refused, setRefused] = useState(() => readLink(location.search, location.hash).refused);
   // Signing in by the link goes on past the session: the wallet still has the registration to sign.
   const [signingIn, setSigningIn] = useState(false);
 
   useEffect(() => {
     const link = readLink(location.search, location.hash);
-    if (!link.token) return;
-    inviteLink.set(link.token);
-    setToken(link.token);
+    if (!link.token && !link.refused) return;
+    if (link.token) {
+      inviteLink.set(link.token);
+      setToken(link.token);
+    }
+    setRefused(link.refused);
     navigate({ search: link.search, hash: link.hash }, { replace: true });
   }, [location.search, location.hash, navigate]);
   const taken = useCallback(() => {
@@ -69,6 +72,16 @@ export function ProviderConnect() {
       <Box sx={{ p: 5 }}>
         <Spinner label="Checking your session…" />
       </Box>
+    );
+  if (refused && !token)
+    return (
+      <ConnectFrame title="Connect your machine" lede="" account="" steps={['now', 'later', 'later']} alerts={[]}>
+        <Ended
+          signedIn={!!session.info}
+          title="This link cannot be used"
+          body="It is an old form of invite link, which web servers keep in their logs. Ask the cluster’s team to revoke it and send you a new one."
+        />
+      </ConnectFrame>
     );
   if (signingIn || (token && !session.info))
     return <ByLink link={token} chain={chain} onSigningIn={setSigningIn} onTaken={taken} />;
@@ -286,6 +299,29 @@ const takeError = (e: unknown) => {
   return message(e);
 };
 
+/** Why the cluster kept no place, in a provider's words; final when asking again cannot help. */
+const placeRefusal = (e: unknown): { error: string; final: boolean } => {
+  const code = e instanceof ApiError ? e.code : '';
+  if (code === 'allowlist_requests_used')
+    return {
+      error: 'This invite has asked for a place as many times as it may. Ask the cluster’s team for a new link.',
+      final: true,
+    };
+  if (code === 'stake_reclaiming')
+    return {
+      error:
+        'the cluster is still taking back the deposit from this machine’s earlier connection. Ask again once that is done, in a few minutes.',
+      final: false,
+    };
+  if (code === 'mode_not_joinable')
+    return {
+      error:
+        'only storage nodes join this cluster for now, and this machine is set up for something else. Run the command from this page on it again, then ask again.',
+      final: false,
+    };
+  return { error: message(e), final: false };
+};
+
 /** Signed in: the machine of the wallet's invite, up to "is earning". */
 function SignedIn({ token, chain, onTaken }: { token: string | null; chain: Chain; onTaken: () => void }) {
   const { api: consoleApi, info } = useSession();
@@ -399,6 +435,7 @@ function SignedIn({ token, chain, onTaken }: { token: string | null; chain: Chai
   const presigned =
     !!kept && kept.invite === inv?.id && kept.nodeKey === inv.machine?.node_key && kept.params === nodeJson;
   const amount = deposit !== null ? cereWords(deposit) : undefined;
+  const [place, setPlace] = useState<{ error: string; final: boolean } | null>(null);
   const view = connectView(inv ?? null, {
     signedIn: true,
     spendable,
@@ -408,31 +445,38 @@ function SignedIn({ token, chain, onTaken }: { token: string | null; chain: Chai
     sent: sentAt !== null && inFlight,
     starting: mayBeStarting(inv, Date.now()),
     deposit: amount,
+    place: place ?? undefined,
     words: cereWords,
   });
 
-  // Every check passed: ask the cluster for a place and the fees now, so the wallet need not wait later.
-  // A refusal is asked again as the page polls: until there is a place, nothing is registered.
+  // Ask the cluster for a place (and the fees). An invite may ask only a few times, so the page asks by
+  // itself once, when the checks pass; after that only the provider does, at "Start earning" or on the
+  // deposit's row. Until there is a place, nothing is registered.
   const inviteId = inv?.id;
   const online = !!inv?.machine?.online;
-  const nextAsk = useRef(0);
-  const [placeError, setPlaceError] = useState<string | null>(null);
+  const [asking, setAsking] = useState(false);
+  const askForPlace = useCallback(async () => {
+    setAsking(true);
+    try {
+      await join.askToJoin();
+      setPlace(null);
+      await read();
+    } catch (e) {
+      setPlace(placeRefusal(e));
+    } finally {
+      setAsking(false);
+    }
+  }, [join, read]);
+  const askedFor = useRef<string | null>(null);
   useEffect(() => {
-    if (!inv || !view.needsPlace || !online || Date.now() < nextAsk.current) return;
-    nextAsk.current = Date.now() + ASK_AGAIN_MS;
-    join
-      .askToJoin()
-      .then(() => {
-        setPlaceError(null);
-        return read();
-      })
-      .catch((e: unknown) => setPlaceError(message(e)));
-  }, [inv, view.needsPlace, online, join, read]);
-  const placeAlert = !view.needsPlace
-    ? null
-    : !online
-      ? `${cap(view.name)} has stopped reporting. Start it again: this page goes on by itself.`
-      : placeError && `Cannot reserve the place yet: ${placeError}. The page keeps trying.`;
+    if (!inviteId || !view.needsPlace || askedFor.current === inviteId) return;
+    askedFor.current = inviteId;
+    void askForPlace();
+  }, [inviteId, view.needsPlace, askForPlace]);
+  const placeAlert =
+    (view.needsPlace || view.askAgain) && !online
+      ? `${cap(view.name)} has stopped reporting. Start it again: the cluster keeps a place only for a machine that reports.`
+      : null;
 
   // Register the node as the wallet's (create_node): what was signed at sign-in, else the wallet signs now.
   const walletKey = wallet.wallet ? normalizeKey(wallet.wallet.publicKeyHex) : null;
@@ -501,6 +545,7 @@ function SignedIn({ token, chain, onTaken }: { token: string | null; chain: Chai
 
   const start = () => {
     setStarted(true);
+    if (view.askAgain) void askForPlace();
     if (!presigned && !wallet.wallet) void wallet.connect().catch(() => {}); // the row offers it again
   };
 
@@ -549,7 +594,11 @@ function SignedIn({ token, chain, onTaken }: { token: string | null; chain: Chai
           rows={view.earn}
           done="Done"
           action={(r) =>
-            r.state === 'act' && !presigned ? (
+            r.state !== 'act' ? null : r.key === 'deposit' ? (
+              <Button size="small" variant="contained" disabled={asking} onClick={() => void askForPlace()}>
+                Ask for a place again
+              </Button>
+            ) : !presigned ? (
               <Button size="small" variant="contained" onClick={() => void confirm()}>
                 {walletKey ? 'Confirm in your wallet' : 'Open your wallet'}
               </Button>
