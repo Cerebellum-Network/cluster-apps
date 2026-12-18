@@ -131,7 +131,8 @@ const Login = observer(function Login() {
         backgroundColor: color.page,
       }}
     >
-      <Stack direction="row" flexWrap="wrap" justifyContent="center" alignItems="center" gap="8px 16px">
+      {/* The brand centred over the card; the cluster chip, when there is one, on its own line below it. */}
+      <Stack alignItems="center" spacing={1.5}>
         <Logo>
           <Typography sx={{ fontSize: 16, fontWeight: 700, lineHeight: 1.2 }}>Developer Console</Typography>
         </Logo>
