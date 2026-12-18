@@ -138,7 +138,9 @@ const CreditsChip = () => {
                 Add a card
               </LoadingButton>
               {(addCard.blocked ?? addCard.notice) && (
-                <Typography sx={{ ...text.secondary, marginTop: '6px' }}>{addCard.blocked ?? addCard.notice}</Typography>
+                <Typography sx={{ ...text.secondary, marginTop: '6px' }}>
+                  {addCard.blocked ?? addCard.notice}
+                </Typography>
               )}
               {addCard.error && addCard.error !== addCard.blocked && (
                 <Typography role="alert" sx={{ ...text.secondary, color: color.danger, marginTop: '6px' }}>

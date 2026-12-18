@@ -288,7 +288,6 @@ const Billing = () => {
 
   // An overdue plan fee being paid on Stripe's page, in another tab: the account
   // is read until the plan is active again, as for a move the bank confirms.
-  const pastDue = profile.data?.plan_status === 'past_due';
   const [feePay, setFeePay] = useState<'waiting' | 'slow' | 'paid' | null>(null);
   useEffect(() => {
     if (feePay !== 'waiting') return;
