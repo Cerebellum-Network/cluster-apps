@@ -88,9 +88,9 @@ export function ComputeProvider({ children }: { children: ReactNode }) {
     if (!configured) {
       status = 'not-configured';
       error = {
-        message: `This console has no sandbox API for ${computeConfig.network}. Sandboxes run on devnet.`,
+        message: 'This console doesn’t know its cluster’s sandbox API.',
         detail:
-          'Set compute.gatewayUrl in /config.js (VITE_COMPUTE_GATEWAY_URL for a local run) to the sandbox API of the network the console bills, or run the console against devnet (apps/developer-console/README.md).',
+          'Set clusterDomain (or compute.gatewayUrl) in /config.js, VITE_CLUSTER_DOMAIN or VITE_COMPUTE_GATEWAY_URL for a local run (apps/developer-console/README.md).',
       };
     } else if (bucketsError) {
       status = 'buckets-error';

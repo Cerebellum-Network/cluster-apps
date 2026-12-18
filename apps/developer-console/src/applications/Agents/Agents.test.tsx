@@ -67,8 +67,22 @@ const compute = (): Compute => ({
   storeTokenAsSecret: status === 'ready' ? async () => {} : null,
 });
 
-// A console of another network than the CLI's default.
-const gatewayUrl = vi.hoisted(() => 'https://agent-gateway.compute.test.ddcdragon.com');
+// The Dragon 2 testnet console: another cluster than the release examples' (devnet).
+const gatewayUrl = vi.hoisted(() => 'https://api.test.dragon-2.xyz');
+vi.mock('../../cluster/clusterConfig', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../cluster/clusterConfig')>();
+  return {
+    ...real,
+    clusterConfig: { ...real.clusterConfig, domain: 'test.dragon-2.xyz', clusterName: 'Dragon 2 (TESTNET)' },
+  };
+});
+vi.mock('../../inference/inferenceConfig', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../inference/inferenceConfig')>();
+  return {
+    ...real,
+    inferenceConfig: { ...real.inferenceConfig, gatewayUrl: 'https://inference-gateway.test.dragon-2.xyz' },
+  };
+});
 vi.mock('../../compute/computeConfig', async (importOriginal) => {
   const real = await importOriginal<typeof import('../../compute/computeConfig')>();
   return { ...real, computeConfig: { ...real.computeConfig, gatewayUrl } };
@@ -190,10 +204,19 @@ describe('every Agents page says Experimental beside its title', () => {
 });
 
 describe('the Agents quickstart', () => {
-  it('signs the CLI in to this console’s gateway, not the CLI’s default', async () => {
+  it('signs the CLI in to this console’s cluster, not the CLI’s default', async () => {
     await open('/agents');
     expect(host.textContent).toContain(
-      `Install and sign in first: pip install cere and cere login --api-url ${gatewayUrl} (`,
+      'Install and sign in first: pip install cere and cere login --url test.dragon-2.xyz --profile dragon-2-testnet --default (',
     );
+  });
+
+  it('points the release’s examples at this cluster’s models, and offers no langgraph', async () => {
+    await open('/agents');
+    expect(host.textContent).toContain(
+      "perl -pi -e 's#https://inference-gateway\\.compute\\.dev\\.ddcdragon\\.com#https://inference-gateway.test.dragon-2.xyz#' research.json sre.json",
+    );
+    expect(host.textContent).toContain('Runs research or sre from the release');
+    expect(host.textContent).not.toContain('langgraph');
   });
 });

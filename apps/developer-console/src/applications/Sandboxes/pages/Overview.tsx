@@ -2,7 +2,7 @@ import { ReactNode, useMemo } from 'react';
 import { Box, Button, Stack, Typography } from '@cluster-apps/ui';
 import { NavLink, useSearchParams } from 'react-router-dom';
 
-import { PageHeader, Section } from '~/components';
+import { CliLoginNote, PageHeader, Section } from '~/components';
 import { cliLogin } from '~/compute/cliLogin';
 import { useCompute } from '~/compute/ComputeProvider';
 import { useNow, useSandboxes } from '~/compute/hooks';
@@ -185,6 +185,7 @@ const Overview = () => {
               <Mono>cere sandbox terminate &lt;id&gt;</Mono>. In CI, use a token from{' '}
               <NavLink to="/access-tokens">Access</NavLink> with <Mono>{cliLogin('--token-stdin')}</Mono>.
             </Typography>
+            <CliLoginNote marginTop="0" />
             <Box>
               <Subhead>Try it here</Subhead>
               <Stack direction="row" alignItems="center" gap="16px" flexWrap="wrap">

@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
 import type { AgentDefinition } from '~/compute/agentDefinition';
-import { consoleForGateway, EXAMPLE_MODEL_URL, missingSecrets, onConsoleGateway, secretPurpose } from './definition';
+import { consoleForGateway, missingSecrets, onConsoleGateway, secretPurpose } from './definition';
+
+/** The release examples' model (ddc-node examples/agents): devnet's inference gateway. */
+const EXAMPLE_MODEL_URL = 'https://inference-gateway.compute.dev.ddcdragon.com/anthropic';
 
 const def = {
   schema: 'cere.agent/v1',

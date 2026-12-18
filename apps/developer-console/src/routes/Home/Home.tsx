@@ -76,7 +76,7 @@ const Home = ({ apps }: HomeProps) => {
             variant="text"
             color="secondary"
             component="a"
-            href={docsConfig.url || DEVELOPER_DOCS_LINK}
+            href={docsConfig.page() || DEVELOPER_DOCS_LINK}
             target="_blank"
           >
             Docs

@@ -131,7 +131,8 @@ const Login = observer(function Login() {
         backgroundColor: color.page,
       }}
     >
-      <Stack direction="row" flexWrap="wrap" justifyContent="center" alignItems="center" gap="8px 16px">
+      {/* The brand centred over the card; the cluster chip, when there is one, on its own line below it. */}
+      <Stack alignItems="center" spacing={1.5}>
         <Logo>
           <Typography sx={{ fontSize: 16, fontWeight: 700, lineHeight: 1.2 }}>Developer Console</Typography>
         </Logo>
@@ -208,7 +209,13 @@ const Login = observer(function Login() {
         </Typography>
       </Stack>
       {docs && (
-        <Box component="a" href={docs} target="_blank" rel="noopener noreferrer" sx={{ ...link, fontSize: 13 }}>
+        <Box
+          component="a"
+          href={docsConfig.page()}
+          target="_blank"
+          rel="noopener noreferrer"
+          sx={{ ...link, fontSize: 13 }}
+        >
           Read the docs
         </Box>
       )}

@@ -42,17 +42,46 @@ From the repository root (Node 22.13.0, `.nvmrc`):
 | `VITE_PAYMENT_URL` | `https://payments.compute.dev.ddcdragon.com` |
 | `VITE_CONSOLE_BACKEND_URL` | `https://console-backend.compute.dev.ddcdragon.com` |
 | `VITE_DOCS_URL` | `https://docs.compute.dev.ddcdragon.com` |
-| `VITE_COMPUTE_GATEWAY_URL` | `https://agent-gateway.compute.dev.ddcdragon.com` |
+| `VITE_COMPUTE_GATEWAY_URL` | `https://api.compute.dev.ddcdragon.com` |
 
 `.env.dev` also sets `VITE_DDC_CLUSTER_NAME` (`Dragon 1`), the name in the header's green "Connected to …" chip and on
 the sign-in page. A deployment sets `clusterName` in `/config.js` instead (dragon-ansible's
 `developer_console_cluster_name`): `Dragon 1` on mainnet, `Dragon 1 (TESTNET)`, `Dragon 1 (DEVNET)`, `Dragon 2 (TESTNET)`.
 Without either the console names no cluster: no chip, and the title is "Developer Console".
 
+### The cluster's domain
+
+Every command, snippet and docs link the console shows is for the cluster it runs on. Each cluster has one domain, and
+each service is a fixed subdomain of it (ddc-node `docs/compute/proposals/cli-multi-cluster.md`): `api.`, `developer.`
+(this console), `inference-gateway.`, `ddc-s3-gateway.` and `docs.`.
+
+| Cluster | Domain |
+| --- | --- |
+| devnet | `compute.dev.ddcdragon.com` |
+| Dragon 1 testnet | `compute.test.ddcdragon.com` |
+| Dragon 2 testnet | `test.dragon-2.xyz` |
+
+The console takes the domain from `clusterDomain` in `/config.js` (`VITE_CLUSTER_DOMAIN` locally; `.env.dev` sets
+devnet's), else from its own host minus `developer.`, else from a configured service URL such as
+`inference-gateway.<domain>` (`src/cluster/clusterDomain.ts`). From it:
+
+- the CLI sign-in, `cere login --url <domain> --profile <slug of clusterName> --default` (cere 0.2.0), with the 0.1.x
+  line, `cere login --api-url https://api.<domain> --console-url https://developer.<domain>`, under it (0.1.x finds
+  the console from the API's URL only for its old name; a `--token-stdin` sign-in gives `--api-url` alone;
+  `src/compute/cliLogin.ts`);
+- the docs, `https://docs.<domain>` unless `docsUrl` is set, each link with `?cluster=<domain>`
+  (`src/docs/docsConfig.ts`);
+- the compute gateway and `CERE_API_URL`, `https://api.<domain>`, unless `compute.gatewayUrl` is set for the
+  console's own calls (`src/compute/computeConfig.ts`).
+
+The S3 credential's `AWS_REGION` is the region the gateway gave the credential. The configured URLs (inference, S3,
+compute) are used as they are wherever `/config.js` sets them.
+
 A deployed console reads these from `/config.js` (the `cef-developer-console` Helm chart) instead; `src/config.ts`
 and the slices under `src/storage`, `src/inference`, `src/billing` and `src/compute` say which key is which.
-Sandboxes and Agents run only on devnet: with another network (`.env.stage` is testnet, `.env.prod` mainnet) those
-pages say there is no compute gateway for it, rather than mixing one network's buckets with another's gateway.
+Sandboxes and Agents call the compute gateway of the console's own cluster. A console that knows no cluster domain and
+has no `compute.gatewayUrl` (`.env.stage` and `.env.prod` set neither) says there is no sandbox API for it, rather than
+mixing one cluster's buckets with another's gateway.
 
 ### Experimental: Agents
 
