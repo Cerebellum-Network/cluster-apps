@@ -3,9 +3,10 @@ import { Alert, Box, Button, LoadingButton, MenuItem, Stack, TextField, Typograp
 import { observer } from 'mobx-react-lite';
 import { useSearchParams } from 'react-router-dom';
 
-import { ExperimentalPill, PageHeader, Section } from '~/components';
+import { CliLoginNote, ExperimentalPill, PageHeader, Section } from '~/components';
 import { useAccount } from '~/hooks';
 import { cliLogin } from '~/compute/cliLogin';
+import { computeConfig } from '~/compute/computeConfig';
 import { errorMessage } from '~/compute/client';
 import { NO_WALLET_HERE, useCanSign } from '~/compute/walletSigning';
 import { useOwnerBuckets } from '~/inference/useInference';
@@ -31,13 +32,16 @@ const fmtDate = (ms: number) =>
 
 const S3_LABEL = 'cere-cli';
 
-/** The AWS CLI's settings for the DDC S3 gateway, as the docs give them (storage/quickstart). */
-const awsSettings = (accessKeyId: string) =>
+/**
+ * The AWS CLI's settings for the DDC S3 gateway, as the docs give them (storage/quickstart). The region is the one
+ * the gateway gave the credential (the region it signs for, as its `/auth/info` says): each cluster has its own.
+ */
+const awsSettings = (accessKeyId: string, region: string, endpoint: string = storageConfig.ddcS3GatewayUrl) =>
   [
     `export AWS_ACCESS_KEY_ID=${accessKeyId}`,
     "export AWS_SECRET_ACCESS_KEY='<secret>'",
-    `export AWS_ENDPOINT_URL=${storageConfig.ddcS3GatewayUrl}`,
-    'export AWS_REGION=eu-central-1',
+    `export AWS_ENDPOINT_URL=${endpoint}`,
+    `export AWS_REGION=${region}`,
     'export AWS_REQUEST_CHECKSUM_CALCULATION=when_required',
     'export AWS_RESPONSE_CHECKSUM_VALIDATION=when_required',
     'aws s3 ls',
@@ -60,7 +64,13 @@ const S3Credential = observer(({ agents }: { agents: boolean }) => {
   const chosen = bucket || buckets[0] || '';
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [shown, setShown] = useState<{ id: string; secret: string; bucket: string; expiresAt?: number } | null>(null);
+  const [shown, setShown] = useState<{
+    id: string;
+    secret: string;
+    region: string;
+    bucket: string;
+    expiresAt?: number;
+  } | null>(null);
   const [copied, copy] = useCopy();
 
   const create = async () => {
@@ -75,7 +85,13 @@ const S3Credential = observer(({ agents }: { agents: boolean }) => {
       }
       const target = chosen || (await account.createBucket());
       const c = await account.createS3Credential(S3_LABEL);
-      setShown({ id: c.accessKeyId, secret: c.secretAccessKey, bucket: target, expiresAt: c.expiresAt });
+      setShown({
+        id: c.accessKeyId,
+        secret: c.secretAccessKey,
+        region: c.region,
+        bucket: target,
+        expiresAt: c.expiresAt,
+      });
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -208,7 +224,7 @@ const S3Credential = observer(({ agents }: { agents: boolean }) => {
                   <strong style={{ color: color.text }}>Shown once.</strong> Copy the secret, then point your S3 client
                   at this endpoint. For the AWS CLI:
                 </Typography>
-                <CodeBlock code={awsSettings(shown.id)} />
+                <CodeBlock code={awsSettings(shown.id, shown.region)} />
                 <Typography sx={text.caption}>Without the two checksum settings, uploads hang.</Typography>
               </>
             )}
@@ -275,6 +291,7 @@ const AccessTokens = () => {
             browser, <Mono>{cliLogin('--no-browser')}</Mono> prints the link to open elsewhere and asks for the code the
             page shows.
           </Typography>
+          <CliLoginNote />
         </Section>
 
         <Section title="A token for CI">
@@ -343,7 +360,14 @@ const AccessTokens = () => {
             <CodeBlock code={`printenv CERE_TOKEN | ${cliLogin('--token-stdin')}`} />
             <Typography sx={{ ...text.secondary, marginTop: '8px' }}>
               Or leave the CLI unconfigured: the CLI and the Python SDK both read <Mono>CERE_TOKEN</Mono> and{' '}
-              <Mono>CERE_API_URL</Mono> from the environment, ahead of the config file.
+              <Mono>CERE_API_URL</Mono> from the environment, ahead of the config file
+              {computeConfig.gatewayUrl ? (
+                <>
+                  {' '}
+                  (<Mono>CERE_API_URL={computeConfig.gatewayUrl}</Mono>)
+                </>
+              ) : null}
+              .
             </Typography>
           </Box>
         </Section>

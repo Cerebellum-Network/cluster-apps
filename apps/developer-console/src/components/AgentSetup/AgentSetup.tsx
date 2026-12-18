@@ -10,7 +10,13 @@ import { color, mono, text } from '~/theme/tokens';
  * happens, the prompt and Copy. "How it works" has the steps. Nothing on a
  * network without docs.
  */
-export const AgentSetupRow = ({ docs = docsConfig.url }: { docs?: string }) => {
+export const AgentSetupRow = ({
+  docs = docsConfig.url,
+  domain = docsConfig.domain,
+}: {
+  docs?: string;
+  domain?: string;
+}) => {
   const [copied, copy] = useCopy();
   const prompt = agentSetupPrompt(docs);
   if (!prompt) return null;
@@ -48,7 +54,7 @@ export const AgentSetupRow = ({ docs = docsConfig.url }: { docs?: string }) => {
         <Typography sx={{ ...text.body, fontWeight: 600 }}>Using Claude Code, Cursor or Codex?</Typography>
         <Typography sx={text.secondary}>
           Paste one line into it and it sets up Cere for you.{' '}
-          <Link href={agentSetupGuide(docs)} target="_blank" rel="noopener" underline="hover">
+          <Link href={agentSetupGuide(docs, domain)} target="_blank" rel="noopener" underline="hover">
             How it works
           </Link>
         </Typography>

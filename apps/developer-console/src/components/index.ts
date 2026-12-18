@@ -13,3 +13,4 @@ export * from './Experimental';
 export * from './AgentSetup';
 export * from './AccountBarStrip';
 export * from './CreditsChip';
+export * from './CliLoginNote';

@@ -1,28 +1,46 @@
 import { describe, expect, it } from 'vitest';
 
-import { agentSetupGuide, agentSetupPrompt, docsUrl, DOCS_BY_NETWORK } from './docsConfig';
+import { agentSetupGuide, agentSetupPrompt, docsPage, docsUrl } from './docsConfig';
 
 describe('docsUrl', () => {
-  it('follows the network when nothing is configured', () => {
-    expect(docsUrl('devnet')).toBe('https://docs.compute.dev.ddcdragon.com');
-    expect(docsUrl('devnet')).toBe(DOCS_BY_NETWORK.devnet);
+  it('is the cluster’s own docs when nothing is configured', () => {
+    expect(docsUrl('compute.dev.ddcdragon.com')).toBe('https://docs.compute.dev.ddcdragon.com');
+    expect(docsUrl('test.dragon-2.xyz')).toBe('https://docs.test.dragon-2.xyz');
   });
 
-  it('has no docs for a network without its own, instead of another network’s', () => {
-    expect(docsUrl('testnet')).toBe('');
-    expect(docsUrl('mainnet')).toBe('');
+  it('tells the two testnets apart', () => {
+    expect(docsUrl('compute.test.ddcdragon.com')).toBe('https://docs.compute.test.ddcdragon.com');
+    expect(docsUrl('compute.test.ddcdragon.com')).not.toBe(docsUrl('test.dragon-2.xyz'));
   });
 
-  it('reads no inherited keys as a network', () => {
-    expect(docsUrl('constructor')).toBe('');
-    expect(docsUrl('toString')).toBe('');
+  it('has no docs without a domain, instead of another cluster’s', () => {
+    expect(docsUrl('')).toBe('');
   });
 
-  it('takes the configured URL over the default, without a trailing slash', () => {
-    expect(docsUrl('testnet', 'https://docs.compute.test.ddcdragon.com/')).toBe(
-      'https://docs.compute.test.ddcdragon.com',
+  it('takes the configured URL over the domain’s, without a trailing slash', () => {
+    expect(docsUrl('test.dragon-2.xyz', 'https://docs.compute.dev.ddcdragon.com/')).toBe(
+      'https://docs.compute.dev.ddcdragon.com',
     );
-    expect(docsUrl('devnet', 'http://localhost:4321')).toBe('http://localhost:4321');
+    expect(docsUrl('', 'http://localhost:4321')).toBe('http://localhost:4321');
+  });
+});
+
+describe('docsPage', () => {
+  it('opens a page on the console’s cluster', () => {
+    expect(docsPage('https://docs.test.dragon-2.xyz', '/sandboxes/credentials/', 'test.dragon-2.xyz')).toBe(
+      'https://docs.test.dragon-2.xyz/sandboxes/credentials/?cluster=test.dragon-2.xyz',
+    );
+    expect(docsPage('https://docs.compute.dev.ddcdragon.com/', undefined, 'test.dragon-2.xyz')).toBe(
+      'https://docs.compute.dev.ddcdragon.com/?cluster=test.dragon-2.xyz',
+    );
+    expect(docsPage('https://d.example.com', '/a/?x=1#part', 'test.dragon-2.xyz')).toBe(
+      'https://d.example.com/a/?x=1&cluster=test.dragon-2.xyz#part',
+    );
+  });
+
+  it('is the bare page without a domain, and nothing without docs', () => {
+    expect(docsPage('https://docs.example.com', '/a/')).toBe('https://docs.example.com/a/');
+    expect(docsPage('', '/a/', 'test.dragon-2.xyz')).toBe('');
   });
 });
 
@@ -33,6 +51,9 @@ describe('agentSetupPrompt', () => {
     );
     expect(agentSetupGuide('https://docs.compute.dev.ddcdragon.com')).toBe(
       'https://docs.compute.dev.ddcdragon.com/get-started/coding-agent/',
+    );
+    expect(agentSetupGuide('https://docs.test.dragon-2.xyz', 'test.dragon-2.xyz')).toBe(
+      'https://docs.test.dragon-2.xyz/get-started/coding-agent/?cluster=test.dragon-2.xyz',
     );
   });
 

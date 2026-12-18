@@ -46,9 +46,6 @@ const hostOf = (url: string): string => {
   }
 };
 
-/** The example definitions' model gateway (ddc-node examples/agents): devnet's inference gateway. */
-export const EXAMPLE_MODEL_URL = 'https://inference-gateway.compute.dev.ddcdragon.com/anthropic';
-
 /**
  * Whether a model at `baseUrl` is on this console's own inference gateway, which takes this console's COMPUTE token
  * for the bucket as its key (and bills the calls to the same bucket).

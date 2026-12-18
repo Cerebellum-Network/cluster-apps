@@ -11,7 +11,6 @@ import {
   isExampleAgent,
   newestExampleRun,
 } from './guides';
-import langgraph from '../Agents/examples/langgraph.json';
 
 const GW = 'https://inference-gateway.compute.dev.ddcdragon.com';
 
@@ -40,7 +39,8 @@ describe('agentCommands', () => {
   });
 
   it('labels the run with the example’s own name, before the command the sandbox runs', () => {
-    expect(AGENT_NAME).toBe(langgraph.name);
+    // The name of the docs' example, ddc-node examples/agents/langgraph.json.
+    expect(AGENT_NAME).toBe('langgraph');
     const { cli, python } = agentCommands(GW);
     expect(cli.split('  -- ')[0]).toContain('  --label agent=langgraph \\\n');
     expect(python).toContain('    labels={"agent": "langgraph"},\n');

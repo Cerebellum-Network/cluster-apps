@@ -208,7 +208,13 @@ const Login = observer(function Login() {
         </Typography>
       </Stack>
       {docs && (
-        <Box component="a" href={docs} target="_blank" rel="noopener noreferrer" sx={{ ...link, fontSize: 13 }}>
+        <Box
+          component="a"
+          href={docsConfig.page()}
+          target="_blank"
+          rel="noopener noreferrer"
+          sx={{ ...link, fontSize: 13 }}
+        >
           Read the docs
         </Box>
       )}

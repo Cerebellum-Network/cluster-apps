@@ -14,6 +14,20 @@ vi.mock('../../inference/useInference', () => ({
 vi.mock('../../compute/walletSigning', () => ({ useCanSign: () => true, NO_WALLET_HERE: 'no wallet here' }));
 
 const gateway = vi.hoisted(() => ({ url: '' }));
+const cluster = vi.hoisted(() => ({ domain: '' }));
+vi.mock('../../cluster/clusterConfig', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../cluster/clusterConfig')>();
+  return {
+    ...real,
+    clusterConfig: {
+      ...real.clusterConfig,
+      get domain() {
+        return cluster.domain;
+      },
+      clusterName: 'Dragon 2 (TESTNET)',
+    },
+  };
+});
 vi.mock('../../compute/computeConfig', async (importOriginal) => {
   const real = await importOriginal<typeof import('../../compute/computeConfig')>();
   return {
@@ -51,6 +65,7 @@ afterEach(() => {
   document.body.innerHTML = '';
   HTMLFormElement.prototype.submit = realSubmit;
   gateway.url = '';
+  cluster.domain = '';
 });
 
 const flush = () => act(async () => new Promise<void>((r) => setTimeout(r, 0)));
@@ -160,20 +175,21 @@ describe('/cli/authorize', () => {
     expect(document.querySelectorAll('button')).toHaveLength(0);
   });
 
-  it('says to sign in again on this console’s gateway, not the CLI’s default', async () => {
-    gateway.url = 'https://agent-gateway.compute.test.ddcdragon.com';
+  it('says to sign in again on this console’s cluster, not the CLI’s default', async () => {
+    cluster.domain = 'test.dragon-2.xyz';
+    const login = 'cere login --url test.dragon-2.xyz --profile dragon-2-testnet --default';
     await open(`state=${STATE}&port=53682`);
-    expect(document.body.textContent).toContain(`Run cere login --api-url ${gateway.url} again`);
+    expect(document.body.textContent).toContain(`Run ${login} again`);
     act(() => root.unmount());
     root = createRoot(host);
     await open(`key=${KEY}&state=${STATE}&port=53682`);
-    expect(document.body.textContent).toContain(`Run cere login --api-url ${gateway.url} again then.`);
+    expect(document.body.textContent).toContain(`Run ${login} again then.`);
     await act(async () => button('Approve').click());
     await act(async () => {
       document.dispatchEvent(
         Object.assign(new Event('securitypolicyviolation'), { effectiveDirective: 'form-action' }),
       );
     });
-    expect(document.body.textContent).toContain(`run cere login --no-browser --api-url ${gateway.url}`);
+    expect(document.body.textContent).toContain(`run ${login} --no-browser`);
   });
 });
