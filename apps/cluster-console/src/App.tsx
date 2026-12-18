@@ -15,7 +15,10 @@ import { Login } from '~/pages/Login';
 import { ModelSettings } from '~/pages/ModelSettings';
 import { ProviderAdd } from '~/pages/ProviderAdd';
 import { ProviderConnect } from '~/pages/ProviderConnect';
+import { ProviderEarnings } from '~/pages/ProviderEarnings';
+import { ProviderNode } from '~/pages/ProviderNode';
 import { ProviderNodes } from '~/pages/ProviderNodes';
+import { ProviderOverview } from '~/pages/ProviderOverview';
 import { ProviderVolumes } from '~/pages/ProviderVolumes';
 import { Nodes } from '~/pages/Nodes';
 import { Overview } from '~/pages/Overview';
@@ -87,8 +90,11 @@ const router = createBrowserRouter([
             path: 'provider',
             element: <RequireArea area="provider" />,
             children: [
-              { index: true, element: <Navigate to="nodes" replace /> },
+              { index: true, element: <Navigate to="overview" replace /> },
+              { path: 'overview', element: <ProviderOverview /> },
               { path: 'nodes', element: <ProviderNodes /> },
+              { path: 'nodes/:id', element: <ProviderNode /> },
+              { path: 'earnings', element: <ProviderEarnings /> },
               { path: 'add', element: <ProviderAdd /> },
               // The connect page's first address.
               { path: 'join', element: <Moved to="/provider/connect" /> },

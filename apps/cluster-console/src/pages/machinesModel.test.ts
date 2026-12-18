@@ -58,6 +58,10 @@ describe('machineRows', () => {
   it('tells offline, connecting, waiting, leaving and removed apart', () => {
     const st = (p: Partial<ProviderInvite>) => machineRows([inv(p)])[0].status[1];
     expect(st({ machine: machine(false), join: joined })).toBe('Offline');
+    const bad = machine();
+    const troubled = { ...bad, report: { ...bad.report, problems: ['the node does not answer on port 8080'] } };
+    expect(st({ machine: troubled, join: joined })).toBe('Needs attention');
+    expect(st({ machine: { ...troubled, online: false }, join: joined })).toBe('Offline');
     expect(st({ machine: machine() })).toBe('Connecting');
     expect(st({ status: 'claimed' })).toBe('Waiting for the command');
     expect(st({ status: 'revoked', machine: machine(), join: { ...joined, stage: 'leaving' } })).toBe('Leaving');
