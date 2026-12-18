@@ -44,6 +44,11 @@ From the repository root (Node 22.13.0, `.nvmrc`):
 | `VITE_DOCS_URL` | `https://docs.compute.dev.ddcdragon.com` |
 | `VITE_COMPUTE_GATEWAY_URL` | `https://agent-gateway.compute.dev.ddcdragon.com` |
 
+`.env.dev` also sets `VITE_DDC_CLUSTER_NAME` (`Dragon 1`), the name in the header's green "Connected to …" chip and on
+the sign-in page. A deployment sets `clusterName` in `/config.js` instead (dragon-ansible's
+`developer_console_cluster_name`): `Dragon 1` on mainnet, `Dragon 1 (TESTNET)`, `Dragon 1 (DEVNET)`, `Dragon 2 (TESTNET)`.
+Without either the console names no cluster: no chip, and the title is "Developer Console".
+
 A deployed console reads these from `/config.js` (the `cef-developer-console` Helm chart) instead; `src/config.ts`
 and the slices under `src/storage`, `src/inference`, `src/billing` and `src/compute` say which key is which.
 Sandboxes and Agents run only on devnet: with another network (`.env.stage` is testnet, `.env.prod` mainnet) those

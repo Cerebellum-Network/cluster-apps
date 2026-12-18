@@ -5,7 +5,8 @@ import { Navigate, useLocation } from 'react-router-dom';
 
 import { isPaid } from '~/billing/plans';
 import { usePlans } from '~/billing/useBilling';
-import { DDC_CLUSTER_NAME, PRIVACY_POLICY, TERMS_AND_CONDITIONS_LINK } from '~/constants';
+import { ClusterChip } from '~/components/ClusterChip';
+import { PRIVACY_POLICY, TERMS_AND_CONDITIONS_LINK } from '~/constants';
 import { docsConfig } from '~/docs/docsConfig';
 import { color, text } from '~/theme/tokens';
 import { useSession } from '~/wallet/session';
@@ -130,10 +131,12 @@ const Login = observer(function Login() {
         backgroundColor: color.page,
       }}
     >
-      <Logo>
-        <Typography sx={{ fontSize: 16, fontWeight: 700, lineHeight: 1.2 }}>Developer Console</Typography>
-        <Typography sx={{ fontSize: 12, color: color.textSecondary, lineHeight: 1.2 }}>{DDC_CLUSTER_NAME}</Typography>
-      </Logo>
+      <Stack direction="row" flexWrap="wrap" justifyContent="center" alignItems="center" gap="8px 16px">
+        <Logo>
+          <Typography sx={{ fontSize: 16, fontWeight: 700, lineHeight: 1.2 }}>Developer Console</Typography>
+        </Logo>
+        <ClusterChip />
+      </Stack>
       <Stack
         component="main"
         spacing={2}

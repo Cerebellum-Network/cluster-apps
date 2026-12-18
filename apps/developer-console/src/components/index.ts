@@ -1,5 +1,6 @@
 export * from './AccountDropdown';
 export * from './AppHeader';
+export * from './ClusterChip';
 export * from './HomeLayout';
 export * from './Navigation';
 export * from './PageHeader';

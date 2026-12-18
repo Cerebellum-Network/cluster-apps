@@ -20,6 +20,7 @@ import { useModels } from '~/inference/useInference';
 import { useBalance, usePlans, useProfile } from '~/billing/useBilling';
 import { planLine } from '~/billing/plans';
 import { usd } from '~/billing/format';
+import { DDC_CLUSTER_NAME } from '~/constants';
 import { PageHeader, Section, ComingSoon, Pill } from '~/components';
 import { color, text } from '~/theme/tokens';
 import { atCapacityNotice, taskLabel, type ModelCard, type StatusTone } from '~/inference/model';
@@ -213,7 +214,8 @@ const Models = () => {
                       <Typography variant="subtitle2">{card.name}</Typography>
                       {card.hosting.external && (
                         <Typography variant="caption" sx={{ color: TONE_COLOR.warning }}>
-                          Runs at {card.hosting.label.replace(/^External · /, '')}, outside Dragon 1
+                          Runs at {card.hosting.label.replace(/^External · /, '')}, outside{' '}
+                          {DDC_CLUSTER_NAME || 'this cluster'}
                         </Typography>
                       )}
                     </TableCell>

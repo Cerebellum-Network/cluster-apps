@@ -1,9 +1,9 @@
 import { ReactNode } from 'react';
 import { Box, Stack, Typography, Logo } from '@cluster-apps/ui';
 
-import { DDC_CLUSTER_NAME } from '~/constants';
 import { color } from '~/theme/tokens';
 import { AccountDropdown } from '../AccountDropdown';
+import { ClusterChip } from '../ClusterChip';
 import { CreditsChip } from '../CreditsChip';
 
 export type AppHeaderProps = {
@@ -30,12 +30,17 @@ const AppHeader = ({ right }: AppHeaderProps) => (
       borderBottom: `1px solid ${color.border}`,
     }}
   >
-    <Logo>
-      <Typography sx={{ fontSize: 15, fontWeight: 700, lineHeight: 1.15, color: 'text.primary' }}>
-        {DDC_CLUSTER_NAME} Developer Console
-      </Typography>
-      <Typography sx={{ fontSize: 12, color: color.textTertiary, lineHeight: 1.2 }}>Powered by Cere Network</Typography>
-    </Logo>
+    <Stack direction="row" spacing={2} alignItems="center">
+      <Logo>
+        <Typography sx={{ fontSize: 15, fontWeight: 700, lineHeight: 1.15, color: 'text.primary' }}>
+          Developer Console
+        </Typography>
+        <Typography sx={{ fontSize: 12, color: color.textTertiary, lineHeight: 1.2 }}>
+          Powered by Cere Network
+        </Typography>
+      </Logo>
+      <ClusterChip compact />
+    </Stack>
     <Stack direction="row" spacing={1.5} alignItems="center">
       {right}
       <CreditsChip />

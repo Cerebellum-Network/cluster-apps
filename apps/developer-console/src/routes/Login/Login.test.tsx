@@ -99,6 +99,12 @@ describe('One sign-in screen', () => {
     expect(document.body.textContent).not.toContain('Try it');
   });
 
+  it('names no cluster unless the deployment sets one', async () => {
+    await render('idle');
+    expect(document.body.textContent).toContain('Developer Console');
+    expect(document.body.textContent).not.toMatch(/Dragon|Connected to/);
+  });
+
   it('shows the loading on the button that runs and disables the other', async () => {
     const spinning = (label: string) => !!button(label).querySelector('[role="progressbar"]');
     await render('connecting');

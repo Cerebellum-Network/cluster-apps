@@ -51,7 +51,7 @@ export function customOffers(custom: CustomPlan[] | null | undefined): CustomPla
 
 /** The Custom card's text. */
 export function customBlurb(cluster: string): string {
-  return `Higher limits on inference, sandboxes, storage and delivery, agreed with the ${cluster} team.`;
+  return `Higher limits on inference, sandboxes, storage and delivery, agreed with the team that runs ${cluster || 'this cluster'}.`;
 }
 
 /** The credits to try the cluster gives (GET /v1/plans `trials`); 0 is none. */
