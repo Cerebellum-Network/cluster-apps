@@ -43,8 +43,13 @@ export interface ConnectView {
   checksPassed: boolean;
   /** Fees, registration, deposit, joining. */
   earn: Row[];
-  /** The cluster has not kept this machine a place yet: ask for it. Without one no deposit comes. */
+  /** The cluster has not kept this machine a place yet: ask for it, once, by itself. Without one no deposit comes. */
   needsPlace: boolean;
+  /**
+   * The place ran out (expired, or withdrawn) or could not be had: only the provider asks again, at
+   * "Start earning" or on the deposit's row, as an invite may ask only a few times.
+   */
+  askAgain: boolean;
   /** The registration can be sent now. */
   confirm: 'register' | null;
 }
@@ -65,6 +70,8 @@ export interface PageState {
   starting?: boolean;
   /** The node deposit, in words ("10 CERE"), once read from the chain. */
   deposit?: string;
+  /** The last request for a place failed: why, and whether asking again can help. */
+  place?: { error: string; final: boolean };
   /** An amount of the smallest unit in words. */
   words: (planck: bigint) => string;
 }
@@ -242,7 +249,18 @@ export function connectView(inv: ProviderInvite | null, page: PageState): Connec
   else if (inv && !page.signedIn && (checksPassed || inv.status !== 'open')) phase = 'signin';
   else if (registered || checksPassed) phase = 'earn';
 
+  const al = inv?.allowlist;
+  // A place the cluster still keeps; a removed one ran out, was withdrawn, or ended with the invite.
+  const kept = !!al && al.state !== 'removed';
+  const lapsed = al?.state === 'removed' && (al.reason === 'expired' || al.reason === 'withdrawn');
+  const staked = STAKED.includes(stage);
+  const askAgain =
+    phase === 'earn' && checksPassed && !staked && (lapsed || (!kept && !!page.place && !page.place.final));
+  // Why the cluster has not moved, on the row it is at: the fees, the deposit or the join.
+  const note = kept && al.note ? ` ${sentence(al.note)}` : '';
+
   const { fees, feesReady } = feesRow(inv, page, registered);
+  if (note && fees.state !== 'ok') fees.detail += note;
 
   const register: Row = {
     key: 'register',
@@ -256,7 +274,7 @@ export function connectView(inv: ProviderInvite | null, page: PageState): Connec
   };
   if (registered) Object.assign(register, { detail: `${cap(name)} is registered as yours.`, state: 'ok' });
   else if (page.signing) register.state = 'run';
-  else if (feesReady && phase === 'earn' && inv?.allowlist) register.state = 'act';
+  else if (feesReady && phase === 'earn' && kept) register.state = 'act';
 
   const deposit: Row = {
     key: 'deposit',
@@ -264,13 +282,24 @@ export function connectView(inv: ProviderInvite | null, page: PageState): Connec
     detail: `The cluster puts down the ${page.deposit ? page.deposit + ' ' : ''}deposit for ${name}. It costs you nothing.`,
     state: 'wait',
   };
-  if (STAKED.includes(stage)) Object.assign(deposit, { detail: 'Put down by the cluster.', state: 'ok' });
-  else if (registered) deposit.state = 'run';
+  if (staked) Object.assign(deposit, { detail: 'Put down by the cluster.', state: 'ok' });
+  else if (page.place?.final) Object.assign(deposit, { detail: page.place.error, state: 'fail' });
+  else if (askAgain)
+    Object.assign(deposit, {
+      detail: lapsed
+        ? `The place the cluster kept for ${name} ran out before the deposit was put down. Ask for it again.`
+        : `The cluster could not keep ${name} a place: ${(page.place?.error ?? '').replace(/\.?$/, '.')}`,
+      state: 'act',
+    });
+  else {
+    if (registered) deposit.state = 'run';
+    if (fees.state === 'ok') deposit.detail += note;
+  }
 
   const join: Row = { key: 'join', title: 'Join the cluster', detail: 'The cluster adds it.', state: 'wait' };
   if (MEMBER.includes(stage))
     Object.assign(join, { detail: `${cap(name)} is a member of ${clusterName(inv)}.`, state: 'ok' });
-  else if (STAKED.includes(stage)) join.state = 'run';
+  else if (staked) Object.assign(join, { detail: join.detail + note, state: 'run' });
 
   const signIn: StepState = page.signedIn ? 'done' : phase === 'signin' ? 'now' : 'later';
   const steps: ConnectView['steps'] = [
@@ -285,7 +314,8 @@ export function connectView(inv: ProviderInvite | null, page: PageState): Connec
     setup: setupRows(inv, page),
     checksPassed,
     earn: [fees, register, deposit, join],
-    needsPlace: phase === 'earn' && checksPassed && !inv?.allowlist && !STAKED.includes(stage),
+    needsPlace: phase === 'earn' && checksPassed && !al && !staked,
+    askAgain,
     confirm: register.state === 'act' ? 'register' : null,
   };
 }
@@ -349,8 +379,6 @@ export function endedText(inv: ProviderInvite): { title: string; body: string } 
 export const installCommand = (template: string, code: string, backend: string, cluster: string) =>
   template.split('{code}').join(code).split('{backend}').join(backend).split('{cluster}').join(cluster);
 
-/** How long the page waits before it asks for a place again, after the backend refused or was not reached. */
-export const ASK_AGAIN_MS = 10_000;
 /** How often the page checks a machine again after a failed run: the backend's MACHINE_CHECK_EVERY default. */
 export const RECHECK_EVERY_MS = 20_000;
 /** How long after its first report a machine's node may still be starting: it connects to the blockchain first. */

@@ -280,6 +280,50 @@ describe('start earning', () => {
     expect(connectView({ ...none, checks: checks([fail('node_info')]) }, page()).needsPlace).toBe(false);
   });
 
+  it('asks again for a place that ran out only when the provider does, and never for a revoked one', () => {
+    const gone = (reason: string) => ({ ...al('removed'), reason });
+    for (const reason of ['expired', 'withdrawn']) {
+      for (const at of [undefined, stage('created')]) {
+        const v = connectView({ ...ready, allowlist: gone(reason), join: at }, page({ spendable: 500n }));
+        expect(v).toMatchObject({ needsPlace: false, askAgain: true, confirm: null });
+        expect(row(v.earn, 'deposit')).toMatchObject({ state: 'act', detail: expect.stringMatching(/ran out/) });
+        expect(row(v.earn, 'register').state).toBe(at ? 'ok' : 'wait');
+      }
+    }
+    for (const reason of ['revoked', 'joined'])
+      expect(connectView({ ...ready, allowlist: gone(reason) }, page()).askAgain).toBe(false);
+    expect(connectView({ ...ready, allowlist: gone('expired'), join: stage('staked') }, page()).askAgain).toBe(false);
+  });
+
+  it('offers to ask again after a refusal, unless the invite has asked as often as it may', () => {
+    const none = { ...ready, allowlist: undefined };
+    let v = connectView(none, page({ place: { error: 'the machine has not reported lately', final: false } }));
+    expect(v.askAgain).toBe(true);
+    expect(row(v.earn, 'deposit')).toMatchObject({
+      state: 'act',
+      detail: 'The cluster could not keep rhein-02 a place: the machine has not reported lately.',
+    });
+    v = connectView(none, page({ place: { error: 'Ask for a new link.', final: true } }));
+    expect(v.askAgain).toBe(false);
+    expect(row(v.earn, 'deposit')).toMatchObject({ state: 'fail', detail: 'Ask for a new link.' });
+  });
+
+  it('says why the cluster has not moved, on the row it is at', () => {
+    const noted = { ...al('requested'), note: 'waiting for the sponsor' };
+    const at = (inv: ProviderInvite, p = page()) =>
+      connectView(inv, p)
+        .earn.filter((r) => r.detail.includes('Waiting for the sponsor.'))
+        .map((r) => r.key);
+    expect(at({ ...ready, allowlist: noted, fees: { needed: '50', sent: false } })).toEqual(['fees']);
+    expect(at({ ...ready, allowlist: noted, fees })).toEqual(['fees']); // sent, not on the wallet yet
+    expect(at({ ...ready, allowlist: noted, fees: { needed: '50', sent: false } }, page({ spendable: 50n }))).toEqual([
+      'deposit',
+    ]);
+    expect(at({ ...ready, allowlist: noted, join: stage('created') })).toEqual(['deposit']);
+    expect(at({ ...ready, allowlist: { ...noted, state: 'added' }, join: stage('staked') })).toEqual(['join']);
+    expect(at({ ...ready, allowlist: { ...noted, state: 'removed', reason: 'expired' } })).toEqual([]);
+  });
+
   it('says whether the wallet is asked again', () => {
     expect(connectView(ready, page({ signing: true, sent: true })).earn[1].detail).toMatch(
       /Waiting for the blockchain/,
