@@ -14,6 +14,7 @@ import { Inference } from '~/pages/Inference';
 import { Login } from '~/pages/Login';
 import { ModelSettings } from '~/pages/ModelSettings';
 import { ProviderAdd } from '~/pages/ProviderAdd';
+import { ProviderConnect } from '~/pages/ProviderConnect';
 import { ProviderNodes } from '~/pages/ProviderNodes';
 import { ProviderVolumes } from '~/pages/ProviderVolumes';
 import { Nodes } from '~/pages/Nodes';
@@ -72,6 +73,9 @@ function Moved({ to }: { to: string }) {
 
 const router = createBrowserRouter([
   { path: '/login', element: <Login /> },
+  // Connect a machine (T30): one page outside the shell. An invite link opens it signed out, and
+  // the provider signs in on it; without a link it asks for a session itself.
+  { path: '/provider/connect', element: <ProviderConnect /> },
   {
     element: <RequireSession />,
     children: [
@@ -86,6 +90,8 @@ const router = createBrowserRouter([
               { index: true, element: <Navigate to="nodes" replace /> },
               { path: 'nodes', element: <ProviderNodes /> },
               { path: 'add', element: <ProviderAdd /> },
+              // The connect page's first address.
+              { path: 'join', element: <Moved to="/provider/connect" /> },
               { path: 'volumes', element: <ProviderVolumes /> },
             ],
           },

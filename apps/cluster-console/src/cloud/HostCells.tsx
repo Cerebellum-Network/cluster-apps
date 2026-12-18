@@ -442,7 +442,7 @@ export function HostNoticeToast({ cloud, onAddHost }: { cloud: Cloud; onAddHost:
                   onAddHost();
                 }}
               >
-                Add a machine
+                Rent a host
               </Button>
             )}
             {!notice.capacity && (
