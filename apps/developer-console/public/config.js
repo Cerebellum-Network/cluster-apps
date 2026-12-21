@@ -4,13 +4,16 @@
 //   walletOrigin, network, walletTransport,
 //   storage { blockchainIndexUrl, ddcS3GatewayUrl, ddcCdnUrl, clusterId, statsEndpoint },
 //   inference { gatewayUrl, modelsCdnUrl },
+//     (ddcS3GatewayUrl and inference.gatewayUrl are for the console's own calls; it shows developers
+//     s3.<domain> and api.<domain>/inference instead, src/cluster/clusterDomain.ts.)
 //   compute { gatewayUrl }  (the compute gateway: sandboxes and agents, src/compute/computeConfig.ts;
 //     absent = api.<domain>).
 //   turnstileSiteKey  (optional Cloudflare Turnstile on registration, src/billing/turnstile.ts; empty = off).
 //   clusterName  (the header's "Connected to <name>" chip and the sign-in page, src/cluster/clusterConfig.ts;
 //     e.g. "Dragon 2 (TESTNET)"; empty or absent = no chip; also the `cere login --profile` slug).
 //   clusterDomain  (optional; e.g. "test.dragon-2.xyz": the cluster's domain, of which every service is a
-//     subdomain: the `cere login --url`, docs.<domain>, api.<domain> by default; src/cluster/clusterDomain.ts.
+//     subdomain: the `cere login --url`, docs.<domain>, api.<domain> (with the inference API at /inference),
+//     s3.<domain>; src/cluster/clusterDomain.ts.
 //     Absent = this console's own host minus `developer.`).
 //   consoleBackendUrl, docsUrl  (the public page's cluster stats and docs links, src/cluster/clusterConfig.ts;
 //     docsUrl is also Home's docs and coding-agent setup prompt, src/docs/docsConfig.ts; absent = docs.<domain>).

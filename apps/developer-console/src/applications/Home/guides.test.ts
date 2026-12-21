@@ -5,6 +5,7 @@ import {
   AGENT_NAME,
   AGENT_OUTPUT,
   agentCommands,
+  cliSecret,
   guideParam,
   homeMode,
   hostOf,
@@ -12,17 +13,28 @@ import {
   newestExampleRun,
 } from './guides';
 
-const GW = 'https://inference-gateway.compute.dev.ddcdragon.com';
+/** The devnet console's inference API (inferenceConfig.apiUrl). */
+const GW = 'https://api.compute.dev.ddcdragon.com/inference';
 
 describe('agentCommands', () => {
-  it('runs the docs example against this gateway, with the stored model key', () => {
+  it('runs the docs example against this cluster’s inference API, with the stored model key', () => {
     const { cli, python } = agentCommands(GW, 'glm-5.3');
     expect(cli).toContain(`--image ${AGENT_IMAGE}`);
-    expect(cli).toContain('--allow inference-gateway.compute.dev.ddcdragon.com:POST:/anthropic/:ddc-inference');
-    expect(cli).toContain('--env ANTHROPIC_BASE_URL=https://inference-gateway.compute.dev.ddcdragon.com/anthropic');
+    expect(cli).toContain('--allow api.compute.dev.ddcdragon.com:POST:/inference/:ddc-inference');
+    expect(cli).toContain('--env ANTHROPIC_BASE_URL=https://api.compute.dev.ddcdragon.com/inference \\\n');
     expect(cli).toContain('--env DDC_MODEL=glm-5.3');
-    expect(python).toContain('GATEWAY = "inference-gateway.compute.dev.ddcdragon.com"');
-    expect(python).toContain('credential="ddc-inference"');
+    expect(python).toContain('API = "api.compute.dev.ddcdragon.com"');
+    expect(python).toContain('"ANTHROPIC_BASE_URL": f"https://{API}/inference"');
+    expect(python).toContain('cere.Allow(API, ["POST"], path_prefix="/inference/", credential="ddc-inference")');
+    expect(`${cli}\n${python}`).not.toMatch(/inference-gateway|\/anthropic/);
+  });
+
+  it('stores the model key for the inference API’s host only', () => {
+    expect(cliSecret(GW)).toBe('cere secret set ddc-inference --from-login --host api.compute.dev.ddcdragon.com');
+    expect(cliSecret(`${GW}/`)).toBe(cliSecret(GW));
+    expect(cliSecret('http://localhost:8083/inference')).toBe(
+      'cere secret set ddc-inference --from-login --host localhost',
+    );
   });
 
   it('runs the agent as the main command, so its events are the sandbox logs and it ends with the agent', () => {
@@ -53,8 +65,9 @@ describe('agentCommands', () => {
     expect(python).toContain('"ANTHROPIC_API_KEY": "placeholder"');
   });
 
-  it('takes a gateway URL with a path or a trailing slash', () => {
-    expect(hostOf(`${GW}/`)).toBe('inference-gateway.compute.dev.ddcdragon.com');
+  it('takes an inference API URL with a trailing slash', () => {
+    expect(hostOf(`${GW}/`)).toBe('api.compute.dev.ddcdragon.com');
+    expect(agentCommands(`${GW}/`).cli).toBe(agentCommands(GW).cli);
     expect(hostOf('not a url/x')).toBe('not a url');
   });
 });

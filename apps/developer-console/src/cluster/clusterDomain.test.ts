@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest';
 
-import { clusterDomainFrom, domainOfService, normalizeDomain, profileSlug, serviceUrl } from './clusterDomain';
+import {
+  clusterDomainFrom,
+  domainOfService,
+  inferenceApiUrl,
+  inferenceDomainOf,
+  normalizeDomain,
+  profileSlug,
+  serviceUrl,
+  shownServiceUrl,
+} from './clusterDomain';
 
 describe('normalizeDomain', () => {
   it('reads a domain the way cere login --url does', () => {
@@ -8,6 +17,7 @@ describe('normalizeDomain', () => {
     expect(normalizeDomain(' https://Test.Dragon-2.xyz/ ')).toBe('test.dragon-2.xyz');
     expect(normalizeDomain('https://developer.test.dragon-2.xyz/billing')).toBe('test.dragon-2.xyz');
     expect(normalizeDomain('api.compute.dev.ddcdragon.com')).toBe('compute.dev.ddcdragon.com');
+    expect(normalizeDomain('https://s3.test.dragon-2.xyz')).toBe('test.dragon-2.xyz');
     expect(normalizeDomain('compute.test.ddcdragon.com.')).toBe('compute.test.ddcdragon.com');
   });
 
@@ -20,11 +30,15 @@ describe('normalizeDomain', () => {
 
 describe('domainOfService', () => {
   it('drops the service label of a contract host', () => {
+    expect(domainOfService('https://api.test.dragon-2.xyz/inference')).toBe('test.dragon-2.xyz');
+    expect(domainOfService('https://s3.compute.test.ddcdragon.com/')).toBe('compute.test.ddcdragon.com');
+    expect(domainOfService('developer.test.dragon-2.xyz')).toBe('test.dragon-2.xyz');
+  });
+
+  it('reads the domain from the older hosts a deployed config.js may still set', () => {
     expect(domainOfService('https://inference-gateway.test.dragon-2.xyz')).toBe('test.dragon-2.xyz');
     expect(domainOfService('https://ddc-s3-gateway.compute.test.ddcdragon.com/')).toBe('compute.test.ddcdragon.com');
-    // The API's old name, as a deployed config.js may still set it, tells the domain too.
     expect(domainOfService('https://agent-gateway.compute.dev.ddcdragon.com')).toBe('compute.dev.ddcdragon.com');
-    expect(domainOfService('developer.test.dragon-2.xyz')).toBe('test.dragon-2.xyz');
   });
 
   it('names no domain for a host that is not a service of the contract', () => {
@@ -68,7 +82,75 @@ describe('serviceUrl', () => {
   it('is the service’s subdomain, and nothing without a domain', () => {
     expect(serviceUrl('test.dragon-2.xyz', 'docs')).toBe('https://docs.test.dragon-2.xyz');
     expect(serviceUrl('test.dragon-2.xyz', 'api')).toBe('https://api.test.dragon-2.xyz');
+    expect(serviceUrl('compute.test.ddcdragon.com', 's3')).toBe('https://s3.compute.test.ddcdragon.com');
     expect(serviceUrl('', 'docs')).toBe('');
+  });
+});
+
+describe('shownServiceUrl', () => {
+  it('is the service on the cluster’s domain, whatever host the console calls', () => {
+    expect(shownServiceUrl('test.dragon-2.xyz', 's3', 'https://ddc-s3-gateway.test.dragon-2.xyz')).toBe(
+      'https://s3.test.dragon-2.xyz',
+    );
+    expect(shownServiceUrl('test.dragon-2.xyz', 's3', 'https://storage.example.com')).toBe(
+      'https://s3.test.dragon-2.xyz',
+    );
+  });
+
+  it('else on the domain an older configured host names, never that host', () => {
+    expect(shownServiceUrl('', 's3', 'https://ddc-s3-gateway.compute.dev.ddcdragon.com/')).toBe(
+      'https://s3.compute.dev.ddcdragon.com',
+    );
+  });
+
+  it('is a configured URL that names no domain as it is, and nothing without one', () => {
+    expect(shownServiceUrl('', 's3', 'http://localhost:9000/')).toBe('http://localhost:9000');
+    expect(shownServiceUrl('', 's3')).toBe('');
+  });
+});
+
+describe('inferenceApiUrl', () => {
+  it('is /inference on the cluster’s API host', () => {
+    expect(inferenceApiUrl('test.dragon-2.xyz', 'https://inference-gateway.test.dragon-2.xyz')).toBe(
+      'https://api.test.dragon-2.xyz/inference',
+    );
+    expect(inferenceApiUrl('', 'https://inference-gateway.compute.dev.ddcdragon.com')).toBe(
+      'https://api.compute.dev.ddcdragon.com/inference',
+    );
+  });
+
+  it('is a gateway’s own /inference when it names no cluster', () => {
+    expect(inferenceApiUrl('', 'http://localhost:8083/')).toBe('http://localhost:8083/inference');
+    expect(inferenceApiUrl('', '')).toBe('');
+  });
+});
+
+describe('inferenceDomainOf', () => {
+  it('reads the cluster of a base URL on its inference API, in the current form', () => {
+    expect(inferenceDomainOf('https://api.test.dragon-2.xyz/inference')).toBe('test.dragon-2.xyz');
+    expect(inferenceDomainOf('https://api.test.dragon-2.xyz/inference/')).toBe('test.dragon-2.xyz');
+    expect(inferenceDomainOf('https://api.compute.dev.ddcdragon.com/inference/v1')).toBe('compute.dev.ddcdragon.com');
+  });
+
+  it('and in the older form a definition may still name', () => {
+    expect(inferenceDomainOf('https://inference-gateway.compute.dev.ddcdragon.com/anthropic')).toBe(
+      'compute.dev.ddcdragon.com',
+    );
+  });
+
+  it('names no cluster for anything else', () => {
+    for (const url of [
+      'https://api.test.dragon-2.xyz', // the API, not its inference API
+      'https://api.test.dragon-2.xyz/v1',
+      'https://api.test.dragon-2.xyz/inferences',
+      'https://api.anthropic.com',
+      'https://inference-gateway.',
+      'http://localhost:8083/inference',
+      'not a url',
+      '',
+    ]) {
+      expect(inferenceDomainOf(url)).toBe('');
+    }
   });
 });
 

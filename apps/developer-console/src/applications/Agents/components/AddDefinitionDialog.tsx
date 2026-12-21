@@ -10,7 +10,7 @@ import { saveAgent, type StoredAgent } from '~/compute/agentStore';
 import { errorMessage } from '~/compute/client';
 import { useCanSign } from '~/compute/walletSigning';
 import { mono, text } from '~/theme/tokens';
-import { AGENT_EXAMPLES, EXAMPLES_DOWNLOAD, RELEASE_EXAMPLES } from '../examples';
+import { AGENT_EXAMPLES, EXAMPLES_DOWNLOAD } from '../examples';
 import StorageBucketField, { useStorageBucket } from './StorageBucketField';
 
 /**
@@ -81,10 +81,10 @@ const AddDefinitionDialog = ({
               {EXAMPLES_DOWNLOAD}
             </Box>
             .
-            {AGENT_EXAMPLES[0].def.model.base_url !== RELEASE_EXAMPLES[0].def.model.base_url && (
+            {AGENT_EXAMPLES[0].def.model.base_url && (
               <>
                 {' '}
-                Their model is devnet’s: on this cluster, set{' '}
+                On this cluster, set their{' '}
                 <Box component="span" sx={{ fontFamily: mono }}>
                   model.base_url
                 </Box>{' '}
@@ -92,7 +92,7 @@ const AddDefinitionDialog = ({
                 <Box component="span" sx={{ fontFamily: mono }}>
                   {AGENT_EXAMPLES[0].def.model.base_url}
                 </Box>
-                .
+                , its inference API.
               </>
             )}
           </Typography>

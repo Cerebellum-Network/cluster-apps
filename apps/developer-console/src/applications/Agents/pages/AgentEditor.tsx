@@ -148,7 +148,7 @@ const RuleRow = ({
  * Create or edit an agent with a form. Saves the same `cere.agent/v1` JSON the
  * import dialog and `cere agent push` write, to `cere/agents/<name>.json` in
  * the chosen storage bucket; the preview shows exactly what is saved. The
- * model can be this network's inference gateway (its model list is the one the
+ * model can be this cluster's inference API (its model list is the one the
  * Inference pages read), and each egress rule's credential is picked from the
  * bucket's secrets, with a warning when a secret isn't bound to the rule's host.
  */
@@ -388,7 +388,9 @@ const AgentEditor = () => {
                 }}
                 size="small"
               >
-                <MenuItem value="cluster">This network’s inference gateway ({modelHost(clusterBase)})</MenuItem>
+                <MenuItem value="cluster">
+                  This cluster’s inference API ({clusterBase.replace(/^https?:\/\//, '')})
+                </MenuItem>
                 <MenuItem value="other">Another Anthropic-compatible endpoint</MenuItem>
               </TextField>
               {mode === 'other' && (

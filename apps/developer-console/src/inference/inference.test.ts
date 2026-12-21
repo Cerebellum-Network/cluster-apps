@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 
 import {
   capacityOf,
@@ -15,7 +15,7 @@ import {
   taskLabel,
 } from './model';
 import { COMPUTE_OPERATION, COMPUTE_OPERATIONS } from './inferenceKey';
-import { openAiBaseUrl, anthropicBaseUrl, speechHttpUrl } from './gateway';
+import { openAiBaseUrl, anthropicBaseUrl, transcriptionsUrl } from './gateway';
 import {
   snippetsFor,
   claudeCodeEnv,
@@ -27,6 +27,12 @@ import {
 } from './snippets';
 import { rememberKey, forgetKey, sessionKeyFor } from './sessionKey';
 import type { GatewayModel, ModelManifest } from './gateway';
+
+// A console on the Dragon 2 testnet, whose config.js still names the inference gateway's older host.
+vi.mock('~/cluster/clusterConfig', async (importOriginal) => {
+  const real = await importOriginal<typeof import('~/cluster/clusterConfig')>();
+  return { ...real, clusterConfig: { ...real.clusterConfig, domain: 'test.dragon-2.xyz' } };
+});
 
 const base = (over: Partial<GatewayModel> = {}): GatewayModel => ({
   id: '1338/m/v1.0.0',
@@ -189,29 +195,38 @@ describe('snippets', () => {
     ]);
   });
 
-  it('OpenAI-compatible tabs use the /openai/v1 base URL', () => {
-    expect(openAiBaseUrl().endsWith('/openai/v1')).toBe(true);
+  it('OpenAI-compatible tabs use the inference API’s /v1 on the cluster’s API host', () => {
+    expect(openAiBaseUrl()).toBe('https://api.test.dragon-2.xyz/inference/v1');
     expect(code('curl')).toContain(`curl "${openAiBaseUrl()}/chat/completions"`);
     expect(code('python')).toContain(`base_url="${openAiBaseUrl()}"`);
     expect(code('javascript')).toContain(`baseURL: '${openAiBaseUrl()}'`);
     expect(providerFields()[0]).toEqual({ label: 'Base URL', value: openAiBaseUrl() });
   });
 
-  it('Anthropic SDK and Claude Code use the /anthropic base URL (no /v1)', () => {
-    expect(anthropicBaseUrl().endsWith('/anthropic')).toBe(true);
+  it('Anthropic SDK and Claude Code use the inference API itself (no /v1)', () => {
+    expect(anthropicBaseUrl()).toBe('https://api.test.dragon-2.xyz/inference');
     expect(code('anthropic')).toContain(`base_url="${anthropicBaseUrl()}"`);
     expect(claudeCodeEnv().ANTHROPIC_BASE_URL).toBe(anthropicBaseUrl());
-    expect(code('claude-code')).not.toContain('/openai/v1');
+    expect(code('claude-code')).not.toContain('/inference/v1');
   });
 
-  it('speech posts JSON model.alias + input.audio to the plain-HTTP endpoint', () => {
+  it('speech posts the audio file to the OpenAI transcription endpoint under the same base URL', () => {
     const s = code('speech', { apiKey: KEY, speechModel: 'parakeet' });
-    expect(speechHttpUrl().endsWith('/api/v1/inference')).toBe(true);
-    expect(s).toContain(`curl "${speechHttpUrl()}"`);
+    expect(transcriptionsUrl()).toBe('https://api.test.dragon-2.xyz/inference/v1/audio/transcriptions');
+    expect(s).toContain(`curl "${transcriptionsUrl()}"`);
     expect(s).toContain('Authorization: Bearer $DDC_API_KEY');
-    expect(s).toContain('"model": {"alias": "parakeet"}');
-    expect(s).toContain('"input": {"audio"');
-    expect(s).not.toContain('-F ');
+    expect(s).toContain('-F model="parakeet"');
+    expect(s).toContain('-F file="@clip.wav"');
+  });
+
+  it('names only the cluster’s API host, never the gateway’s own', () => {
+    for (const t of SNIPPET_TABS) {
+      const s = code(t.id, { apiKey: KEY, model: 'glm-5.3', speechModel: 'parakeet' });
+      expect(s.match(/https?:\/\/[^/"' ]+/g) ?? [], t.id).toEqual(
+        expect.arrayContaining(['https://api.test.dragon-2.xyz']),
+      );
+      expect(s, t.id).not.toMatch(/inference-gateway|\/openai\/|\/anthropic\b|\/api\/v1\//);
+    }
   });
 
   it('substitutes the key and model into every tab', () => {

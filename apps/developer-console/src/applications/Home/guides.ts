@@ -4,7 +4,9 @@
  *
  * The agent guide's commands are the docs' "Run an agent in a sandbox" with
  * the model key stored once in the bucket (`cere secret set ddc-inference
- * --from-login`, reference/cli.md), so the developer pastes no key.
+ * --from-login`, reference/cli.md), so the developer pastes no key. The model is
+ * the cluster's inference API, `https://api.<domain>/inference`, and the key is
+ * bound to its host with `--host`, whichever host the CLI would pick by default.
  */
 import { cliLogin } from '~/compute/cliLogin';
 import type { Sandbox } from '~/compute/types';
@@ -48,9 +50,14 @@ export const AGENT_MODEL = 'glm-5.3';
 export const MODEL_SECRET = 'ddc-inference';
 
 export const CLI_INSTALL = `pip install cere\n${cliLogin()}`;
-export const CLI_SECRET = `cere secret set ${MODEL_SECRET} --from-login`;
 
-/** The gateway's host, from its URL; the URL itself when it does not parse. */
+/** The model key from the login, sent only to the host of the inference API at `inferenceApiUrl`. */
+export function cliSecret(inferenceApiUrl: string): string {
+  const host = hostOf(inferenceApiUrl).replace(/:\d+$/, '');
+  return `cere secret set ${MODEL_SECRET} --from-login${host ? ` --host ${host}` : ''}`;
+}
+
+/** The host (and port) of a URL; the URL itself when it does not parse. */
 export function hostOf(url: string): string {
   try {
     return new URL(url).host;
@@ -59,25 +66,36 @@ export function hostOf(url: string): string {
   }
 }
 
+/** The path of a URL, without a trailing slash; '' when it does not parse or is the root. */
+function pathOf(url: string): string {
+  try {
+    return new URL(url).pathname.replace(/\/+$/, '');
+  } catch {
+    return '';
+  }
+}
+
 /** The file the example agent writes its answer to. */
 export const AGENT_OUTPUT = '/workspace/output.md';
 
 /**
  * The example agent's run, as the CLI and as Python, against this cluster's
- * inference gateway. The agent is the sandbox's main command, so its events
- * are the sandbox's logs (the console's Logs tab, `cere sandbox logs`), kept
- * 10 minutes after it ends, and the sandbox ends, and stops billing, when the
- * agent exits (or at --timeout). Its answer file is retained, readable for 24
- * hours. An `exec` would print the events to the terminal only and leave the
- * sandbox idle on `sleep infinity` until its timeout.
+ * inference API (`inferenceApiUrl`, `https://api.<domain>/inference`): the run
+ * may POST under its path, with the model key added. The agent is the sandbox's
+ * main command, so its events are the sandbox's logs (the console's Logs tab,
+ * `cere sandbox logs`), kept 10 minutes after it ends, and the sandbox ends,
+ * and stops billing, when the agent exits (or at --timeout). Its answer file is
+ * retained, readable for 24 hours. An `exec` would print the events to the
+ * terminal only and leave the sandbox idle on `sleep infinity` until its timeout.
  */
-export function agentCommands(gatewayUrl: string, model: string = AGENT_MODEL): { cli: string; python: string } {
-  const host = hostOf(gatewayUrl);
-  const base = `https://${host}/anthropic`;
+export function agentCommands(inferenceApiUrl: string, model: string = AGENT_MODEL): { cli: string; python: string } {
+  const host = hostOf(inferenceApiUrl);
+  const base = inferenceApiUrl.replace(/\/+$/, '');
+  const path = pathOf(base);
   const cli = [
     `ID=$(cere sandbox create --image ${AGENT_IMAGE} --timeout 600 -q \\`,
     `  --label agent=${AGENT_NAME} \\`,
-    `  --allow ${host}:POST:/anthropic/:${MODEL_SECRET} \\`,
+    `  --allow ${host}:POST:${path}/:${MODEL_SECRET} \\`,
     `  --allow pypi.org:GET:/pypi/ \\`,
     `  --env ANTHROPIC_BASE_URL=${base} \\`,
     `  --env ANTHROPIC_API_KEY=placeholder \\`,
@@ -91,7 +109,7 @@ export function agentCommands(gatewayUrl: string, model: string = AGENT_MODEL): 
   const python = [
     'import cere',
     '',
-    `GATEWAY = "${host}"`,
+    `API = "${host}"`,
     '',
     'sb = cere.Sandbox.create(',
     '    "/app/entrypoint.sh", "python", "/app/agent.py",',
@@ -99,10 +117,10 @@ export function agentCommands(gatewayUrl: string, model: string = AGENT_MODEL): 
     `    image="${AGENT_IMAGE}",`,
     '    timeout=600,',
     `    labels={"agent": "${AGENT_NAME}"},`,
-    '    env={"ANTHROPIC_BASE_URL": f"https://{GATEWAY}/anthropic",',
+    `    env={"ANTHROPIC_BASE_URL": f"https://{API}${path}",`,
     '         "ANTHROPIC_API_KEY": "placeholder",',
     `         "DDC_MODEL": "${model}"},`,
-    `    egress=[cere.Allow(GATEWAY, ["POST"], path_prefix="/anthropic/", credential="${MODEL_SECRET}"),`,
+    `    egress=[cere.Allow(API, ["POST"], path_prefix="${path}/", credential="${MODEL_SECRET}"),`,
     '            cere.Allow("pypi.org", ["GET"], path_prefix="/pypi/")],',
     `    retain=["${AGENT_OUTPUT}"],`,
     ')',

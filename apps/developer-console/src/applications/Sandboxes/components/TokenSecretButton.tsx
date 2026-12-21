@@ -15,18 +15,21 @@ export const MODEL_KEY_SECRET = 'ddc-inference';
 /**
  * Stores this console's COMPUTE token for the bucket as the secret `name`
  * (`Authorization: Bearer <token>`), write-only, through the gateway's secrets
- * API: the inference gateway of the same network takes that token as the model
- * key for this bucket. The secret stops working when the token expires, and the
+ * API: the inference API of the same cluster takes that token as the model key
+ * for this bucket. The secret stops working when the token expires, and the
  * button says when that is. `held` is the secret as the API lists it, when the
- * bucket holds one; `onStored` reads the list again after a store.
+ * bucket holds one; `onStored` reads the list again after a store. `hosts` are
+ * the hosts it is sent to (the model's), by default the inference API's.
  */
 const TokenSecretButton = ({
   name = MODEL_KEY_SECRET,
   held,
+  hosts,
   onStored,
 }: {
   name?: string;
   held?: SecretSummary;
+  hosts?: string[];
   onStored?: () => void;
 }) => {
   const { bucketId, storeTokenAsSecret, tokenExpiresAt } = useCompute();
@@ -42,7 +45,7 @@ const TokenSecretButton = ({
     setError(null);
     setStoredUntil(null);
     try {
-      await storeTokenAsSecret(name);
+      await storeTokenAsSecret(name, hosts);
       notifySecretsChanged();
       setStoredUntil(until);
       onStored?.();

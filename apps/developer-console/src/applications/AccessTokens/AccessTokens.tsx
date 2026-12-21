@@ -10,7 +10,7 @@ import { computeConfig } from '~/compute/computeConfig';
 import { errorMessage } from '~/compute/client';
 import { NO_WALLET_HERE, useCanSign } from '~/compute/walletSigning';
 import { useOwnerBuckets } from '~/inference/useInference';
-import { storageConfig } from '~/storage/storageConfig';
+import { s3Endpoint } from '~/storage/s3Endpoint';
 import { color, mono, text } from '~/theme/tokens';
 import { useCopy } from '~/hooks/useCopy';
 import { CodeBlock } from '../Sandboxes/components/bits';
@@ -33,10 +33,11 @@ const fmtDate = (ms: number) =>
 const S3_LABEL = 'cere-cli';
 
 /**
- * The AWS CLI's settings for the DDC S3 gateway, as the docs give them (storage/quickstart). The region is the one
- * the gateway gave the credential (the region it signs for, as its `/auth/info` says): each cluster has its own.
+ * The AWS CLI's settings for the cluster's S3 API, `https://s3.<domain>`, as the docs give them (storage/quickstart).
+ * The region is the one the gateway gave the credential (the region it signs for, as its `/auth/info` says): each
+ * cluster has its own.
  */
-const awsSettings = (accessKeyId: string, region: string, endpoint: string = storageConfig.ddcS3GatewayUrl) =>
+const awsSettings = (accessKeyId: string, region: string, endpoint: string = s3Endpoint()) =>
   [
     `export AWS_ACCESS_KEY_ID=${accessKeyId}`,
     "export AWS_SECRET_ACCESS_KEY='<secret>'",
@@ -204,7 +205,7 @@ const S3Credential = observer(({ agents }: { agents: boolean }) => {
                   never lands in your shell history:
                 </Typography>
                 <CodeBlock
-                  code={`pbpaste | cere login --s3-access-key-id ${shown.id} --s3-bucket ${shown.bucket} \\\n  --s3-endpoint ${storageConfig.ddcS3GatewayUrl} --s3-secret-stdin`}
+                  code={`pbpaste | cere login --s3-access-key-id ${shown.id} --s3-bucket ${shown.bucket} \\\n  --s3-endpoint ${s3Endpoint()} --s3-secret-stdin`}
                 />
                 <Typography sx={text.caption}>
                   On Linux use{' '}

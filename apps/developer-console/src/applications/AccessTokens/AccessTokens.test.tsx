@@ -89,8 +89,10 @@ describe('Access tokens', () => {
       expect(headings(host)).toEqual(['On your own computer', 'A token for CI', 'S3 credential']);
       await createCredential(host);
       expect(host.textContent).toContain('export AWS_ACCESS_KEY_ID=AKID\n');
-      // The cluster's own gateway and the region it gave the credential, not devnet's.
-      expect(host.textContent).toContain('export AWS_ENDPOINT_URL=https://ddc-s3-gateway.test.dragon-2.xyz\n');
+      // The cluster's S3 API, s3.<domain> (not the older host its config.js sets), and the region the gateway gave
+      // the credential, not devnet's.
+      expect(host.textContent).toContain('export AWS_ENDPOINT_URL=https://s3.test.dragon-2.xyz\n');
+      expect(host.textContent).not.toContain('ddc-s3-gateway');
       expect(host.textContent).toContain('export AWS_REGION=us-west-1\n');
       expect(host.textContent).not.toContain('eu-central-1');
       expect(host.textContent).not.toMatch(/agent definitions|cere agent|--s3-|Experimental/i);
@@ -105,6 +107,8 @@ describe('Access tokens', () => {
     expect(headings(host)).not.toContain('S3 credential');
     await createCredential(host);
     expect(host.textContent).toContain('cere login --s3-access-key-id AKID --s3-bucket agents-4116');
+    expect(host.textContent).toContain('--s3-endpoint https://s3.test.dragon-2.xyz --s3-secret-stdin');
+    expect(host.textContent).not.toContain('ddc-s3-gateway');
     close();
   });
 

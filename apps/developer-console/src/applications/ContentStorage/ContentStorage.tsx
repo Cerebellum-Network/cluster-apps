@@ -27,7 +27,7 @@ import { Bucket } from '~/stores';
 import { PageHeader, Section, ComingSoon } from '~/components';
 import { usePlans, useProfile } from '~/billing/useBilling';
 import { accountPlan, storageAllowance } from '~/billing/plans';
-import { storageConfig } from '~/storage/storageConfig';
+import { s3Endpoint } from '~/storage/s3Endpoint';
 import { EMPTY_FILE_NAME, DEFAULT_FOLDER_NAME } from '~/constants.ts';
 import { color, mono, text } from '~/theme/tokens';
 import type { Acl } from '~/storage/ddc/types';
@@ -247,7 +247,7 @@ const ContentStorage = () => {
     [defaultDirIndices, handleUpload, setDefaultFolderIndex],
   );
 
-  const s3Endpoint = storageConfig.ddcS3GatewayUrl ?? '';
+  const endpoint = s3Endpoint();
 
   return (
     <Stack spacing="20px">
@@ -358,12 +358,12 @@ const ContentStorage = () => {
                 sx={{ border: `1px solid ${color.border}`, borderRadius: '8px', padding: '8px 12px' }}
               >
                 <Typography sx={{ fontFamily: mono, fontSize: 13, flex: 1, wordBreak: 'break-all' }}>
-                  {s3Endpoint}
+                  {endpoint}
                 </Typography>
                 <IconButton
                   size="small"
                   onClick={() => {
-                    navigator.clipboard.writeText(s3Endpoint);
+                    navigator.clipboard.writeText(endpoint);
                     showMessage({ appearance: 'success', message: 'Endpoint copied.' });
                   }}
                 >

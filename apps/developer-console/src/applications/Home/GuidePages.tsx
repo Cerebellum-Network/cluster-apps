@@ -23,7 +23,7 @@ import {
   AGENT_MODEL,
   AGENT_OUTPUT,
   CLI_INSTALL,
-  CLI_SECRET,
+  cliSecret,
   GUIDE_CARDS,
   agentCommands,
   newestExampleRun,
@@ -192,7 +192,7 @@ const AgentGuideBody = observer(({ onSwitch }: { onSwitch: (id: GuideId) => void
   const [tab, setTab] = useState<'cli' | 'python'>('cli');
   const { cards } = useModels();
   const model = chatModelChoices(cards)[0] ?? AGENT_MODEL;
-  const commands = agentCommands(inferenceConfig.gatewayUrl, model);
+  const commands = agentCommands(inferenceConfig.apiUrl, model);
   const docs = docsConfig.url;
   return (
     <Box>
@@ -210,7 +210,7 @@ const AgentGuideBody = observer(({ onSwitch }: { onSwitch: (id: GuideId) => void
           <Typography sx={{ ...text.body, marginBottom: '10px' }}>
             Saved once in your bucket as a secret. Every sandbox you allow can use it without seeing it.
           </Typography>
-          <CodeBlock text={CLI_SECRET} />
+          <CodeBlock text={cliSecret(inferenceConfig.apiUrl)} />
         </Section>
         <Section>
           <StepTitle no={3} title="Run the example agent" />

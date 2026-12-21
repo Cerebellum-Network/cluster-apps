@@ -3,8 +3,11 @@
  * (src/features/models/inferenceGatewayApi.ts), trimmed to the read surface the
  * Models page needs. Both hosts are public for GET, so plain `fetch`, no auth.
  *
- *  - gateway (`inferenceConfig.gatewayUrl`) lists models and routes inference,
+ *  - gateway (`inferenceConfig.gatewayUrl`) lists models with their replicas,
  *  - CDN (`inferenceConfig.modelsCdnUrl`) serves published `model.json` manifests.
+ *
+ * The base URLs below are what developers are shown: the inference API on the
+ * cluster's API host, `https://api.<domain>/inference` (`inferenceConfig.apiUrl`).
  */
 import { inferenceConfig as config } from './inferenceConfig';
 
@@ -84,16 +87,21 @@ export async function getModelManifest(bucket: number, name: string, version: st
   }
 }
 
-/** The OpenAI-compatible base URL developers point their SDK at (Quickstart). */
-export const openAiBaseUrl = () => `${config.gatewayUrl}/openai/v1`;
+/** The OpenAI-compatible base URL developers point their SDK at: `https://api.<domain>/inference/v1`. */
+export const openAiBaseUrl = () => `${config.apiUrl}/v1`;
 
 /**
  * The Anthropic-compatible base URL (the Anthropic SDK's `base_url`, Claude
- * Code's `ANTHROPIC_BASE_URL`). It stops at `/anthropic` on purpose — the SDK
- * appends `/v1/messages` itself, so the live endpoint is `…/anthropic/v1/messages`
- * (the OpenAI SDK, by contrast, wants the `/v1` included — see `openAiBaseUrl`).
+ * Code's `ANTHROPIC_BASE_URL`): `https://api.<domain>/inference`. It stops
+ * before `/v1` on purpose — the SDK appends `/v1/messages` itself, so the live
+ * endpoint is `…/inference/v1/messages` (the OpenAI SDK, by contrast, wants the
+ * `/v1` included — see `openAiBaseUrl`).
  */
-export const anthropicBaseUrl = () => `${config.gatewayUrl}/anthropic`;
+export const anthropicBaseUrl = () => config.apiUrl;
 
-/** Speech models' plain-HTTP endpoint (no OpenAI/Anthropic SDK) — POST inference. */
-export const speechHttpUrl = () => `${config.gatewayUrl}/api/v1/inference`;
+/**
+ * Speech-to-text: the OpenAI audio API's transcription endpoint under the same
+ * base URL (`POST …/inference/v1/audio/transcriptions`, multipart `model` and
+ * `file`), which the OpenAI SDK's `audio.transcriptions.create` calls too.
+ */
+export const transcriptionsUrl = () => `${openAiBaseUrl()}/audio/transcriptions`;

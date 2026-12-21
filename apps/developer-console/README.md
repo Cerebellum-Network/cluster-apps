@@ -44,6 +44,9 @@ From the repository root (Node 22.13.0, `.nvmrc`):
 | `VITE_DOCS_URL` | `https://docs.compute.dev.ddcdragon.com` |
 | `VITE_COMPUTE_GATEWAY_URL` | `https://api.compute.dev.ddcdragon.com` |
 
+The inference and S3 gateway URLs are where the console makes its own calls (the model catalogue, usage and limits;
+uploads and downloads). The console never shows them: developers are shown the cluster's `api.` and `s3.` hosts (below).
+
 `.env.dev` also sets `VITE_DDC_CLUSTER_NAME` (`Dragon 1`), the name in the header's green "Connected to …" chip and on
 the sign-in page. A deployment sets `clusterName` in `/config.js` instead (dragon-ansible's
 `developer_console_cluster_name`): `Dragon 1` on mainnet, `Dragon 1 (TESTNET)`, `Dragon 1 (DEVNET)`, `Dragon 2 (TESTNET)`.
@@ -52,8 +55,15 @@ Without either the console names no cluster: no chip, and the title is "Develope
 ### The cluster's domain
 
 Every command, snippet and docs link the console shows is for the cluster it runs on. Each cluster has one domain, and
-each service is a fixed subdomain of it (ddc-node `docs/compute/proposals/cli-multi-cluster.md`): `api.`, `developer.`
-(this console), `inference-gateway.`, `ddc-s3-gateway.` and `docs.`.
+each service developers call is a fixed subdomain of it, as the cluster's developer docs (`https://docs.<domain>`) give
+them:
+
+| Host | What |
+| --- | --- |
+| `api.<domain>` | The API: sandboxes and agents under `/v1`, the inference API under `/inference` |
+| `s3.<domain>` | The S3 API of the cluster's storage, path-style |
+| `developer.<domain>` | This console |
+| `docs.<domain>` | The developer docs |
 
 | Cluster | Domain |
 | --- | --- |
@@ -62,8 +72,8 @@ each service is a fixed subdomain of it (ddc-node `docs/compute/proposals/cli-mu
 | Dragon 2 testnet | `test.dragon-2.xyz` |
 
 The console takes the domain from `clusterDomain` in `/config.js` (`VITE_CLUSTER_DOMAIN` locally; `.env.dev` sets
-devnet's), else from its own host minus `developer.`, else from a configured service URL such as
-`inference-gateway.<domain>` (`src/cluster/clusterDomain.ts`). From it:
+devnet's), else from its own host minus `developer.`, else from a configured service URL, which may still name an
+older host (`src/cluster/clusterDomain.ts`). From it:
 
 - the CLI sign-in, `cere login --url <domain> --profile <slug of clusterName> --default` (cere 0.2.0), with the 0.1.x
   line, `cere login --api-url https://api.<domain> --console-url https://developer.<domain>`, under it (0.1.x finds
@@ -72,10 +82,17 @@ devnet's), else from its own host minus `developer.`, else from a configured ser
 - the docs, `https://docs.<domain>` unless `docsUrl` is set, each link with `?cluster=<domain>`
   (`src/docs/docsConfig.ts`);
 - the compute gateway and `CERE_API_URL`, `https://api.<domain>`, unless `compute.gatewayUrl` is set for the
-  console's own calls (`src/compute/computeConfig.ts`).
+  console's own calls (`src/compute/computeConfig.ts`);
+- the inference API in every snippet, base URL and agent definition: `https://api.<domain>/inference`, the
+  Anthropic SDK's base URL, and `https://api.<domain>/inference/v1`, the OpenAI SDK's (`src/inference/gateway.ts`).
+  The example agents' model key is bound to `api.<domain>` (`cere secret set ddc-inference --from-login --host
+  api.<domain>`);
+- the S3 endpoint, `https://s3.<domain>` (`src/storage/s3Endpoint.ts`).
 
-The S3 credential's `AWS_REGION` is the region the gateway gave the credential. The configured URLs (inference, S3,
-compute) are used as they are wherever `/config.js` sets them.
+The console's own calls use the configured URLs as they are: `inference.gatewayUrl` for `/api/v1/models`,
+`/api/v1/limits` and `/api/v1/metrics`, which only the inference gateway's own host serves (`api.<domain>` routes only
+`/inference` to it), and `storage.ddcS3GatewayUrl` for uploads, downloads and the S3 credential's `AWS_REGION` (the
+region the gateway gave the credential).
 
 A deployed console reads these from `/config.js` (the `cef-developer-console` Helm chart) instead; `src/config.ts`
 and the slices under `src/storage`, `src/inference`, `src/billing` and `src/compute` say which key is which.

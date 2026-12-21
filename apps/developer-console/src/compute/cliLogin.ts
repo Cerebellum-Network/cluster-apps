@@ -2,7 +2,8 @@
  * The `cere login` line for this console's cluster.
  *
  * cere 0.2.0 signs in to a cluster by its domain and keeps each cluster's login
- * in a profile (ddc-node `docs/compute/proposals/cli-multi-cluster.md`):
+ * in a profile (the cluster's developer docs, `https://docs.<domain>`, give the
+ * command):
  *
  *   cere login --url test.dragon-2.xyz --profile dragon-2-testnet --default
  *

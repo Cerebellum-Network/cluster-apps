@@ -1,14 +1,16 @@
 /**
  * The example agents: the `*.json` assets of the CLI's release (ddc-node
  * `cli/v0.1.15`, from `examples/agents/` at the tagged commit), byte for byte in
- * these files. Update them with the release: download the assets over these
- * files. Each input is a question the example's tools and allowed hosts can answer.
+ * these files but for `model.base_url`. Update them with the release: download
+ * the assets over these files, then set `model.base_url` again. Each input is a
+ * question the example's tools and allowed hosts can answer.
  *
- * The release's definitions call devnet's models (`model.base_url`). The console
- * runs and shows them on its own cluster: the same definition with the model on
- * this cluster's inference gateway (`onModelGateway`), whose key is the token
- * the CLI signed in with. The release's `langgraph.json` is left out: LangGraph
- * is a framework, not an agent to show.
+ * Their model is on a cluster's inference API, `https://api.<domain>/inference`
+ * (devnet's in these files; the release's assets still name an older address).
+ * The console runs and shows them on its own cluster: the same definition with
+ * the model on this cluster's inference API (`onClusterModel`), whose key is
+ * the token the CLI signed in with. The release's `langgraph.json` is left out:
+ * LangGraph is a framework, not an agent to show.
  */
 import { validateAgentDefinition, type AgentDefinition } from '~/compute/agentDefinition';
 import { inferenceConfig } from '~/inference/inferenceConfig';
@@ -34,7 +36,7 @@ const checked = (doc: unknown, file: string): AgentDefinition => {
   return doc as AgentDefinition;
 };
 
-/** The examples as the release has them, models on devnet. */
+/** The examples as these files have them: the model on devnet's inference API. */
 export const RELEASE_EXAMPLES: AgentExample[] = [
   {
     def: checked(research, 'research.json'),
@@ -52,32 +54,24 @@ export const RELEASE_EXAMPLES: AgentExample[] = [
 ];
 
 const trim = (v: string) => v.replace(/\/+$/, '');
-const originOf = (url: string): string => {
-  try {
-    return new URL(url).origin;
-  } catch {
-    return '';
-  }
-};
 
-/** The model gateway the release's definitions call (devnet's inference gateway). */
-export const RELEASE_MODEL_GATEWAY = originOf(RELEASE_EXAMPLES[0].def.model.base_url);
+/** The model's base URL in these files: devnet's inference API. */
+export const EXAMPLES_MODEL_URL = RELEASE_EXAMPLES[0].def.model.base_url;
 
 /**
- * `def` with its model on the inference gateway at `gatewayUrl`, the path kept (`…/anthropic`); `def` itself
- * without a gateway, or when its model is not on the release's gateway (a definition of your own).
+ * `def` with its model on the inference API at `inferenceApiUrl` (`https://api.<domain>/inference`); `def` itself
+ * without one, or when its model is not the examples' (a definition of your own).
  */
-export function onModelGateway(def: AgentDefinition, gatewayUrl: string): AgentDefinition {
-  const gateway = trim(gatewayUrl);
-  const from = originOf(def.model.base_url);
-  if (!gateway || !from || from !== RELEASE_MODEL_GATEWAY) return def;
-  return { ...def, model: { ...def.model, base_url: `${gateway}${def.model.base_url.slice(from.length)}` } };
+export function onClusterModel(def: AgentDefinition, inferenceApiUrl: string): AgentDefinition {
+  const url = trim(inferenceApiUrl);
+  if (!url || def.model.base_url !== EXAMPLES_MODEL_URL || url === def.model.base_url) return def;
+  return { ...def, model: { ...def.model, base_url: url } };
 }
 
 /** The examples on this console's cluster. */
 export const AGENT_EXAMPLES: AgentExample[] = RELEASE_EXAMPLES.map((e) => ({
   ...e,
-  def: onModelGateway(e.def, inferenceConfig.gatewayUrl),
+  def: onClusterModel(e.def, inferenceConfig.apiUrl),
 }));
 
 /** The shell line that downloads the examples from the release. */
@@ -86,12 +80,12 @@ export const EXAMPLES_DOWNLOAD = `gh release download ${EXAMPLES_RELEASE} -R Cer
 ).join(' ')}`;
 
 /**
- * The shell line that points the downloaded examples at the models of the cluster whose inference gateway is
- * `gatewayUrl` (perl, the same on macOS and Linux); '' on the release's own gateway.
+ * The shell line that points the downloaded examples' model at the inference API `inferenceApiUrl`
+ * (`https://api.<domain>/inference`): it sets each file's `base_url` (perl, the same on macOS and Linux). The release's
+ * assets name an older address, so the line is there on every cluster; '' without an inference API.
  */
-export function examplesOnGateway(gatewayUrl: string = inferenceConfig.gatewayUrl): string {
-  const origin = originOf(gatewayUrl);
-  if (!origin || origin === RELEASE_MODEL_GATEWAY) return '';
-  const from = RELEASE_MODEL_GATEWAY.replace(/[.]/g, '\\.');
-  return `perl -pi -e 's#${from}#${trim(gatewayUrl)}#' ${RELEASE_EXAMPLES.map((e) => e.file).join(' ')}`;
+export function examplesOnCluster(inferenceApiUrl: string = inferenceConfig.apiUrl): string {
+  const url = trim(inferenceApiUrl);
+  if (!url) return '';
+  return `perl -pi -e 's#"base_url": "[^"]*"#"base_url": "${url}"#' ${RELEASE_EXAMPLES.map((e) => e.file).join(' ')}`;
 }

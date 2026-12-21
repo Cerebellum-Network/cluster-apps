@@ -1,43 +1,56 @@
 /**
  * The cluster's domain, and the addresses that follow from it.
  *
- * Every cluster has one domain, and each of its services is a fixed subdomain of it (ddc-node
- * `docs/compute/proposals/cli-multi-cluster.md`): `api.`, `developer.` (this console), `inference-gateway.`,
- * `ddc-s3-gateway.` and `docs.`. A configured URL on the API's old name, `agent-gateway.`, still tells the domain;
- * the console never shows that name.
+ * Every cluster has one domain, and each service developers call is a fixed subdomain of it, as the cluster's
+ * developer docs (`https://docs.<domain>`) give them:
+ *
+ *   api.<domain>         the API: sandboxes and agents under `/v1`, and the inference API under `/inference`
+ *                        (OpenAI-compatible base URL `…/inference/v1`, Anthropic-compatible `…/inference`)
+ *   s3.<domain>          the S3 API of the cluster's storage, path-style
+ *   developer.<domain>   this console
+ *   docs.<domain>        the developer docs
  *
  *   devnet             compute.dev.ddcdragon.com
  *   Dragon 1 testnet   compute.test.ddcdragon.com
  *   Dragon 2 testnet   test.dragon-2.xyz
  *
+ * A deployment's `config.js` may still name a service by an older host (`agent-gateway.`, `inference-gateway.`,
+ * `ddc-s3-gateway.`). Such a URL still tells the domain, and the console may call it for its own requests, but
+ * nothing the console shows names one: `serviceUrl` builds only the hosts above.
+ *
  * Pure: src/cluster/clusterConfig.ts reads the deployment's values and calls these.
  */
 
-/** The service labels of the contract. A cluster domain never starts with one. */
-export const SERVICE_LABELS = [
-  'api',
-  'developer',
-  'inference-gateway',
-  'ddc-s3-gateway',
-  'docs',
-  'agent-gateway',
-] as const;
-export type ServiceLabel = (typeof SERVICE_LABELS)[number];
+/** The services a developer is shown, each at `https://<service>.<domain>`. */
+export const SERVICES = ['api', 's3', 'developer', 'docs'] as const;
+export type Service = (typeof SERVICES)[number];
 
-const isService = (label: string): label is ServiceLabel => (SERVICE_LABELS as readonly string[]).includes(label);
+/** Older hosts a configured URL may still name: they tell the domain, and are never shown. */
+const OLD_SERVICE_HOSTS = ['agent-gateway', 'inference-gateway', 'ddc-s3-gateway'] as const;
+
+/** Every first label that names a service rather than a domain. A cluster domain never starts with one. */
+const isServiceLabel = (label: string): boolean =>
+  (SERVICES as readonly string[]).includes(label) || (OLD_SERVICE_HOSTS as readonly string[]).includes(label);
 
 /** A DNS name of two labels or more, each of letters, digits and inner hyphens. */
 const HOSTNAME = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/;
 
+const trim = (v: string) => v.trim().replace(/\/+$/, '');
+
+/** `value` as a URL: a bare host gets `https://`. null when it does not parse. */
+function urlOf(value: string): URL | null {
+  const v = value.trim().toLowerCase();
+  if (!v) return null;
+  try {
+    return new URL(/^[a-z][a-z0-9+.-]*:\/\//.test(v) ? v : `https://${v}`);
+  } catch {
+    return null;
+  }
+}
+
 /** The host of `value`: a bare name or a URL, lowercased, without scheme, port, path or trailing dot. */
 function hostOf(value: string): string {
-  const v = value.trim().toLowerCase();
-  if (!v) return '';
-  try {
-    return new URL(/^[a-z][a-z0-9+.-]*:\/\//.test(v) ? v : `https://${v}`).hostname.replace(/\.$/, '');
-  } catch {
-    return '';
-  }
+  return urlOf(value)?.hostname.replace(/\.$/, '') ?? '';
 }
 
 /**
@@ -49,17 +62,20 @@ export function normalizeDomain(value: unknown): string {
   if (typeof value !== 'string') return '';
   const host = hostOf(value);
   const [first, ...rest] = host.split('.');
-  const domain = isService(first) ? rest.join('.') : host;
+  const domain = isServiceLabel(first) ? rest.join('.') : host;
   return HOSTNAME.test(domain) ? domain : '';
 }
 
-/** The cluster domain of a service's host or URL (`inference-gateway.test.dragon-2.xyz`); '' for any other host. */
+/**
+ * The cluster domain of a service's host or URL (`api.test.dragon-2.xyz`, or an older host a `config.js` may still
+ * set, `inference-gateway.test.dragon-2.xyz`); '' for any other host.
+ */
 export function domainOfService(value: string | undefined): string {
   if (!value) return '';
   const host = hostOf(value);
   const [first, ...rest] = host.split('.');
   const domain = rest.join('.');
-  return isService(first) && HOSTNAME.test(domain) ? domain : '';
+  return isServiceLabel(first) && HOSTNAME.test(domain) ? domain : '';
 }
 
 /**
@@ -88,8 +104,45 @@ export function clusterDomainFrom({
 }
 
 /** `https://<service>.<domain>`; '' without a domain. */
-export const serviceUrl = (domain: string, service: ServiceLabel): string =>
-  domain ? `https://${service}.${domain}` : '';
+export const serviceUrl = (domain: string, service: Service): string => (domain ? `https://${service}.${domain}` : '');
+
+/**
+ * The address developers are shown for `service`: `https://<service>.<domain>` on the cluster's domain, else on the
+ * domain the configured URL's own host names (an older host such as `ddc-s3-gateway.<domain>`). Only a configured
+ * URL that names no cluster domain at all (a gateway on localhost) is shown as it is; '' when there is nothing.
+ */
+export function shownServiceUrl(domain: string, service: Service, configured = ''): string {
+  return serviceUrl(domain || domainOfService(configured), service) || trim(configured);
+}
+
+/** The path under `api.<domain>` at which the API serves the inference API. */
+export const INFERENCE_PATH = '/inference';
+
+/**
+ * The inference API developers call: `https://api.<domain>/inference`, the base URL of the Anthropic SDK and the
+ * one the OpenAI SDK's (`…/inference/v1`) is under. Without a domain, the configured gateway's own `/inference`,
+ * which it serves too. '' when there is neither.
+ */
+export function inferenceApiUrl(domain: string, configuredGateway = ''): string {
+  const base = shownServiceUrl(domain, 'api', configuredGateway);
+  return base ? `${base}${INFERENCE_PATH}` : '';
+}
+
+/**
+ * The cluster domain whose inference API `baseUrl` is: `https://api.<domain>/inference` (any path under it), or the
+ * older `https://inference-gateway.<domain>/…` an agent definition may still name. '' for any other URL.
+ */
+export function inferenceDomainOf(baseUrl: string): string {
+  const u = urlOf(baseUrl);
+  if (!u) return '';
+  const host = u.hostname.replace(/\.$/, '');
+  const [first, ...rest] = host.split('.');
+  const domain = rest.join('.');
+  if (!HOSTNAME.test(domain)) return '';
+  if (first === 'inference-gateway') return domain;
+  const path = u.pathname.replace(/\/+$/, '');
+  return first === 'api' && (path === INFERENCE_PATH || path.startsWith(`${INFERENCE_PATH}/`)) ? domain : '';
+}
 
 /**
  * The cere CLI profile for a cluster: its name as a slug (`Dragon 2 (TESTNET)` → `dragon-2-testnet`). '' without a

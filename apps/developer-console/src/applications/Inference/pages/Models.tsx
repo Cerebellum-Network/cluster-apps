@@ -127,8 +127,8 @@ const Models = () => {
           }
         >
           <Typography sx={text.secondary}>
-            Works with the OpenAI and Anthropic SDKs, Claude Code, and editors like Cursor. Speech models take plain
-            HTTP.
+            Works with the OpenAI and Anthropic SDKs, Claude Code, and editors like Cursor. Speech models take audio
+            files on the OpenAI audio API.
           </Typography>
         </Section>
       </Box>
