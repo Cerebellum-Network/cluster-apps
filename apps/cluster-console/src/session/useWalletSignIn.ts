@@ -14,9 +14,10 @@ import { describeError, useSession } from './SessionProvider';
  *  - `wallet`: the wallet is connecting (passkey at the wallet);
  *  - `signing`: the wallet signs the delegation message (one signature for the console backend and every operator);
  *  - `checking`: the console backend and the operators check it, and the backend reads the roles;
+ *  - `finishing`: signed in, and the page asks the same wallet for what it needs next (`then`);
  *  - `needs-click`: the wallet asked for one more click from the page before it signs.
  */
-export type SignInPhase = 'idle' | 'wallet' | 'signing' | 'checking' | 'needs-click';
+export type SignInPhase = 'idle' | 'wallet' | 'signing' | 'checking' | 'finishing' | 'needs-click';
 
 /**
  * The delegation token Customers reads the accounts' emails with, from the
@@ -44,9 +45,13 @@ const DELEGATION_TTL = '8h';
  * check that signature and the key's proof. Any wallet that proves its key gets
  * a session; the backend reads its roles from the blockchain. A wallet resumed from an earlier visit is offered as
  * "Continue as …": the same click signs (the wallet may ask for the passkey).
- * Mounted on the sign-in page only, so no other page loads the wallet.
+ * Mounted on the pages that sign in only, so no other page loads the wallet.
+ *
+ * `then` runs once the console session is in, while the wallet is still open
+ * for this sign-in: what it asks the wallet to sign needs no second passkey.
+ * Its failure does not undo the sign-in.
  */
-export function useWalletSignIn() {
+export function useWalletSignIn(then?: (cw: ConnectedWallet, account: string) => Promise<void>) {
   const session = useSession();
   const w = useWalletConnect({
     appId: config.appId,
@@ -59,6 +64,8 @@ export function useWalletSignIn() {
   /** The key of a wallet the backend refused for having no role, so the person can send it to the manager. */
   const [deniedKey, setDeniedKey] = useState<string | null>(null);
   const pending = useRef<ConnectedWallet | null>(null);
+  /** The wallet signed in and asked for one more click before `then`. */
+  const finishing = useRef<ConnectedWallet | null>(null);
   const resumed = w.wallet ? normalize(w.wallet.publicKeyHex) : null;
 
   /**
@@ -75,6 +82,26 @@ export function useWalletSignIn() {
     }
   }, [w]);
 
+  const finish = useCallback(
+    async (cw: ConnectedWallet) => {
+      finishing.current = cw;
+      setPhase('finishing');
+      try {
+        await then?.(cw, normalize(cw.publicKeyHex));
+      } catch (e) {
+        if (needsClick(e)) {
+          setPhase('needs-click');
+          return;
+        }
+        // Signed in all the same: the page asks again where it needs the signature.
+      }
+      finishing.current = null;
+      setPhase('idle');
+      await closeWallet();
+    },
+    [then, closeWallet],
+  );
+
   const sign = useCallback(
     async (cw: ConnectedWallet) => {
       pending.current = cw;
@@ -89,6 +116,7 @@ export function useWalletSignIn() {
         );
         pending.current = null;
         completeSignIn(() => session.adopt(done.session), operatorSessions, done.operators);
+        if (then) return void finish(cw);
         // In, first; the Payment Service token follows and never holds sign-in up (the wallet closes after it).
         void delegate(cw, account).finally(() => void closeWallet());
       } catch (e) {
@@ -104,7 +132,7 @@ export function useWalletSignIn() {
         await closeWallet();
       }
     },
-    [session, closeWallet],
+    [session, closeWallet, then, finish],
   );
 
   /** Connect (or register) the wallet, then sign. Stays busy until the wallet popup settles. */
@@ -144,8 +172,9 @@ export function useWalletSignIn() {
 
   /** The wallet asked for a click of its own: sign again from this one. */
   const resume = useCallback(() => {
-    if (pending.current) void sign(pending.current);
-  }, [sign]);
+    if (finishing.current) void finish(finishing.current);
+    else if (pending.current) void sign(pending.current);
+  }, [sign, finish]);
 
   const useAnother = useCallback(() => {
     setError(null);
