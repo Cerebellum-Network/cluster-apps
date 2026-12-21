@@ -85,8 +85,8 @@ export function BillingPayments({
    *  so it survives this dialog closing; tied to the request body. `repeat`:
    *  an earlier try under it got no definite answer. */
   idemKeyFor: (amount: number, newCard: boolean) => { key: string; repeat: boolean };
-  /** Drops the held key after a definite outcome (success / declined). */
-  clearIdem: () => void;
+  /** Lets go of `key` after a definite outcome of the request sent under it (paid, declined, a refused first try). */
+  clearIdem: (key: string) => void;
 }) {
   const api = usePaymentApi();
   const card = profile?.card ?? null;
@@ -137,13 +137,14 @@ export function BillingPayments({
       if (p.checkout_url) {
         // Checkout: the amount is charged on Stripe's page (also when the bank
         // wants a saved-card charge confirmed). The return lands on the page.
-        dropHeldTopUp(account);
+        // A held saved-card charge stays held unless this was it.
+        dropHeldTopUp(account, key);
         saveCheckoutAmount(amount);
         window.location.assign(p.checkout_url);
         return;
       }
-      clearIdem();
-      setHeld(null);
+      clearIdem(key);
+      setHeld(readHeldTopUp(account));
       setRedirecting(false);
       const paid = p.amount_cents / 100;
       if (p.status === 'succeeded') setStatus({ kind: 'ok', amount: paid, repeat });
@@ -155,8 +156,8 @@ export function BillingPayments({
     } catch (e) {
       setRedirecting(false);
       if (e instanceof ApiError && (e.code === 'card_declined' || e.status === 402)) {
-        clearIdem();
-        setHeld(null);
+        clearIdem(key);
+        setHeld(readHeldTopUp(account));
         setStatus({ kind: 'declined' });
       } else {
         // Keep the idempotency key so a retry cannot double-charge. Only a
@@ -164,7 +165,7 @@ export function BillingPayments({
         // paid on Stripe's page, so its failure here is a definite "no". A first
         // try that was refused charged nothing; a refused retry says nothing of
         // the try before it.
-        if (!repeat && !isUnconfirmed(e)) clearIdem();
+        if (!repeat && !isUnconfirmed(e)) clearIdem(key);
         setHeld(readHeldTopUp(account));
         const message = e instanceof Error ? e.message : String(e);
         setStatus(!useCheckout && isUnconfirmed(e) ? { kind: 'unconfirmed' } : { kind: 'failed', message });

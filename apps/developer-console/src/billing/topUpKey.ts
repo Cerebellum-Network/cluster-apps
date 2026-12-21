@@ -37,10 +37,41 @@ export function holdTopUp(account: string, cents: number, key: string, now = Dat
   }
 }
 
-export function dropHeldTopUp(account: string): void {
+/** Lets go of the one held under `key`: the outcome of another request, such as a payment with another card, leaves it. */
+export function dropHeldTopUp(account: string, key: string): void {
   try {
-    localStorage.removeItem(PREFIX + account);
+    const h = JSON.parse(localStorage.getItem(PREFIX + account) ?? 'null') as Partial<HeldTopUp> | null;
+    if (h?.key === key) localStorage.removeItem(PREFIX + account);
   } catch {
     /* ignore */
   }
 }
+
+/**
+ * The page's top-up keys: held by Billing, not the dialog, so closing and
+ * reopening Add funds cannot mint a new key for the same charge. A key is tied
+ * to the body (the service refuses another body under a key), so another
+ * amount, or a new card instead of the saved one, gets a fresh key. The held
+ * saved-card charge comes first: the same amount on the saved card goes out
+ * under its key again, after a reload and after a payment with another card in
+ * between. A key is let go only after the outcome of its own request.
+ */
+export function topUpKeys(mint: () => string) {
+  let last: { cents: number; newCard: boolean; key: string } | null = null;
+  return {
+    /** `repeat`: an earlier try under the key got no definite answer. */
+    keyFor(account: string | null, cents: number, newCard: boolean): { key: string; repeat: boolean } {
+      const held = !newCard && account ? readHeldTopUp(account) : null;
+      if (held?.cents === cents) last = { cents, newCard: false, key: held.key };
+      const repeat = last?.cents === cents && last.newCard === newCard;
+      if (!last || !repeat) last = { cents, newCard, key: mint() };
+      return { key: last.key, repeat };
+    },
+    /** After a definite outcome of the request sent under `key`. */
+    clear(account: string | null, key: string): void {
+      if (last?.key === key) last = null;
+      if (account) dropHeldTopUp(account, key);
+    },
+  };
+}
+export type TopUpKeys = ReturnType<typeof topUpKeys>;

@@ -19,7 +19,7 @@ import {
 } from '~/billing/useBilling';
 import { money, num, usdExact, brandName, runway } from '~/billing/format';
 import { balanceUsd, normalizeAccount, newIdempotencyKey, toCents } from '~/billing/api';
-import { dropHeldTopUp, readHeldTopUp } from '~/billing/topUpKey';
+import { topUpKeys } from '~/billing/topUpKey';
 import { cereOf } from '~/billing/model';
 import { onItsWay, pendingCents } from '~/billing/accountBar';
 import {
@@ -158,27 +158,15 @@ const Billing = () => {
     return () => clearTimeout(t);
   }, [added]);
 
-  // Idempotency key for a top-up, held by the page (not the dialog) so closing
+  // Idempotency keys for top-ups, held by the page (not the dialog) so closing
   // and reopening Add funds cannot mint a new key for the same charge and
-  // double-charge. Tied to the body — editing the amount or switching to a new
-  // card starts a fresh key, since payment-service refuses another body under a
-  // key — and cleared by the dialog only on a definite outcome. A saved-card
-  // charge left without an answer before a reload is taken up from storage.
-  const idemRef = useRef<{ cents: number; newCard: boolean; key: string } | null>(null);
-  const idemKeyFor = (amt: number, newCard: boolean): { key: string; repeat: boolean } => {
-    const cents = toCents(amt);
-    if (!idemRef.current && pubkey) {
-      const held = readHeldTopUp(pubkey);
-      if (held) idemRef.current = { cents: held.cents, newCard: false, key: held.key };
-    }
-    const repeat = idemRef.current?.cents === cents && idemRef.current.newCard === newCard;
-    if (!idemRef.current || !repeat) idemRef.current = { cents, newCard, key: newIdempotencyKey() };
-    return { key: idemRef.current.key, repeat };
-  };
-  const clearIdem = () => {
-    idemRef.current = null;
-    if (pubkey) dropHeldTopUp(pubkey);
-  };
+  // double-charge. Tied to the body, and let go by the dialog only on a definite
+  // outcome of its own request; a saved-card charge left without an answer is
+  // taken up again from storage, after a reload or a payment with another card
+  // (topUpKey.ts).
+  const [idemKeys] = useState(() => topUpKeys(newIdempotencyKey));
+  const idemKeyFor = (amt: number, newCard: boolean) => idemKeys.keyFor(pubkey, toCents(amt), newCard);
+  const clearIdem = (key: string) => idemKeys.clear(pubkey, key);
 
   // Back from Stripe Checkout the page lands on `/billing?checkout=success` with
   // the Add funds dialog closed, so the page — not the dialog, which is
