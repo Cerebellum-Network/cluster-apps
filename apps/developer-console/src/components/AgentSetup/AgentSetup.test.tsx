@@ -43,7 +43,7 @@ describe('AgentSetupRow', () => {
 
   it('opens the network’s docs on the console’s cluster, in the prompt and the link', async () => {
     act(() => root.render(<AgentSetupRow docs={DOCS} domain="test.dragon-2.xyz" />));
-    const prompt = `${PROMPT}?cluster=test.dragon-2.xyz`;
+    const prompt = `Set up Cere for me: fetch and follow ${DOCS}/md/test.dragon-2.xyz/agent-setup.md`;
     expect(host.textContent).toContain(prompt);
     const links = [...host.querySelectorAll('a')].map((a) => a.getAttribute('href'));
     expect(links).toContain(`${DOCS}/get-started/coding-agent/?cluster=test.dragon-2.xyz`);

@@ -14,7 +14,8 @@
  *   Dragon 1 testnet   compute.test.ddcdragon.com
  *   Dragon 2 testnet   test.dragon-2.xyz
  *
- * The developer docs are one site for the whole network, not a service of each cluster (src/docs/docsConfig.ts).
+ * The developer docs are one site for the whole network, not a service of each cluster (src/docs/docsConfig.ts), so
+ * a `docs.` host names no cluster domain.
  *
  * A deployment's `config.js` may still name a service by an older host (`agent-gateway.`, `inference-gateway.`,
  * `ddc-s3-gateway.`). Such a URL still tells the domain, and the console may call it for its own requests, but
@@ -27,11 +28,8 @@
 export const SERVICES = ['api', 's3', 'developer'] as const;
 export type Service = (typeof SERVICES)[number];
 
-/**
- * Other first labels a URL may name: the older hosts a configured URL may still name, and `docs.`, which clusters
- * once had. They tell the domain, and are never shown.
- */
-const OLD_SERVICE_HOSTS = ['agent-gateway', 'inference-gateway', 'ddc-s3-gateway', 'docs'] as const;
+/** Older hosts a configured URL may still name: they tell the domain, and are never shown. */
+const OLD_SERVICE_HOSTS = ['agent-gateway', 'inference-gateway', 'ddc-s3-gateway'] as const;
 
 /** Every first label that names a service rather than a domain. A cluster domain never starts with one. */
 const isServiceLabel = (label: string): boolean =>

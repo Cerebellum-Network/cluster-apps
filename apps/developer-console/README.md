@@ -91,8 +91,8 @@ older host (`src/cluster/clusterDomain.ts`). From it:
   the console from the API's URL only for its old name; a `--token-stdin` sign-in gives `--api-url` alone;
   `src/compute/cliLogin.ts`);
 - the docs links, each with `?cluster=<domain>`, so the network's docs open on this cluster (`docsUrl`, when set,
-  takes the place of the network's site; `src/docs/docsConfig.ts`), and the coding-agent setup prompt's
-  `agent-setup.md` URL with the same `?cluster=<domain>`;
+  takes the place of the network's site; `src/docs/docsConfig.ts`), and the coding-agent setup prompt, which points at
+  the cluster's own setup file on the docs, `<docs>/md/<domain>/agent-setup.md`;
 - the compute gateway and `CERE_API_URL`, `https://api.<domain>`, unless `compute.gatewayUrl` is set for the
   console's own calls (`src/compute/computeConfig.ts`);
 - the inference API in every snippet, base URL and agent definition: `https://api.<domain>/inference/openai/v1`, the

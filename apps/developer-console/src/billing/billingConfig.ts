@@ -9,7 +9,7 @@
  * take payments against the devnet payment-service (#190 review). The Billing tab
  * checks `isBillingConfigured()` and shows "Billing is unavailable" instead.
  *
- * Cere (DDC-billing) side only — no Manykind orchestrator dependency:
+ * Cere (DDC-billing) side only:
  *   - paymentUrl       payment-service: account, balance, statements, payments,
  *                      top-ups, card
  *   - termsVersion     the billing terms version payment-service records when

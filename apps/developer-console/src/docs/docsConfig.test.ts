@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { agentSetupGuide, agentSetupPrompt, docsPage, docsUrl, NETWORK_DOCS_URL } from './docsConfig';
+import { agentSetupFile, agentSetupGuide, agentSetupPrompt, docsPage, docsUrl, NETWORK_DOCS_URL } from './docsConfig';
 
 describe('docsUrl', () => {
   it('is the network’s one docs site when nothing is configured, whatever the cluster', () => {
@@ -35,18 +35,33 @@ describe('docsPage', () => {
 });
 
 describe('agentSetupPrompt', () => {
-  it('points the agent at the docs’ setup steps, on the console’s cluster', () => {
+  it('points the agent at the setup steps of the console’s cluster, a file of its own on the docs', () => {
+    expect(agentSetupFile(NETWORK_DOCS_URL, 'test.dragon-2.xyz')).toBe(
+      'https://docs.compute.dev.ddcdragon.com/md/test.dragon-2.xyz/agent-setup.md',
+    );
     expect(agentSetupPrompt(NETWORK_DOCS_URL, 'test.dragon-2.xyz')).toBe(
-      'Set up Cere for me: fetch and follow https://docs.compute.dev.ddcdragon.com/agent-setup.md?cluster=test.dragon-2.xyz',
+      'Set up Cere for me: fetch and follow https://docs.compute.dev.ddcdragon.com/md/test.dragon-2.xyz/agent-setup.md',
     );
-    expect(agentSetupGuide(NETWORK_DOCS_URL, 'test.dragon-2.xyz')).toBe(
-      'https://docs.compute.dev.ddcdragon.com/get-started/coding-agent/?cluster=test.dragon-2.xyz',
+    expect(agentSetupPrompt(`${NETWORK_DOCS_URL}/`, 'compute.test.ddcdragon.com')).toContain(
+      '/md/compute.test.ddcdragon.com/agent-setup.md',
     );
+  });
+
+  it('names the cluster in the path, not in a query a static file ignores', () => {
+    const prompt = agentSetupPrompt(NETWORK_DOCS_URL, 'test.dragon-2.xyz');
+    expect(new URL(prompt.split(' ').pop()!).pathname).toContain('/test.dragon-2.xyz/');
+    expect(prompt).not.toContain('?');
   });
 
   it('tells the clusters apart on the one docs site', () => {
     expect(agentSetupPrompt(NETWORK_DOCS_URL, 'compute.test.ddcdragon.com')).not.toBe(
       agentSetupPrompt(NETWORK_DOCS_URL, 'test.dragon-2.xyz'),
+    );
+  });
+
+  it('keeps ?cluster= on the docs page that explains the prompt', () => {
+    expect(agentSetupGuide(NETWORK_DOCS_URL, 'test.dragon-2.xyz')).toBe(
+      'https://docs.compute.dev.ddcdragon.com/get-started/coding-agent/?cluster=test.dragon-2.xyz',
     );
   });
 
@@ -58,6 +73,7 @@ describe('agentSetupPrompt', () => {
   });
 
   it('offers nothing without docs', () => {
+    expect(agentSetupFile('')).toBe('');
     expect(agentSetupPrompt('')).toBe('');
     expect(agentSetupGuide('')).toBe('');
   });

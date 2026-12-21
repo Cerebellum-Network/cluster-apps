@@ -20,8 +20,8 @@ describe('normalizeDomain', () => {
     expect(normalizeDomain('api.compute.dev.ddcdragon.com')).toBe('compute.dev.ddcdragon.com');
     expect(normalizeDomain('https://s3.test.dragon-2.xyz')).toBe('test.dragon-2.xyz');
     expect(normalizeDomain('compute.test.ddcdragon.com.')).toBe('compute.test.ddcdragon.com');
-    // Clusters once had their own docs.<domain>: a link to one still names the cluster.
-    expect(normalizeDomain('https://docs.test.dragon-2.xyz/')).toBe('test.dragon-2.xyz');
+    // The docs are one site for the network: a docs. host is not a service of a cluster.
+    expect(normalizeDomain('https://docs.test.dragon-2.xyz/')).toBe('docs.test.dragon-2.xyz');
   });
 
   it('is empty for anything that is not a domain', () => {
@@ -46,6 +46,7 @@ describe('domainOfService', () => {
 
   it('names no domain for a host that is not a service of the contract', () => {
     expect(domainOfService('https://inference.example.com')).toBe('');
+    expect(domainOfService('https://docs.compute.dev.ddcdragon.com/?cluster=test.dragon-2.xyz')).toBe('');
     expect(domainOfService('https://storage.test.dragon-2.xyz')).toBe('');
     expect(domainOfService('http://localhost:8083')).toBe('');
     expect(domainOfService(undefined)).toBe('');
@@ -76,6 +77,7 @@ describe('clusterDomainFrom', () => {
 
   it('is empty when nothing names one, rather than guessing a cluster', () => {
     expect(clusterDomainFrom({ host: 'localhost' })).toBe('');
+    expect(clusterDomainFrom({ host: 'localhost', serviceUrls: ['https://docs.compute.dev.ddcdragon.com'] })).toBe('');
     expect(clusterDomainFrom({ host: 'console.example.com', serviceUrls: ['https://inference.example.com'] })).toBe('');
     expect(clusterDomainFrom({})).toBe('');
   });
