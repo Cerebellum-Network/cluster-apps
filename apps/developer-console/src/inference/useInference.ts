@@ -59,6 +59,8 @@ export interface OwnerBucketsState {
 export interface OwnerBuckets extends OwnerBucketsState {
   /** The id a new key bills to: the first bucket, or one created now (see billingBucket.ts). */
   ensureBucket: () => Promise<string>;
+  /** Read again, quietly, after none was found: one may have been made in another tab. Never signs, never rejects. */
+  refresh: () => Promise<void>;
 }
 
 /**
@@ -122,5 +124,13 @@ export function useOwnerBuckets(): OwnerBuckets {
     return id;
   }, [account, pubkey, current.buckets]);
 
-  return { buckets: current.buckets, loading: current.loading, error: current.error, ensureBucket };
+  const refresh = useCallback(async () => {
+    if (!pubkey) return;
+    const list = await listOwnerBuckets(pubkey).catch(() => null);
+    const live = list?.filter((b) => !b.isRemoved) ?? [];
+    // Only ever none to some, for the same account: a late answer must not undo a newer read.
+    if (live.length > 0) setState((s) => (s.for === pubkey && s.buckets.length === 0 ? { ...s, buckets: live } : s));
+  }, [pubkey]);
+
+  return { buckets: current.buckets, loading: current.loading, error: current.error, ensureBucket, refresh };
 }

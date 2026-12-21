@@ -401,11 +401,6 @@ const AgentBanner = ({ sb }: { sb: Sandbox }) => {
           Its network rules, logs and usage are this sandbox’s.
         </Box>
       </Typography>
-      {run && (
-        <Button component={NavLink} to={`/agents/runs/${run}`} size="small" variant="contained">
-          Open the run
-        </Button>
-      )}
     </Stack>
   );
 };

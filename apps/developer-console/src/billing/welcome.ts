@@ -1,13 +1,7 @@
-// The public page (mockup board dv_01): the words and numbers it shows, from
-// the cluster's own sources only: plans and trials (GET /v1/plans), unit
-// prices (GET /v1/prices) and the model list. Pure functions, unit-tested; a
-// figure with no source is left out, never filled in.
-import { usd, usdExact } from './format';
-import type { Prices } from './api';
+// What a plan card says, from the cluster's own plans and trials (GET
+// /v1/plans) only. Pure functions, unit-tested; a figure with no source is
+// left out, never filled in.
 import { atOnce, isPaid, perModelLimit, type Plan, type Trials } from './plans';
-import type { ClusterSummary } from '~/cluster/useClusterStats';
-import type { ModelCard } from '~/inference/model';
-import { isChatModel, isSpeechModel } from '~/inference/model';
 
 /** A labelled row on a plan card. */
 export interface PlanRow {
@@ -24,6 +18,21 @@ export function feeAmount(cents: number): string {
 export function sandboxLimit(l: Pick<Plan['limits'], 'sandbox_vcpu' | 'sandbox_ram_gib'>): string | null {
   const { sandbox_vcpu: cpu, sandbox_ram_gib: gib } = l;
   return cpu == null || gib == null ? null : `${+cpu.toFixed(2)} vCPU · ${+gib.toFixed(2)} GiB`;
+}
+
+/**
+ * The Billing plan card's one line: the two limits a developer meets first,
+ * from the same figures as planRows (requests at once, then sandboxes, else
+ * storage); null when the plan sets none of them.
+ */
+export function planSummary(p: Plan): string | null {
+  const parts: string[] = [];
+  const a = atOnce(p);
+  if (a) parts.push(a.across === 'all models' ? `${a.n} model requests at once` : `${a.n} requests at once per model`);
+  const { sandbox_vcpu: cpu, sandbox_ram_gib: gib } = p.limits;
+  if (cpu != null && gib != null) parts.push(`${+cpu.toFixed(2)} vCPU, ${+gib.toFixed(2)} GiB for sandboxes`);
+  if (parts.length < 2 && p.limits.storage_gb != null) parts.push(`${p.limits.storage_gb} GB storage`);
+  return parts.length ? parts.join(' · ') : null;
 }
 
 /** The plan's one-line pitch: the plan has no text of its own, so it follows from its fee. */
@@ -66,139 +75,4 @@ export function planRows(p: Plan, trials: Trials | null, hasCard = false): PlanR
   if (p.limits.delivery_gb_month != null)
     rows.push({ label: 'Delivery', value: `${p.limits.delivery_gb_month} GB a month` });
   return rows;
-}
-
-/**
- * The sentence under the hero buttons, from the free plan and the trial the
- * cluster gives: the same amounts as the Free plan card (planRows), and only
- * what the service grants (the card trial needs a card; no CERE route).
- */
-export function heroNote(plans: Plan[] | null, trials: Trials | null): string {
-  const out: string[] = [];
-  if (plans?.some((p) => !isPaid(p))) out.push('Free has no monthly fee.');
-  const signup = trials && trials.signup_cents > 0 ? trials.signup_cents : 0;
-  const card = trials && trials.card_cents > 0 ? trials.card_cents : 0;
-  if (signup > 0 && card > 0) {
-    const full = trials?.full_cents ?? signup + card;
-    out.push(`Get ${feeAmount(signup)} to start, ${feeAmount(full)} with a card; you sign in with a passkey.`);
-  } else if (card > 0) {
-    out.push(`Add a card and get ${feeAmount(card)} to try; you sign in with a passkey.`);
-  } else if (signup > 0) {
-    out.push(`Get ${feeAmount(signup)} to try; you sign in with a passkey.`);
-  } else {
-    out.push('You sign in with a passkey.');
-  }
-  return out.join(' ');
-}
-
-const MIB_PER_GB = 1024;
-const MILLION = 1_000_000;
-const SECONDS_PER_HOUR = 3600;
-
-/** A unit price in USD from the service's decimal string; null when absent or not a number. */
-function unit(v: string | undefined): number | null {
-  if (v == null || v === '') return null;
-  const n = Number(v);
-  return Number.isFinite(n) ? n : null;
-}
-
-/** The storage and delivery cards' prices, derived from the unit prices; each null when the chain gives none. */
-export interface ServicePrices {
-  /** Per vCPU-hour and per GiB-hour: the chain's CPU-second and GiB-second prices, the units sandboxes are billed in. */
-  sandboxPerVcpuHour: string | null;
-  sandboxPerGibHour: string | null;
-  storagePerGbMonth: string | null;
-  deliveryPerGb: string | null;
-  readsPerMillion: string | null;
-  writesPerMillion: string | null;
-}
-
-export function servicePrices(p: Prices | null): ServicePrices {
-  const f = (v: number | null, scale: number) => (v == null ? null : usdExact(v * scale));
-  return {
-    sandboxPerVcpuHour: f(unit(p?.cpu_usd_per_unit), SECONDS_PER_HOUR),
-    sandboxPerGibHour: f(unit(p?.ram_usd_per_unit), SECONDS_PER_HOUR),
-    storagePerGbMonth: f(unit(p?.storage_usd_per_mib_month), MIB_PER_GB),
-    deliveryPerGb: f(unit(p?.transfer_usd_per_mib), MIB_PER_GB),
-    readsPerMillion: f(unit(p?.get_usd_per_request), MILLION),
-    writesPerMillion: f(unit(p?.put_usd_per_request), MILLION),
-  };
-}
-
-/** The Inference card's "from": the lowest per-token price (in or out) over the priced token models; null when none. */
-export function inferenceFrom(cards: ModelCard[]): string | null {
-  let min: number | null = null;
-  for (const c of cards) {
-    const p = c.pricing;
-    if (!p || (p.unit ?? 'token') !== 'token') continue;
-    for (const v of [p.inputCost, p.outputCost]) {
-      if (v != null && v > 0 && (min == null || v < min)) min = v;
-    }
-  }
-  return min == null ? null : usd(min * MILLION);
-}
-
-export type ModelFilter = 'all' | 'chat' | 'speech' | 'speakers';
-
-export const MODEL_FILTERS: { id: ModelFilter; label: string }[] = [
-  { id: 'all', label: 'All' },
-  { id: 'chat', label: 'Chat' },
-  { id: 'speech', label: 'Speech to text' },
-  { id: 'speakers', label: 'Speakers' },
-];
-
-const isSpeakerModel = (task: string | null): boolean => !!task && task.toLowerCase().includes('speaker');
-
-const RANK: Record<string, number> = { available: 0, busy: 1, saturated: 2, unavailable: 3 };
-
-/** The models the table lists: by kind, then by a name search; those that can take a call first, as the Models page does. */
-export function filterModels(cards: ModelCard[], filter: ModelFilter, query: string): ModelCard[] {
-  const q = query.trim().toLowerCase();
-  return cards
-    .filter((c) => {
-      const kind =
-        filter === 'all' ||
-        (filter === 'chat' && isChatModel(c.task)) ||
-        (filter === 'speech' && isSpeechModel(c.task)) ||
-        (filter === 'speakers' && isSpeakerModel(c.task));
-      return kind && (!q || c.name.toLowerCase().includes(q));
-    })
-    .sort((a, b) => (RANK[a.capacity?.status] ?? 3) - (RANK[b.capacity?.status] ?? 3) || a.name.localeCompare(b.name));
-}
-
-const GB = 1000 ** 3;
-const TB = 1000 ** 4;
-
-/** "268 TB", "1.5 TB" or "850 GB": bytes as the board's stats row states them. */
-export function formatBytes(bytes: number): string {
-  if (bytes >= TB) return `${+(bytes / TB).toFixed(bytes >= 100 * TB ? 0 : 1)} TB`;
-  return `${Math.round(bytes / GB)} GB`;
-}
-
-export interface Stat {
-  value: string;
-  label: string;
-}
-
-/**
- * The stats row under the hero, in the board's order. A figure the backend
- * names in `missing`, or does not send, is left out: never shown as 0.
- */
-export function clusterStats(s: ClusterSummary | null): Stat[] {
-  if (!s) return [];
-  const gone = new Set(s.missing ?? []);
-  const have = (key: string, v: number | undefined): v is number => v != null && !gone.has(key);
-  const out: Stat[] = [];
-  if (have('models_available', s.models_available))
-    out.push({ value: String(s.models_available), label: 'models available' });
-  if (have('storage_free_bytes', s.storage_free_bytes))
-    out.push({ value: formatBytes(s.storage_free_bytes), label: 'storage free now' });
-  if (have('nodes', s.nodes)) out.push({ value: String(s.nodes), label: 'nodes in the cluster' });
-  if (have('cache_nodes', s.cache_nodes)) out.push({ value: String(s.cache_nodes), label: 'cache nodes for delivery' });
-  return out;
-}
-
-/** A page on the docs site; null without a docs URL (a build that sets none links the default docs). */
-export function docsHref(base: string | undefined, path: string): string | null {
-  return base ? `${base.replace(/\/+$/, '')}${path}` : null;
 }

@@ -51,7 +51,7 @@ export function customOffers(custom: CustomPlan[] | null | undefined): CustomPla
 
 /** The Custom card's text. */
 export function customBlurb(cluster: string): string {
-  return `Higher limits on inference, sandboxes, storage and delivery, agreed with the ${cluster} team.`;
+  return `Higher limits on inference, sandboxes, storage and delivery, agreed with the team that runs ${cluster || 'this cluster'}.`;
 }
 
 /** The credits to try the cluster gives (GET /v1/plans `trials`); 0 is none. */
@@ -72,6 +72,25 @@ export function startNotice(trials: Trials | null, hasCard: boolean): string {
     return `Add a card to start: you get ${money(trials.card_cents / 100)} to try, then pay only for what you use.`;
   }
   return 'Add funds to start: you pay only for what you use.';
+}
+
+/**
+ * The strip that asks an account with no card yet to add one, for the card
+ * trial (Home and Inference): saving a card is Stripe in setup mode, so it
+ * charges nothing. The card brings the account up to the full trial (making
+ * up a sign-up credit it missed), so the strip offers the full trial less the
+ * trial credits already received (`received`, USD, as `trialCreditsReceived`)
+ * — the same figure as the header's credits summary. Null when the cluster
+ * gives no card trial, the account has a card, or nothing is left to unlock.
+ */
+export function cardCreditStrip(trials: Trials | null, hasCard: boolean, received: number): string | null {
+  if (!trials || hasCard || trials.card_cents <= 0) return null;
+  const receivedCents = Math.round(received * 100);
+  const offer = (trials.full_cents ?? trials.signup_cents + trials.card_cents) - receivedCents;
+  if (offer <= 0) return null;
+  const tail = 'Nothing is charged until they are used.';
+  if (receivedCents > 0) return `Add a card to unlock ${money(offer / 100)} more in credits. ${tail}`;
+  return `Add a card to get ${money(offer / 100)} in credits. ${tail}`;
 }
 
 /**
@@ -224,11 +243,14 @@ export interface PlanState {
   tone: 'neutral' | 'warning';
   /** The fee failed: the card should be replaced. */
   replaceCard: boolean;
+  /** Stripe's page to pay the failed fee on; null when there is none to show. */
+  payUrl: string | null;
 }
 
 type PlanAccount = {
   plan: string;
   plan_status?: string;
+  plan_pay_url?: string;
   plan_ends_at?: string;
   next_plan?: string;
   plan_terms?: Pick<Plan, 'id' | 'name' | 'fee_cents'>;
@@ -255,20 +277,28 @@ export function planState(
     detail,
     tone,
     replaceCard,
+    payUrl: null,
   });
   // An ended plan states no fee: none is charged any more.
   if (account.plan_status === 'canceled')
     return { ...out('This plan has ended. No more fees are charged.'), fee: null };
+  // Before a scheduled move: the fee is owed now.
+  if (account.plan_status === 'past_due') {
+    const payUrl = account.plan_pay_url ?? null;
+    return {
+      ...out(
+        payUrl
+          ? 'The last fee didn’t go through. Pay it now on Stripe, where your bank can ask you to confirm, or replace the card.'
+          : 'The last fee didn’t go through. Stripe will try the card again; replace the card to pay with another one.',
+        'warning',
+        true,
+      ),
+      payUrl,
+    };
+  }
   if (account.plan_ends_at && account.next_plan) {
     const next = find(account.next_plan)?.name ?? account.next_plan;
     return out(`Moves to ${next} on ${dayLabel(account.plan_ends_at)}`);
-  }
-  if (account.plan_status === 'past_due') {
-    return out(
-      'The last fee didn’t go through. Stripe will try the card again; replace the card to pay with another one.',
-      'warning',
-      true,
-    );
   }
   if (priced && isPaid(priced) && (listed ? account.plan_paid_by_card !== false : true)) {
     const to = card?.last4 ? `, to ${brandName(card.brand)} •••• ${card.last4}` : '';
@@ -393,4 +423,25 @@ export function accountPlan(
   return (
     plans?.find((p) => p.id === account.plan) ?? (account.plan_terms?.id === account.plan ? account.plan_terms : null)
   );
+}
+
+/** The trial credits the account received (succeeded `credit`s with a `trial_*` reason), as USD. */
+export function trialCreditsReceived(payments: PaymentLike[] | null | undefined): number {
+  return (payments ?? [])
+    .filter((p) => p.kind === 'credit' && p.status === 'succeeded' && (p.reason ?? '').startsWith('trial_'))
+    .reduce((sum, p) => sum + p.amount_cents / 100, 0);
+}
+
+/**
+ * The header's credits summary: what the trial gave, and what a card still
+ * unlocks (null with a card, or when the cluster gives no card trial).
+ */
+export function creditsSummary(
+  trials: Trials | null,
+  hasCard: boolean,
+  received: number,
+): { received: number; unlock: number | null; full: number | null } {
+  const full = trials ? (trials.full_cents ?? trials.signup_cents + trials.card_cents) / 100 : null;
+  const unlock = !trials || hasCard || trials.card_cents <= 0 ? null : Math.max(0, (full ?? 0) - received);
+  return { received, unlock: unlock && unlock > 0 ? unlock : null, full: full && full > 0 ? full : null };
 }

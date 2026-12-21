@@ -5,7 +5,7 @@ import { observer } from 'mobx-react-lite';
 
 import { useAccountStore } from '~/hooks';
 import { Account } from '~/stores';
-import { createBucketTourSteps, initialTourSteps, uploadTourSteps } from './Tours';
+import { createBucketTourSteps, uploadTourSteps } from './Tours';
 
 export type NamedSteps = StepType[] & { name?: string };
 
@@ -58,14 +58,8 @@ const tourDescriptors: TourDescriptor[] = [
     renderCondition: () => elementsRendered.createBucketScreen,
     firstTour: false,
   },
-  {
-    steps: initialTourSteps,
-    name: 'initialTourSteps',
-    initialStep: 'account',
-    condition: (account: Account) => account.isReady() && (account.balance ?? 0) === 0 && (account.deposit ?? 0) === 0,
-    renderCondition: () => elementsRendered.initialScreen && elementsRendered.createBucketScreen,
-    firstTour: true,
-  },
+  // No first tour: it told a new account to get CERE on Discord. Balance is in
+  // dollars and the green bar and Home guide a new account (FTUE, Dec 2026).
 ];
 
 export const elementsRendered = observable({

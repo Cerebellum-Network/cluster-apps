@@ -24,6 +24,7 @@ import { billingConfig } from './billingConfig';
 import { turnstileToken } from './turnstile';
 import { registrationRefusal, shouldRegister } from './register';
 import { resourceState } from './resourceState';
+import { FUNDING_POLL_MS, pendingDeposits, shouldPollFunding } from './accountBar';
 
 export interface Loadable<T> {
   data: T | null;
@@ -107,15 +108,6 @@ const loadAccount = (api: PaymentApi, a: string) => api.account(a);
 const loadPayments = (api: PaymentApi, a: string) => api.payments(a);
 
 /**
- * The account's months, newest first (Charged, Top-ups, the open month's
- * estimate); null data while the service doesn't serve statements yet.
- */
-export const useStatements = (): Loadable<Statement[] | null> => useAccountResource(loadStatements);
-
-/** The active on-chain deposit in USD; null data for an account not registered yet. */
-export const useBalance = (): Loadable<number | null> => useAccountResource(loadBalance);
-
-/**
  * One load shared by every component that reads it: the header's plan badge,
  * the account menu and the page all show the same account (or catalogue) from
  * a single request, and a reload refetches it once for all of them. Keyed by
@@ -179,10 +171,18 @@ function sharedLoader<T>(staleMs: number, describe: (e: unknown) => string = raw
       else run();
     },
     reload: run,
+    /** Load again as if for the first time: what was read so far says nothing about the account as it is now. */
+    restart() {
+      set({ data: null, loadedFor: null });
+      run();
+    },
   };
 }
 
 const profileStore = sharedLoader<Account | null>(15_000, accountLoadError);
+const balanceStore = sharedLoader<number | null>(15_000);
+const paymentsStore = sharedLoader<Payment[]>(15_000);
+const statementsStore = sharedLoader<Statement[] | null>(15_000);
 const plansStore = sharedLoader<Awaited<ReturnType<PaymentApi['plans']>>>(5 * 60_000);
 
 /**
@@ -192,18 +192,45 @@ const plansStore = sharedLoader<Awaited<ReturnType<PaymentApi['plans']>>>(5 * 60
  */
 export const notifyProfileChanged = (): void => profileStore.reload();
 
-/** The payment-service account; null data when it is not registered yet (distinct from "loading"). */
-export function useProfile(): Loadable<Account | null> {
+/**
+ * The account's money moved (a deposit landed): the balance, the payments and
+ * the account are read again, once for everything on screen.
+ */
+export const notifyFundsChanged = (): void => {
+  balanceStore.reload();
+  paymentsStore.reload();
+  profileStore.reload();
+};
+
+/**
+ * The account was just registered and got its sign-up credit: the balance and
+ * payments read before it existed are dropped, not kept on screen, so $0 is
+ * never shown as final before the credit's payment has been read.
+ */
+const notifyRegistered = (): void => {
+  balanceStore.restart();
+  paymentsStore.restart();
+  profileStore.reload();
+};
+
+/** A shared store's load for the connected account (and wallet client). */
+function useSharedAccount<T>(
+  store: ReturnType<typeof sharedLoader<T>>,
+  load: (api: PaymentApi, account: string) => Promise<T>,
+  none: T,
+): Loadable<T> {
   const account = useAccount();
   const pubkey = account.account ? normalizeAccount(account.account) : null;
   const api = usePaymentApi();
   const { delegation } = useSession();
   const key = pubkey ? `${pubkey}|${delegation ? 'signed' : 'anon'}` : null;
   useEffect(() => {
-    if (pubkey) profileStore.use(key, () => loadAccount(api, pubkey));
-    else profileStore.use(null, () => Promise.resolve(null));
+    if (pubkey) store.use(key, () => load(api, pubkey));
+    else store.use(null, () => Promise.resolve(none));
+    // `store`, `load` and `none` are module constants.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, api, pubkey]);
-  const snap = useSyncExternalStore(profileStore.subscribe, profileStore.get, profileStore.get);
+  const snap = useSyncExternalStore(store.subscribe, store.get, store.get);
   const mine = snap.key === key;
   const state = resourceState(mine && snap.loading, !!pubkey, mine ? snap.loadedFor : null, key ?? '');
   return {
@@ -211,22 +238,97 @@ export function useProfile(): Loadable<Account | null> {
     loading: state.loading,
     error: mine ? snap.error : null,
     settled: state.settled,
-    reload: profileStore.reload,
+    reload: store.reload,
   };
 }
 
+/** The payment-service account; null data when it is not registered yet (distinct from "loading"). */
+export const useProfile = (): Loadable<Account | null> => useSharedAccount(profileStore, loadAccount, null);
+
+/** The active on-chain deposit in USD; null data for an account not registered yet. Shared like the account. */
+export const useBalance = (): Loadable<number | null> => useSharedAccount(balanceStore, loadBalance, null);
+
+/** The account's payments and credits, newest first. Shared like the account. */
+export const usePayments = (): Loadable<Payment[]> => useSharedAccount(paymentsStore, loadPayments, []);
+
+/**
+ * The account's months, newest first (Charged, Top-ups, the open month's
+ * estimate); null data while the service doesn't serve statements yet. Shared
+ * like the account.
+ */
+export const useStatements = (): Loadable<Statement[] | null> =>
+  useSharedAccount(statementsStore, loadStatements, null);
+
+/** The deposits `useFundingWatch` gave up on, by payment id: still under way after the whole window. */
+let lateDeposits: ReadonlySet<string> = new Set();
+const lateSubs = new Set<() => void>();
+const setLateDeposits = (ids: string[]) => {
+  lateDeposits = new Set(ids);
+  lateSubs.forEach((f) => f());
+};
+const subscribeLate = (f: () => void) => {
+  lateSubs.add(f);
+  return () => {
+    lateSubs.delete(f);
+  };
+};
+const getLate = () => lateDeposits;
+export const useLateDeposits = (): ReadonlySet<string> => useSyncExternalStore(subscribeLate, getLate, getLate);
+
+/**
+ * While a credit or top-up is on its way to the balance (its deposit queued,
+ * signed or in a block), read the balance, payments and account every
+ * FUNDING_POLL_MS, until those deposits have been watched for
+ * FUNDING_GIVE_UP_MS; then they are late (`useLateDeposits`). Only time the
+ * tab is visible counts, and a tab visible again reads at once (a late deposit
+ * may have landed meanwhile). Mounted once, in the app shell.
+ */
+export function useFundingWatch(): void {
+  const payments = usePayments();
+  const latest = useRef(payments.data);
+  latest.current = payments.data;
+  // A new deposit under way starts the window again.
+  const pendingKey = pendingDeposits(payments.data)
+    .map((p) => p.id)
+    .sort()
+    .join(',');
+  useEffect(() => {
+    if (!pendingKey) return;
+    const pending = pendingKey.split(',');
+    let watchedMs = 0;
+    const t = window.setInterval(() => {
+      if (document.hidden) return;
+      watchedMs += FUNDING_POLL_MS;
+      if (shouldPollFunding(latest.current, watchedMs)) return notifyFundsChanged();
+      window.clearInterval(t);
+      setLateDeposits(pending);
+    }, FUNDING_POLL_MS);
+    const onVisible = () => {
+      if (!document.hidden) notifyFundsChanged();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.clearInterval(t);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [pendingKey]);
+}
+
+/**
+ * Registrations in flight, by account: the app shell and Billing both ask, and
+ * one request (one browser check, one sign-up credit) serves both.
+ */
+const registering = new Map<string, Promise<unknown>>();
+
 /**
  * Register the connected account in payment-service the first time it shows up
- * unregistered (profile loaded as null), then reload it and call
- * `onRegistered` (pass a stable callback) — so a top-up doesn't fail with
- * not_registered. Registration records the configured billing terms version
+ * unregistered (profile loaded as null), then read the account, its balance and
+ * its payments again for every page (registration grants the sign-up credit) —
+ * so a top-up doesn't fail with not_registered and the credit shows at once. Registration records the configured billing terms version
  * and the wallet's verified email. `register` is an upsert; this fires once per
  * account, and a failure lets a later load retry rather than looping.
  */
-export function useEnsureRegistered(
-  profile: Loadable<Account | null>,
-  onRegistered?: () => void,
-): { refused: string | null } {
+export function useEnsureRegistered(profile: Loadable<Account | null>): { refused: string | null } {
   const account = useAccount();
   const pubkey = account.account ? normalizeAccount(account.account) : null;
   const { email } = useSession();
@@ -239,21 +341,26 @@ export function useEnsureRegistered(
     if (!pubkey || !terms || !shouldRegister({ settled, error, data }, pubkey, terms, registeredFor.current)) return;
     registeredFor.current = pubkey;
     setRefused(null);
-    turnstileToken(billingConfig.turnstileSiteKey)
-      .then((token) => api.register(pubkey, terms, email, token))
-      .then(
-        () => {
-          reload();
-          onRegistered?.();
-        },
-        (e: unknown) => {
-          registeredFor.current = null; // deps unchanged → no re-run now; a later reload retries
-          // Say why (no new accounts, or the browser check failed), instead of a top-up failing later with not_registered.
-          const why = registrationRefusal(e, SIGNUPS_CLOSED);
-          if (why) setRefused(why);
-        },
-      );
-  }, [pubkey, settled, error, data, reload, api, email, onRegistered]);
+    let once = registering.get(pubkey);
+    if (!once) {
+      once = turnstileToken(billingConfig.turnstileSiteKey)
+        .then((token) => api.register(pubkey, terms, email, token))
+        .finally(() => registering.delete(pubkey));
+      registering.set(pubkey, once);
+    }
+    once.then(
+      () => {
+        notifyRegistered();
+        if (reload !== profileStore.reload) reload();
+      },
+      (e: unknown) => {
+        registeredFor.current = null; // deps unchanged → no re-run now; a later reload retries
+        // Say why (no new accounts, or the browser check failed), instead of a top-up failing later with not_registered.
+        const why = registrationRefusal(e, SIGNUPS_CLOSED);
+        if (why) setRefused(why);
+      },
+    );
+  }, [pubkey, settled, error, data, reload, api, email]);
   return { refused };
 }
 
@@ -289,9 +396,6 @@ export function usePrices(): Loadable<Prices | null> {
 /** What a refused sign-up (409 sold_out) says. */
 export const SIGNUPS_CLOSED =
   'This cluster takes no new accounts right now, so billing can’t be set up for this account. Try again later.';
-
-/** The account's payments and credits, newest first. */
-export const usePayments = (): Loadable<Payment[]> => useAccountResource(loadPayments);
 
 /**
  * Top-ups and charges a page at a time (the service's 50), newest first, by
@@ -335,12 +439,14 @@ export function usePlans(): Loadable<Plan[]> & { trials: Trials | null; custom: 
     if (key) plansStore.use(key, () => api.plans());
   }, [key, api]);
   const snap = useSyncExternalStore(plansStore.subscribe, plansStore.get, plansStore.get);
-  const c = snap.key === key ? snap.data : null;
+  const mine = snap.key === key;
+  const c = mine ? snap.data : null;
+  const state = resourceState(mine && snap.loading, !!key, mine ? snap.loadedFor : null, key ?? '');
   return {
     data: c?.plans ?? null,
-    loading: snap.loading,
+    loading: state.loading,
     error: snap.error,
-    settled: snap.loadedFor != null && !snap.loading,
+    settled: state.settled,
     reload: plansStore.reload,
     trials: c?.trials ?? null,
     custom: c?.custom ?? null,

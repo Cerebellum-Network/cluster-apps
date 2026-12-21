@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 
 import {
   accountPlan,
+  creditsSummary,
+  trialCreditsReceived,
   deliveryAllowance,
   nextPeriod,
   planChangeError,
@@ -13,6 +15,7 @@ import {
   restOfMonth,
   restOfMonthLabel,
   startNotice,
+  cardCreditStrip,
   storageAllowance,
   termsInForce,
   trialLines,
@@ -114,6 +117,7 @@ describe('planState', () => {
       detail: 'Next fee on Jan 1, to Visa •••• 4242',
       tone: 'neutral',
       replaceCard: false,
+      payUrl: null,
     });
   });
   it('a move at the period end wins over the next fee', () => {
@@ -131,6 +135,24 @@ describe('planState', () => {
     expect(s?.replaceCard).toBe(true);
     expect(s?.detail).toMatch(/replace the card/);
   });
+  it('a failed fee with a page to pay it on offers that, even with a move scheduled', () => {
+    const s = planState(
+      {
+        plan: 'pro',
+        plan_status: 'past_due',
+        plan_pay_url: 'https://invoice.stripe.com/i/1',
+        plan_ends_at: '2027-01-01T00:00:00Z',
+        next_plan: 'free',
+      },
+      [free, pro],
+      visa,
+      now,
+    );
+    expect(s?.payUrl).toBe('https://invoice.stripe.com/i/1');
+    expect(s?.replaceCard).toBe(true);
+    expect(s?.detail).toMatch(/Pay it now on Stripe/);
+    expect(planState({ plan: 'pro', plan_status: 'past_due' }, [free, pro], visa, now)?.payUrl).toBeNull();
+  });
   it('an ended plan says so, never a next fee', () => {
     const s = planState({ plan: 'pro', plan_status: 'canceled' }, [free, pro], visa, now);
     expect(s?.detail).toBe('This plan has ended. No more fees are charged.');
@@ -147,6 +169,7 @@ describe('planState', () => {
       detail: null,
       tone: 'neutral',
       replaceCard: false,
+      payUrl: null,
     });
     expect(planState(null, [free], null, now)).toBeNull();
   });
@@ -158,6 +181,7 @@ describe('planState', () => {
       detail: null,
       tone: 'neutral',
       replaceCard: false,
+      payUrl: null,
     });
     const retired = { id: 'pro2025', name: 'Pro 2025', fee_cents: 4000 };
     const s = planState({ plan: 'pro2025', plan_terms: retired, plan_paid_by_card: true }, [free, pro], visa, now);
@@ -290,5 +314,53 @@ describe('storage and delivery allowances (boards 7 and 8)', () => {
     expect(deliveryAllowance(free)).toBe('No monthly delivery limit on Free');
     expect(storageAllowance(null)).toBeNull();
     expect(deliveryAllowance(null)).toBeNull();
+  });
+});
+
+describe('cardCreditStrip', () => {
+  it('offers the card trial to an account with no card', () => {
+    expect(cardCreditStrip({ signup_cents: 0, card_cents: 1000, full_cents: 1000 }, false, 0)).toBe(
+      'Add a card to get $10.00 in credits. Nothing is charged until they are used.',
+    );
+  });
+  it('states what the card unlocks once the sign-up credit was received', () => {
+    expect(cardCreditStrip({ signup_cents: 100, card_cents: 900, full_cents: 1000 }, false, 1)).toBe(
+      'Add a card to unlock $9.00 more in credits. Nothing is charged until they are used.',
+    );
+    expect(cardCreditStrip({ signup_cents: 100, card_cents: 950 }, false, 1)).toBe(
+      'Add a card to unlock $9.50 more in credits. Nothing is charged until they are used.',
+    );
+  });
+  it('offers the missed sign-up credit too when none was received', () => {
+    expect(cardCreditStrip({ signup_cents: 100, card_cents: 900 }, false, 0)).toBe(
+      'Add a card to get $10.00 in credits. Nothing is charged until they are used.',
+    );
+  });
+  it('is null with a card, with no card trial, before the plans load, or with nothing left', () => {
+    expect(cardCreditStrip({ signup_cents: 0, card_cents: 1000 }, true, 0)).toBeNull();
+    expect(cardCreditStrip({ signup_cents: 100, card_cents: 0 }, false, 0)).toBeNull();
+    expect(cardCreditStrip(null, false, 0)).toBeNull();
+    expect(cardCreditStrip({ signup_cents: 100, card_cents: 900 }, false, 10)).toBeNull();
+  });
+});
+
+describe('credits summary', () => {
+  const pay = (reason: string, amount_cents: number, status = 'succeeded') =>
+    ({ kind: 'credit', reason, amount_cents, status, created_at: '2026-12-01T00:00:00Z' }) as never;
+  it('sums the trial credits only', () => {
+    expect(
+      trialCreditsReceived([pay('trial_signup', 100), pay('included', 5000), pay('trial_card', 900, 'failed')]),
+    ).toBe(1);
+  });
+  it('says what a card unlocks until there is one', () => {
+    const trials = { signup_cents: 100, card_cents: 900, full_cents: 1000 };
+    expect(creditsSummary(trials, false, 1)).toEqual({ received: 1, unlock: 9, full: 10 });
+    expect(creditsSummary(trials, true, 10)).toEqual({ received: 10, unlock: null, full: 10 });
+    expect(creditsSummary({ signup_cents: 0, card_cents: 1000 }, false, 0)).toEqual({
+      received: 0,
+      unlock: 10,
+      full: 10,
+    });
+    expect(creditsSummary(null, false, 0)).toEqual({ received: 0, unlock: null, full: null });
   });
 });

@@ -124,7 +124,7 @@ function CopyButton({ text, label = 'Copy', dark }: { text: string; label?: stri
   );
 }
 
-function CodeBlock({ text }: { text: string }) {
+export function CodeBlock({ text }: { text: string }) {
   return (
     <Box position="relative">
       <Box position="absolute" top={8} right={8}>
@@ -135,7 +135,7 @@ function CodeBlock({ text }: { text: string }) {
   );
 }
 
-function StepTitle({ no, title, done }: { no: number; title: string; done?: boolean }) {
+export function StepTitle({ no, title, done }: { no: number; title: string; done?: boolean }) {
   return (
     <Stack direction="row" spacing={1.5} alignItems="center" marginBottom="12px">
       <StepNo>{done ? '✓' : no}</StepNo>
@@ -422,6 +422,9 @@ const QuickstartBody = () => {
 };
 
 const QuickstartBodyObserved = observer(QuickstartBody);
+
+/** The three steps (create a key, copy it, call a model), for Home's Inference API guide. */
+export const QuickstartSteps = QuickstartBodyObserved;
 
 /**
  * The quickstart opens as a wide dialog over Models (mockup "Show me how" is a

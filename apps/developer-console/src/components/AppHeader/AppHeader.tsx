@@ -1,9 +1,10 @@
 import { ReactNode } from 'react';
 import { Box, Stack, Typography, Logo } from '@cluster-apps/ui';
 
-import { DDC_CLUSTER_NAME } from '~/constants';
 import { color } from '~/theme/tokens';
 import { AccountDropdown } from '../AccountDropdown';
+import { ClusterChip } from '../ClusterChip';
+import { CreditsChip } from '../CreditsChip';
 
 export type AppHeaderProps = {
   /** Controls left of the account menu (Docs / Discord). */
@@ -12,8 +13,8 @@ export type AppHeaderProps = {
 
 /**
  * The app's top bar (#192 review): 56px, white with a bottom border, the logo and
- * product name on the left, Docs/Discord + the account menu on the right. Supplied
- * as the shared Layout's `header` override so the shared package is untouched.
+ * product name on the left, Docs/Discord + the account menu on the right. Rendered
+ * by HomeLayout's app shell, which keeps it fixed above the scrolling page.
  */
 const AppHeader = ({ right }: AppHeaderProps) => (
   <Box
@@ -29,14 +30,20 @@ const AppHeader = ({ right }: AppHeaderProps) => (
       borderBottom: `1px solid ${color.border}`,
     }}
   >
-    <Logo>
-      <Typography sx={{ fontSize: 15, fontWeight: 700, lineHeight: 1.15, color: 'text.primary' }}>
-        {DDC_CLUSTER_NAME} Developer Console
-      </Typography>
-      <Typography sx={{ fontSize: 12, color: color.textTertiary, lineHeight: 1.2 }}>Powered by Cere Network</Typography>
-    </Logo>
+    <Stack direction="row" spacing={2} alignItems="center">
+      <Logo>
+        <Typography sx={{ fontSize: 15, fontWeight: 700, lineHeight: 1.15, color: 'text.primary' }}>
+          Developer Console
+        </Typography>
+        <Typography sx={{ fontSize: 12, color: color.textTertiary, lineHeight: 1.2 }}>
+          Powered by Cere Network
+        </Typography>
+      </Logo>
+      <ClusterChip compact />
+    </Stack>
     <Stack direction="row" spacing={1.5} alignItems="center">
       {right}
+      <CreditsChip />
       <AccountDropdown />
     </Stack>
   </Box>

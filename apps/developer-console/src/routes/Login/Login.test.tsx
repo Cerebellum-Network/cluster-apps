@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Plan } from '~/billing/plans';
 import { SessionContext, type Session, type SessionState } from '~/wallet/session';
-import Login from './Login';
+import Login, { linkChoice, signInError } from './Login';
 
 const pro: Plan = {
   id: 'pro',
@@ -25,28 +25,6 @@ vi.mock('~/billing/useBilling', () => {
     usePrices: () => loadable(null),
   };
 });
-vi.mock('~/inference/useInference', () => ({
-  useModels: () => ({
-    cards: [
-      {
-        id: 'm-7',
-        name: 'Gemma',
-        task: 'chat',
-        capacity: { status: 'available' },
-        hosting: { external: false, label: '' },
-        pricePerMillion: null,
-      },
-    ],
-    loading: false,
-    error: null,
-  }),
-}));
-// A real hook inside, as the real one has: a render that skips it is React error #300.
-vi.mock('~/cluster/useClusterStats', async () => {
-  const { useState } = await import('react');
-  return { useClusterSummary: () => useState(null)[0] };
-});
-
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 let root: Root;
@@ -58,9 +36,10 @@ const session = (state: SessionState): Session =>
   ({ state, resuming: false, connect, createWallet, cancel: () => {} }) as unknown as Session;
 
 const Where = () => <p data-testid="where">{useLocation().pathname + useLocation().search}</p>;
+let entry = '/login';
 const page = (state: SessionState) => (
   <SessionContext.Provider value={session(state)}>
-    <MemoryRouter initialEntries={['/login']}>
+    <MemoryRouter initialEntries={[entry]}>
       <Routes>
         <Route path="/login" element={<Login />} />
         <Route path="*" element={<Where />} />
@@ -73,8 +52,10 @@ const button = (label: string) => [...document.querySelectorAll('button')].find(
 const where = () => document.querySelector('[data-testid="where"]')?.textContent;
 
 beforeEach(() => {
+  entry = '/login';
   sessionStorage.clear();
   connect.mockReset();
+  createWallet.mockReset();
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
@@ -84,20 +65,74 @@ afterEach(() => {
   host.remove();
 });
 
-describe('Choose a plan, signed out', () => {
-  it('starts the wallet sign-in at once and never shows the intermediate panel', async () => {
+describe('linkChoice', () => {
+  it('reads the plan and model the website asked for, and nothing odd', () => {
+    expect(linkChoice('?plan=pro&model=glm-5.3')).toEqual({ plan: 'pro', model: 'glm-5.3' });
+    expect(linkChoice('')).toEqual({ plan: null, model: null });
+    expect(linkChoice('?plan=%3Cscript%3E')).toEqual({ plan: null, model: null });
+  });
+});
+
+describe('signInError', () => {
+  it('says what to do when the browser cannot hold the passkey, and passes other errors through', () => {
+    expect(signInError('prf-unsupported')).toMatch(/^This browser or passkey manager can’t hold a passkey/);
+    expect(signInError('registration-unsupported')).toMatch(/Try the latest Chrome/);
+    expect(signInError('user-cancelled')).toBe('user-cancelled');
+    expect(signInError(null)).toBeNull();
+  });
+});
+
+describe('One sign-in screen', () => {
+  it('has no plans or models, only Sign in and Create an account', async () => {
     await render('idle');
-    await act(async () => button('Choose Pro').click());
-    expect(connect).toHaveBeenCalledTimes(1);
-    expect(sessionStorage.getItem('console.chosenPlan')).toBe('pro');
-    expect(document.body.textContent).not.toContain('sign in with your wallet, or create one');
-    expect(document.body.textContent).not.toContain('Create a new wallet');
-    expect(createWallet).not.toHaveBeenCalled();
+    expect(document.querySelector('h1')?.textContent).toBe('Sign in or create an account');
+    expect(button('Sign in')).toBeTruthy();
+    expect(button('Create an account')).toBeTruthy();
+    expect(document.body.textContent).toContain('New here? Create an account on the Free plan');
+    expect(document.body.textContent).not.toContain('Signing in creates');
+    expect(document.body.textContent).not.toContain('Create your account');
+    expect(document.body.textContent).toContain('Face ID, Touch ID or your device PIN; there is no password.');
+    // The fine print is its own last line, apart from the passkey line.
+    const main = document.querySelector('main')!;
+    expect(main.lastElementChild?.textContent).toBe('By continuing you accept the terms and privacy policy.');
+    expect(document.body.textContent).not.toContain('Choose Pro');
+    expect(document.body.textContent).not.toContain('Try it');
   });
 
-  it("continues into Pro's subscribe step once sign-in succeeds", async () => {
+  it('names no cluster unless the deployment sets one', async () => {
     await render('idle');
-    await act(async () => button('Choose Pro').click());
+    expect(document.body.textContent).toContain('Developer Console');
+    expect(document.body.textContent).not.toMatch(/Dragon|Connected to/);
+  });
+
+  it('shows the loading on the button that runs and disables the other', async () => {
+    const spinning = (label: string) => !!button(label).querySelector('[role="progressbar"]');
+    await render('connecting');
+    expect([spinning('Sign in'), spinning('Create an account')]).toEqual([true, false]);
+    expect(button('Create an account').disabled).toBe(true);
+    await render('waiting');
+    expect([spinning('Sign in'), spinning('Create an account')]).toEqual([false, true]);
+    expect(button('Sign in').disabled).toBe(true);
+  });
+
+  it('Get started (/login) signs in and lands on Home', async () => {
+    await render('idle');
+    await act(async () => button('Sign in').click());
+    expect(connect).toHaveBeenCalledTimes(1);
+    expect(createWallet).not.toHaveBeenCalled();
+    await render('connected');
+    expect(where()).toBe('/');
+  });
+});
+
+describe('Choose Pro on the website (/login?plan=pro)', () => {
+  it('says Pro was chosen, then opens its step on Billing', async () => {
+    entry = '/login?plan=pro';
+    await render('idle');
+    expect(document.body.textContent).toContain('You chose Pro');
+    expect(document.body.textContent).toContain('$50 a month, with $10 of usage included');
+    await act(async () => button('Sign in').click());
+    expect(sessionStorage.getItem('console.chosenPlan')).toBe('pro');
     await render('connecting');
     await render('connected');
     expect(where()).toBe('/billing?plan=pro');
@@ -109,71 +144,59 @@ describe('Choose a plan, signed out', () => {
     expect(where()).toBe('/billing?plan=pro');
   });
 
-  it('Choose Free signs in, then lands on Home, not billing', async () => {
+  it('a free plan lands on Home', async () => {
+    entry = '/login?plan=free';
     await render('idle');
-    await act(async () => button('Choose Free').click());
-    expect(connect).toHaveBeenCalledTimes(1);
+    expect(document.body.textContent).not.toContain('You chose');
+    await act(async () => button('Sign in').click());
     await render('connected');
     expect(where()).toBe('/');
   });
 
-  it('a cancelled sign-in invokes nothing more and clears the stored plan', async () => {
+  it('a cancelled sign-in clears what it stored but keeps the link’s choice on screen', async () => {
+    entry = '/login?plan=pro';
     await render('idle');
-    await act(async () => button('Choose Pro').click());
+    await act(async () => button('Sign in').click());
     await render('connecting');
     await render('idle');
     expect(sessionStorage.getItem('console.chosenPlan')).toBeNull();
-    expect(connect).toHaveBeenCalledTimes(1);
-    expect(document.body.textContent).not.toContain('sign in with your wallet, or create one');
-    // A later plain sign-in does not land on the plan picked before.
-    await render('connected');
-    expect(where()).not.toContain('plan=pro');
+    expect(document.body.textContent).toContain('You chose Pro');
   });
 });
 
-describe('Try it and Get started', () => {
-  it('opens the call for that model once signed in, and survives a reload mid sign-in', async () => {
+describe('A model on the website (/login?model=<id>)', () => {
+  it('opens the Inference guide for that model, across a reload mid sign-in', async () => {
+    entry = '/login?model=m-7';
     await render('idle');
-    await act(async () => button('Try it').click());
-    expect(connect).toHaveBeenCalledTimes(1);
+    await act(async () => button('Sign in').click());
     expect(sessionStorage.getItem('console.tryTarget')).toBe('m-7');
-    // The page reloads during sign-in: a fresh mount, signed in.
     act(() => root.unmount());
     root = createRoot(host);
+    entry = '/login';
     await render('connected');
     expect(where()).toBe('/inference?quickstart=1&model=m-7');
     expect(sessionStorage.getItem('console.tryTarget')).toBeNull();
   });
-
-  it('Get started lands on Inference with no model', async () => {
-    await render('idle');
-    await act(async () => button('Get started').click());
-    await render('connected');
-    expect(where()).toBe('/inference');
-  });
 });
 
-describe('A plain sign-in after an abandoned attempt', () => {
-  it('Sign in drops a stale chosen plan and model', async () => {
-    sessionStorage.setItem('console.chosenPlan', 'pro');
-    sessionStorage.setItem('console.tryTarget', 'm-7');
+describe('Create an account', () => {
+  it('opens wallet creation', async () => {
     await render('idle');
-    await act(async () => button('Sign in').click());
-    expect(connect).toHaveBeenCalledTimes(1);
-    expect(sessionStorage.getItem('console.chosenPlan')).toBeNull();
-    expect(sessionStorage.getItem('console.tryTarget')).toBeNull();
-    await render('connected');
-    expect(where()).toBe('/');
+    await act(async () => button('Create an account').click());
+    expect(createWallet).toHaveBeenCalledTimes(1);
+    expect(connect).not.toHaveBeenCalled();
   });
 
-  it('Create a wallet drops a stale chosen plan too', async () => {
-    sessionStorage.setItem('console.chosenPlan', 'pro');
+  it('keeps a chosen paid plan, then opens its step on Billing', async () => {
+    entry = '/login?plan=pro';
     await render('idle');
-    await act(async () => button('New here? Create a wallet').click());
+    expect(document.body.textContent).toContain('New here? Create an account: your device makes a new passkey.');
+    await act(async () => button('Create an account').click());
     expect(createWallet).toHaveBeenCalledTimes(1);
-    expect(sessionStorage.getItem('console.chosenPlan')).toBeNull();
+    expect(sessionStorage.getItem('console.chosenPlan')).toBe('pro');
+    await render('waiting');
     await render('connected');
-    expect(where()).toBe('/');
+    expect(where()).toBe('/billing?plan=pro');
   });
 });
 

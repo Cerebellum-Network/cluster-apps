@@ -44,6 +44,11 @@ From the repository root (Node 22.13.0, `.nvmrc`):
 | `VITE_DOCS_URL` | `https://docs.compute.dev.ddcdragon.com` |
 | `VITE_COMPUTE_GATEWAY_URL` | `https://agent-gateway.compute.dev.ddcdragon.com` |
 
+`.env.dev` also sets `VITE_DDC_CLUSTER_NAME` (`Dragon 1`), the name in the header's green "Connected to …" chip and on
+the sign-in page. A deployment sets `clusterName` in `/config.js` instead (dragon-ansible's
+`developer_console_cluster_name`): `Dragon 1` on mainnet, `Dragon 1 (TESTNET)`, `Dragon 1 (DEVNET)`, `Dragon 2 (TESTNET)`.
+Without either the console names no cluster: no chip, and the title is "Developer Console".
+
 A deployed console reads these from `/config.js` (the `cef-developer-console` Helm chart) instead; `src/config.ts`
 and the slices under `src/storage`, `src/inference`, `src/billing` and `src/compute` say which key is which.
 Sandboxes and Agents run only on devnet: with another network (`.env.stage` is testnet, `.env.prod` mainnet) those
@@ -51,11 +56,11 @@ pages say there is no compute gateway for it, rather than mixing one network's b
 
 ### Experimental: Agents
 
-Agents are experimental and always on: the nav shows **Agents** with an "Exp" label (read as "Experimental" by screen
-readers and on hover), and every Agents page shows "Experimental" beside its title (`experimental: true` on the app,
-`src/components/Experimental`). The Access tokens section that mints the S3 credential for `cere agent push` carries
-the same label. There is no switch any more: `features.agents` in `/config.js`, `VITE_FEATURE_AGENTS` and
-`?experimental=agents` are ignored, so old links with the parameter still open their page.
+The Agents pages (`src/applications/Agents`) are not in the console: `src/applications/index.ts` leaves them out. What
+is left is on the Access page: its "S3 credential" section, opened with `?experimental=agents`
+(`/access-tokens?experimental=agents`, where the public docs link), is "Agent definitions in your bucket", with the
+bucket to pick and the `cere login` line for `cere agent push`. Both create the same credential. `features.agents` in
+`/config.js` and `VITE_FEATURE_AGENTS` are ignored.
 
 ### Signing in
 

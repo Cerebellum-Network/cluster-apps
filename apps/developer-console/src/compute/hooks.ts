@@ -14,9 +14,10 @@ import {
   type EgressLogQuery,
   type ListSandboxesQuery,
   type UsageRecordsQuery,
+  type UsageSummaryQuery,
 } from './client';
 import { useCompute } from './ComputeProvider';
-import type { EgressEntry, Sandbox, SecretSummary, UsageRecord } from './types';
+import type { EgressEntry, Sandbox, SecretSummary, UsageRecord, UsageTotals } from './types';
 
 export type Polled<T> = {
   data: T | undefined;
@@ -92,7 +93,33 @@ export function usePolled<T>(
   return { data: cur.data, error: cur.error, loading: cur.loading, at: cur.at, reload };
 }
 
-export const POLL = { list: 5000, detail: 3000, egress: 5000, records: 15000 } as const;
+export const POLL = { buckets: 5000, list: 5000, detail: 3000, egress: 5000, records: 15000 } as const;
+
+/**
+ * While mounted and the account has no bucket, look for one made elsewhere (`cere login` creates it in another
+ * tab): every few seconds while this tab is visible, and as soon as it becomes visible again.
+ */
+export function useBucketWatch(): void {
+  const { status, refreshBuckets } = useCompute();
+  const waiting = status === 'no-bucket';
+  useEffect(() => {
+    if (!waiting) return undefined;
+    let reading = false;
+    const read = () => {
+      if (reading || !visible()) return;
+      reading = true;
+      void refreshBuckets().finally(() => {
+        reading = false;
+      });
+    };
+    const t = window.setInterval(read, POLL.buckets);
+    document.addEventListener('visibilitychange', read);
+    return () => {
+      window.clearInterval(t);
+      document.removeEventListener('visibilitychange', read);
+    };
+  }, [waiting, refreshBuckets]);
+}
 
 /** Up to this many sandboxes are listed (newest first). */
 export const LIST_MAX = 500;
@@ -167,6 +194,19 @@ export function useUsageRecords(
   return usePolled(
     (c, signal) => collect((cursor) => c.usageRecords({ ...q, limit: 500, cursor }, signal), max),
     key,
+    intervalMs,
+  );
+}
+
+/** The bucket's usage over a window, summed by the gateway. `intervalMs` null: read once. */
+export function useUsageTotals(
+  q: Required<Pick<UsageSummaryQuery, 'since' | 'until'>>,
+  intervalMs: number | null,
+): Polled<UsageTotals> {
+  return usePolled(
+    // The totals cover every sandbox, not only the page: ask for the shortest one.
+    async (c, signal) => (await c.usageSummary({ ...q, limit: 1 }, signal)).totals,
+    `usage-totals:${q.since}:${q.until}`,
     intervalMs,
   );
 }

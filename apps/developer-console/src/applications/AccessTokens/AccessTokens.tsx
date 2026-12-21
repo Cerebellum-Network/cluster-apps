@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import { Alert, Box, Button, LoadingButton, MenuItem, Stack, TextField, Typography } from '@cluster-apps/ui';
 import { observer } from 'mobx-react-lite';
+import { useSearchParams } from 'react-router-dom';
 
 import { ExperimentalPill, PageHeader, Section } from '~/components';
 import { useAccount } from '~/hooks';
-import { computeConfig } from '~/compute/computeConfig';
+import { cliLogin } from '~/compute/cliLogin';
 import { errorMessage } from '~/compute/client';
 import { NO_WALLET_HERE, useCanSign } from '~/compute/walletSigning';
 import { useOwnerBuckets } from '~/inference/useInference';
@@ -30,13 +31,28 @@ const fmtDate = (ms: number) =>
 
 const S3_LABEL = 'cere-cli';
 
+/** The AWS CLI's settings for the DDC S3 gateway, as the docs give them (storage/quickstart). */
+const awsSettings = (accessKeyId: string) =>
+  [
+    `export AWS_ACCESS_KEY_ID=${accessKeyId}`,
+    "export AWS_SECRET_ACCESS_KEY='<secret>'",
+    `export AWS_ENDPOINT_URL=${storageConfig.ddcS3GatewayUrl}`,
+    'export AWS_REGION=eu-central-1',
+    'export AWS_REQUEST_CHECKSUM_CALCULATION=when_required',
+    'export AWS_RESPONSE_CHECKSUM_VALIDATION=when_required',
+    'aws s3 ls',
+  ].join('\n');
+
 /**
- * A DDC S3 gateway credential for `cere agent list|show|push|pull|delete`,
- * which keep agent definitions in one of the wallet's buckets. Its own label
- * at the gateway (never the console's cached credential); wallet-wide; lives
- * as long as its 30-day delegation token.
+ * A DDC S3 gateway credential: the only place in the console that gives one
+ * out. Its own label at the gateway (never the console's cached credential);
+ * wallet-wide; lives as long as its 30-day delegation token.
+ *
+ * By default it is for any S3 client. With `agents` it is worded for `cere
+ * agent list|show|push|pull|delete`, which keep agent definitions in one of the
+ * wallet's buckets: the bucket to pick, and the `cere login` that stores both.
  */
-const BucketAccess = observer(() => {
+const S3Credential = observer(({ agents }: { agents: boolean }) => {
   const account = useAccount();
   const canSign = useCanSign();
   const buckets = account.buckets?.map((b) => b.name) ?? [];
@@ -68,27 +84,37 @@ const BucketAccess = observer(() => {
   };
 
   return (
-    <Section title="Agent definitions in your bucket" badge={<ExperimentalPill />}>
-      <Typography sx={{ ...text.secondary, marginTop: '-6px', marginBottom: '12px' }}>
-        <Box component="span" sx={{ fontFamily: mono }}>
-          cere agent push
-        </Box>
-        ,{' '}
-        <Box component="span" sx={{ fontFamily: mono }}>
-          list
-        </Box>{' '}
-        and{' '}
-        <Box component="span" sx={{ fontFamily: mono }}>
-          pull
-        </Box>{' '}
-        keep definitions at{' '}
-        <Box component="span" sx={{ fontFamily: mono }}>
-          cere/agents/&lt;name&gt;.json
-        </Box>{' '}
-        in a bucket, through the DDC S3 gateway. They need an S3 credential of their own.
-      </Typography>
+    <Section
+      title={agents ? 'Agent definitions in your bucket' : 'S3 credential'}
+      badge={agents ? <ExperimentalPill /> : undefined}
+    >
+      {agents ? (
+        <Typography sx={{ ...text.secondary, marginTop: '-6px', marginBottom: '12px' }}>
+          <Box component="span" sx={{ fontFamily: mono }}>
+            cere agent push
+          </Box>
+          ,{' '}
+          <Box component="span" sx={{ fontFamily: mono }}>
+            list
+          </Box>{' '}
+          and{' '}
+          <Box component="span" sx={{ fontFamily: mono }}>
+            pull
+          </Box>{' '}
+          keep definitions at{' '}
+          <Box component="span" sx={{ fontFamily: mono }}>
+            cere/agents/&lt;name&gt;.json
+          </Box>{' '}
+          in a bucket, through the DDC S3 gateway. They need an S3 credential of their own.
+        </Typography>
+      ) : (
+        <Typography sx={{ ...text.secondary, marginTop: '-6px', marginBottom: '12px' }}>
+          An access key ID and a secret for the AWS CLI, boto3 or another S3 client. It works for every bucket your
+          account owns.
+        </Typography>
+      )}
       <Stack direction="row" spacing={2} alignItems="center" flexWrap="wrap" useFlexGap>
-        {buckets.length > 0 && (
+        {agents && buckets.length > 0 && (
           <TextField
             select
             label="Bucket"
@@ -132,7 +158,7 @@ const BucketAccess = observer(() => {
           <Stack spacing="10px">
             <Typography variant="subtitle2">
               Access key ID{' '}
-              <Box component="span" sx={{ fontFamily: mono, fontWeight: 400 }}>
+              <Box component="span" sx={{ fontFamily: mono, fontWeight: 400, overflowWrap: 'anywhere' }}>
                 {shown.id}
               </Box>
               {shown.expiresAt ? ` · expires ${fmtDate(shown.expiresAt)}` : ''}
@@ -155,24 +181,37 @@ const BucketAccess = observer(() => {
                 {copied ? 'Copied' : 'Copy secret'}
               </Button>
             </Stack>
-            <Typography sx={text.secondary}>
-              <strong style={{ color: color.text }}>Shown once.</strong> Copy the secret, then pipe it in so it never
-              lands in your shell history:
-            </Typography>
-            <CodeBlock
-              code={`pbpaste | cere login --s3-access-key-id ${shown.id} --s3-bucket ${shown.bucket} \\\n  --s3-endpoint ${storageConfig.ddcS3GatewayUrl} --s3-secret-stdin`}
-            />
-            <Typography sx={text.caption}>
-              On Linux use{' '}
-              <Box component="span" sx={{ fontFamily: mono }}>
-                xclip -o -selection clipboard
-              </Box>{' '}
-              (or a file) instead of{' '}
-              <Box component="span" sx={{ fontFamily: mono }}>
-                pbpaste
-              </Box>
-              . The credential works for every bucket of this wallet until it expires.
-            </Typography>
+            {agents ? (
+              <>
+                <Typography sx={text.secondary}>
+                  <strong style={{ color: color.text }}>Shown once.</strong> Copy the secret, then pipe it in so it
+                  never lands in your shell history:
+                </Typography>
+                <CodeBlock
+                  code={`pbpaste | cere login --s3-access-key-id ${shown.id} --s3-bucket ${shown.bucket} \\\n  --s3-endpoint ${storageConfig.ddcS3GatewayUrl} --s3-secret-stdin`}
+                />
+                <Typography sx={text.caption}>
+                  On Linux use{' '}
+                  <Box component="span" sx={{ fontFamily: mono }}>
+                    xclip -o -selection clipboard
+                  </Box>{' '}
+                  (or a file) instead of{' '}
+                  <Box component="span" sx={{ fontFamily: mono }}>
+                    pbpaste
+                  </Box>
+                  . The credential works for every bucket of this wallet until it expires.
+                </Typography>
+              </>
+            ) : (
+              <>
+                <Typography sx={text.secondary}>
+                  <strong style={{ color: color.text }}>Shown once.</strong> Copy the secret, then point your S3 client
+                  at this endpoint. For the AWS CLI:
+                </Typography>
+                <CodeBlock code={awsSettings(shown.id)} />
+                <Typography sx={text.caption}>Without the two checksum settings, uploads hang.</Typography>
+              </>
+            )}
           </Stack>
         </Box>
       )}
@@ -185,15 +224,15 @@ const BucketAccess = observer(() => {
  * `cere login` signs the CLI in through this console (a grant bound to the
  * CLI's key, approved at /cli/authorize). For CI, a COMPUTE token for the
  * bucket, signed by the wallet and shown once, read with `--token-stdin`; it
- * cannot be revoked, only expire. And an S3 credential for the CLI's agent
- * definitions in a storage bucket.
+ * cannot be revoked, only expire. And an S3 credential for the storage buckets,
+ * worded for agent definitions with `?experimental=agents`, where the docs link.
  */
 const AccessTokens = () => {
+  const [params] = useSearchParams();
   const account = useAccount();
   const canSign = useCanSign();
   const owner = useOwnerBuckets();
   const bucketId = owner.buckets[0] ? String(owner.buckets[0].id) : null;
-  const gatewayUrl = computeConfig.gatewayUrl;
   const [ttlDays, setTtlDays] = useState(7);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -220,8 +259,8 @@ const AccessTokens = () => {
     <Box>
       <Box marginBottom="20px">
         <PageHeader
-          title="Access tokens"
-          subtitle="For the cere CLI and the Python SDK where nobody can sign in through a browser, such as CI, and for agent definitions in your storage buckets."
+          title="Access"
+          subtitle="Sign in the cere CLI and the Python SDK, on your own computer or in CI, and create S3 credentials for your storage."
           actions={<BucketChip bucketId={bucketId} />}
         />
       </Box>
@@ -229,11 +268,11 @@ const AccessTokens = () => {
 
       <Stack spacing="16px" maxWidth={860}>
         <Section title="On your own computer">
-          <CodeBlock code="cere login" />
+          <CodeBlock code={cliLogin()} />
           <Typography sx={{ ...text.secondary, marginTop: '8px' }}>
             Opens this console in your browser and asks you to approve the CLI for a bucket. Your wallet signs a grant
             bound to a key the CLI made, so what reaches the CLI works only with that key. On a machine without a
-            browser, <Mono>cere login --no-browser</Mono> prints the link to open elsewhere and asks for the code the
+            browser, <Mono>{cliLogin('--no-browser')}</Mono> prints the link to open elsewhere and asks for the code the
             page shows.
           </Typography>
         </Section>
@@ -301,7 +340,7 @@ const AccessTokens = () => {
             </Box>
           )}
           <Box marginTop="16px">
-            <CodeBlock code={`printenv CERE_TOKEN | cere login --token-stdin --api-url ${gatewayUrl}`} />
+            <CodeBlock code={`printenv CERE_TOKEN | ${cliLogin('--token-stdin')}`} />
             <Typography sx={{ ...text.secondary, marginTop: '8px' }}>
               Or leave the CLI unconfigured: the CLI and the Python SDK both read <Mono>CERE_TOKEN</Mono> and{' '}
               <Mono>CERE_API_URL</Mono> from the environment, ahead of the config file.
@@ -309,7 +348,7 @@ const AccessTokens = () => {
           </Box>
         </Section>
 
-        <BucketAccess />
+        <S3Credential agents={params.get('experimental') === 'agents'} />
       </Stack>
     </Box>
   );

@@ -20,6 +20,7 @@ interface ImportMetaEnv {
   // Public page and docs (src/cluster/clusterConfig.ts, src/docs/docsConfig.ts)
   readonly VITE_CONSOLE_BACKEND_URL?: string;
   readonly VITE_DOCS_URL?: string;
+  readonly VITE_DDC_CLUSTER_NAME?: string;
   readonly VITE_TERMS_VERSION?: string;
   // Inference slice (src/inference/inferenceConfig.ts)
   readonly VITE_INFERENCE_GATEWAY_URL?: string;
@@ -40,6 +41,8 @@ interface RuntimeConfig {
   /** Cluster console backend and docs origins for the public page (src/cluster/clusterConfig.ts). */
   consoleBackendUrl?: string;
   docsUrl?: string;
+  /** The cluster's name for the header's "Connected to …" chip, e.g. "Dragon 2 (TESTNET)" (src/cluster/clusterConfig.ts). */
+  clusterName?: string;
   /** Cloudflare Turnstile site key for registration (src/billing/turnstile.ts); empty = off. */
   turnstileSiteKey?: string;
   /** Storage slice (src/storage/storageConfig.ts). */

@@ -49,6 +49,12 @@ export const EXIT_KIND_LABEL: Record<ExitKind, string> = {
   lost: 'Lost',
 };
 
+/** An ended sandbox in a few words, with the code a failed command exited with: "Exited with code 2", "Timed out". */
+export function endingLabel(s: ExitContext & { exit_reason?: string | null }): string {
+  if (s.exit_kind === 'main_exited' && s.exit_code) return `Exited with code ${s.exit_code}`;
+  return s.exit_kind ? EXIT_KIND_LABEL[s.exit_kind] : s.exit_reason || 'Ended';
+}
+
 /** The seconds in `timeout (300s)`. */
 const secondsIn = (reason: string): number | null => {
   const m = /\((\d+)s\)/.exec(reason);

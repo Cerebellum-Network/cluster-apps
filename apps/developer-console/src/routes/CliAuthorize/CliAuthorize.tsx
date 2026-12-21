@@ -14,6 +14,7 @@ import {
   watchHandover,
   type GrantDays,
 } from '~/compute/cliGrant';
+import { cliLogin } from '~/compute/cliLogin';
 import { computeConfig } from '~/compute/computeConfig';
 import { errorMessage } from '~/compute/client';
 import { fmtDateTime } from '~/compute/format';
@@ -81,7 +82,7 @@ const CliAuthorize = () => {
       <Box maxWidth={720}>
         <PageHeader title="Sign in the cere CLI" />
         <Alert severity="error" sx={{ marginTop: '16px' }}>
-          This link isn’t a sign-in request from the <Mono>cere</Mono> CLI: {parsed.error} Run <Mono>cere login</Mono>{' '}
+          This link isn’t a sign-in request from the <Mono>cere</Mono> CLI: {parsed.error} Run <Mono>{cliLogin()}</Mono>{' '}
           again and use the link it opens or prints.
         </Alert>
       </Box>
@@ -156,7 +157,7 @@ const CliAuthorize = () => {
           <Alert severity="warning" sx={{ marginBottom: '16px' }}>
             Your browser didn’t hand the sign-in to <Mono>cere</Mono> on this computer. Paste this code where{' '}
             <Mono>cere login</Mono> is waiting (cere 0.1.12 or later reads it there), or press Ctrl-C and run{' '}
-            <Mono>cere login --no-browser</Mono>.
+            <Mono>{cliLogin('--no-browser')}</Mono>.
           </Alert>
         )}
         <Section title="Your sign-in code">
@@ -275,7 +276,9 @@ const CliAuthorize = () => {
                   </MenuItem>
                 ))}
               </TextField>
-              <Typography sx={text.secondary}>until {fmtDateTime(expiresAt)}. Run cere login again then.</Typography>
+              <Typography sx={text.secondary}>
+                until {fmtDateTime(expiresAt)}. Run <Mono>{cliLogin()}</Mono> again then.
+              </Typography>
             </Stack>
             <Typography sx={text.secondary}>
               It is bound to this CLI’s key: what this page hands over works only together with the private key that

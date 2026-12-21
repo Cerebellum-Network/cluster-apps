@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { styled, keyframes } from '@mui/material';
 import { DISCORD_LINK } from '@cluster-apps/developer-console/src/constants.ts';
 
@@ -91,7 +91,17 @@ const Button = styled('a')`
   }
 `;
 
-export const MobileOverlay: React.FC = () => {
+export type MobileOverlayProps = {
+  /** The big title: the cluster's name (the Node Provider passes none and keeps Dragon 1). */
+  title?: string;
+  /** The Discord button's text. */
+  discordLabel?: string;
+};
+
+export const MobileOverlay = ({
+  title = 'Dragon 1',
+  discordLabel = `Join ${title} on Discord`,
+}: MobileOverlayProps) => {
   const [isVisible, setIsVisible] = useState(false);
 
   useEffect(() => {
@@ -106,7 +116,7 @@ export const MobileOverlay: React.FC = () => {
   return (
     <Overlay isVisible={isVisible}>
       <Content>
-        <Title>Dragon 1</Title>
+        <Title>{title}</Title>
         <SubTitle>Mobile Experience</SubTitle>
 
         <Subtitle>Coming Soon</Subtitle>
@@ -117,7 +127,7 @@ export const MobileOverlay: React.FC = () => {
         </Text>
 
         <Button href={DISCORD_LINK} target="_blank" rel="noopener noreferrer">
-          Join Dragon 1 on Discord
+          {discordLabel}
         </Button>
       </Content>
     </Overlay>

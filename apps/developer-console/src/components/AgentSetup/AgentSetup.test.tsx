@@ -3,7 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { AgentSetupCard } from './AgentSetup';
+import { AgentSetupRow } from './AgentSetup';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -29,22 +29,20 @@ afterEach(() => {
 const button = (label: string) =>
   [...document.body.querySelectorAll('button')].find((b) => b.textContent === label) as HTMLButtonElement;
 
-describe('AgentSetupCard', () => {
-  it('shows the prompt, what happens next, and copies the prompt', async () => {
-    act(() => root.render(<AgentSetupCard docs={DOCS} />));
+describe('AgentSetupRow', () => {
+  it('shows the prompt in one row and copies it', async () => {
+    act(() => root.render(<AgentSetupRow docs={DOCS} />));
     expect(host.textContent).toContain(PROMPT);
-    expect(host.textContent).toContain('What happens next');
-    expect(host.textContent).toContain('approve the sign-in');
+    expect(host.textContent).toContain('Using Claude Code, Cursor or Codex?');
     const links = [...host.querySelectorAll('a')].map((a) => a.getAttribute('href'));
-    expect(links).toContain(`${DOCS}/get-started/coding-agent/#no-coding-agent-yet`);
-    expect(links).toContain(`${DOCS}/get-started/coding-agent/#by-hand`);
-    await act(async () => button('Copy prompt').click());
+    expect(links).toContain(`${DOCS}/get-started/coding-agent/`);
+    await act(async () => button('Copy').click());
     expect(writeText).toHaveBeenCalledWith(PROMPT);
-    expect(host.textContent).toContain('Prompt copied. Now paste it into your coding agent.');
+    expect(host.textContent).toContain('Copied');
   });
 
   it('renders nothing on a network without docs', () => {
-    act(() => root.render(<AgentSetupCard docs="" />));
+    act(() => root.render(<AgentSetupRow docs="" />));
     expect(host.innerHTML).toBe('');
   });
 });

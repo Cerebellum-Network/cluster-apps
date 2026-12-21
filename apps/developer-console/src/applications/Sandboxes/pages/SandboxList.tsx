@@ -34,13 +34,14 @@ const FILTERS: { id: Filter; label: string; title?: string; match: (s: Sandbox) 
   {
     id: 'finished',
     label: 'Finished',
-    title: 'Ended by a terminate, its time limit or idle limit, or a clean exit',
-    match: (s) => s.status === 'terminated' && !endedBadly(s),
+    title: 'Ended by a terminate, its idle limit, or a clean exit',
+    match: (s) => !isLive(s.status) && !endedBadly(s),
   },
   {
     id: 'failed',
     label: 'Failed',
-    title: 'Never started, killed for memory, lost with its node, or exited with a non-zero code',
+    title:
+      'Never started, exited with a non-zero code, ran out of time, memory, disk or balance, or lost with its node',
     match: (s) => endedBadly(s),
   },
 ];

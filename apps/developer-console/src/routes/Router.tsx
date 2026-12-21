@@ -6,7 +6,6 @@ import { App } from './App';
 import { CliAuthorize } from './CliAuthorize';
 import { Home } from './Home';
 import { Login } from './Login';
-import { TopUp } from './TopUp';
 
 export type ApplicationHandle = Omit<Application, 'rootComponent' | 'rootPath'>;
 
@@ -15,7 +14,7 @@ const [defaultApp] = applications;
 // their own nested <Routes>, so their route must be a splat. The `/` index child
 // below redirects to the default app, so no app route is itself an index route.
 const mapAppToRoute = ({ rootComponent, rootPath, ...handle }: Application): RouteObject => ({
-  path: handle.subNav?.length ? `${rootPath}/*` : rootPath,
+  path: handle.subNav?.length || handle.nested ? `${rootPath}/*` : rootPath,
   Component: rootComponent,
   handle,
 });
@@ -37,8 +36,9 @@ const router = createBrowserRouter([
             element: <Navigate replace to={defaultApp.rootPath} />,
           },
           {
+            // The old CERE top-up page: funds are added in dollars on Billing now.
             path: 'top-up',
-            Component: TopUp,
+            element: <Navigate replace to="/billing?add=1" />,
           },
           {
             // Where `cere login` sends the browser; not in the navigation.

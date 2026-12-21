@@ -24,6 +24,8 @@ export const SNIPPET_TABS: readonly SnippetTab[] = [
 ];
 
 export const KEY_PLACEHOLDER = '<YOUR_API_KEY>';
+/** The variable the code examples read the key from: the key is set in the shell, never written in code. */
+export const KEY_ENV = 'DDC_API_KEY';
 export const MODEL_PLACEHOLDER = '<MODEL_ID>';
 export const SPEECH_MODEL_PLACEHOLDER = '<SPEECH_MODEL_ID>';
 
@@ -80,79 +82,78 @@ export function providerFields(input: SnippetInput = {}): ProviderField[] {
 export function snippetsFor(tab: SnippetTabId, input: SnippetInput = {}): SnippetBlock[] {
   const key = keyOf(input);
   const model = modelOf(input);
+  // The key goes in the shell once; the code reads it from there, so it never lands in a source file.
+  const run = (code: string): SnippetBlock[] => [
+    { title: 'Set your key in your shell', code: `export ${KEY_ENV}="${key}"` },
+    { title: 'Then run', code },
+  ];
   switch (tab) {
     case 'curl':
-      return [
-        {
-          code: [
-            `curl "${openAiBaseUrl()}/chat/completions" \\`,
-            `  -H "Authorization: Bearer ${key}" \\`,
-            '  -H "Content-Type: application/json" \\',
-            "  -d '{",
-            `    "model": "${model}",`,
-            '    "messages": [{"role": "user", "content": "Hello"}]',
-            "  }'",
-          ].join('\n'),
-        },
-      ];
+      return run(
+        [
+          `curl "${openAiBaseUrl()}/chat/completions" \\`,
+          `  -H "Authorization: Bearer $${KEY_ENV}" \\`,
+          '  -H "Content-Type: application/json" \\',
+          "  -d '{",
+          `    "model": "${model}",`,
+          '    "messages": [{"role": "user", "content": "Hello"}]',
+          "  }'",
+        ].join('\n'),
+      );
     case 'python':
-      return [
-        {
-          code: [
-            '# pip install openai',
-            'from openai import OpenAI',
-            '',
-            'client = OpenAI(',
-            `    base_url="${openAiBaseUrl()}",`,
-            `    api_key="${key}",`,
-            ')',
-            'reply = client.chat.completions.create(',
-            `    model="${model}",`,
-            '    messages=[{"role": "user", "content": "Hello"}],',
-            ')',
-            'print(reply.choices[0].message.content)',
-          ].join('\n'),
-        },
-      ];
+      return run(
+        [
+          '# pip install openai',
+          'import os',
+          'from openai import OpenAI',
+          '',
+          'client = OpenAI(',
+          `    base_url="${openAiBaseUrl()}",`,
+          `    api_key=os.environ["${KEY_ENV}"],`,
+          ')',
+          'reply = client.chat.completions.create(',
+          `    model="${model}",`,
+          '    messages=[{"role": "user", "content": "Hello"}],',
+          ')',
+          'print(reply.choices[0].message.content)',
+        ].join('\n'),
+      );
     case 'javascript':
-      return [
-        {
-          code: [
-            '// npm install openai',
-            "import OpenAI from 'openai';",
-            '',
-            'const client = new OpenAI({',
-            `  baseURL: '${openAiBaseUrl()}',`,
-            `  apiKey: '${key}',`,
-            '});',
-            'const reply = await client.chat.completions.create({',
-            `  model: '${model}',`,
-            "  messages: [{ role: 'user', content: 'Hello' }],",
-            '});',
-            'console.log(reply.choices[0].message.content);',
-          ].join('\n'),
-        },
-      ];
+      return run(
+        [
+          '// npm install openai',
+          "import OpenAI from 'openai';",
+          '',
+          'const client = new OpenAI({',
+          `  baseURL: '${openAiBaseUrl()}',`,
+          `  apiKey: process.env.${KEY_ENV},`,
+          '});',
+          'const reply = await client.chat.completions.create({',
+          `  model: '${model}',`,
+          "  messages: [{ role: 'user', content: 'Hello' }],",
+          '});',
+          'console.log(reply.choices[0].message.content);',
+        ].join('\n'),
+      );
     case 'anthropic':
-      return [
-        {
-          code: [
-            '# pip install anthropic',
-            'from anthropic import Anthropic',
-            '',
-            'client = Anthropic(',
-            `    base_url="${anthropicBaseUrl()}",`,
-            `    api_key="${key}",`,
-            ')',
-            'msg = client.messages.create(',
-            `    model="${model}",`,
-            '    max_tokens=1024,',
-            '    messages=[{"role": "user", "content": "Hello"}],',
-            ')',
-            'print(msg.content[0].text)',
-          ].join('\n'),
-        },
-      ];
+      return run(
+        [
+          '# pip install anthropic',
+          'import os',
+          'from anthropic import Anthropic',
+          '',
+          'client = Anthropic(',
+          `    base_url="${anthropicBaseUrl()}",`,
+          `    api_key=os.environ["${KEY_ENV}"],`,
+          ')',
+          'msg = client.messages.create(',
+          `    model="${model}",`,
+          '    max_tokens=1024,',
+          '    messages=[{"role": "user", "content": "Hello"}],',
+          ')',
+          'print(msg.content[0].text)',
+        ].join('\n'),
+      );
     case 'claude-code': {
       const env = claudeCodeEnv(input);
       return [
@@ -177,19 +178,17 @@ export function snippetsFor(tab: SnippetTabId, input: SnippetInput = {}): Snippe
       // cap) or a base64 data-URI. Verified live against the test gateway
       // (parakeet-tdt-0.6b-v2); a `-F model=/-F file=` multipart form is
       // rejected with "model.name or model.alias is required".
-      return [
-        {
-          code: [
-            '# input.audio: a public URL (recommended, ~1MB limit) or a base64 data-URI',
-            `curl "${speechHttpUrl()}" \\`,
-            `  -H "Authorization: Bearer ${key}" \\`,
-            '  -H "Content-Type: application/json" \\',
-            "  -d '{",
-            `    "model": {"alias": "${speechOf(input)}"},`,
-            '    "input": {"audio": "https://example.com/clip.wav"}',
-            "  }'",
-          ].join('\n'),
-        },
-      ];
+      return run(
+        [
+          '# input.audio: a public URL (recommended, ~1MB limit) or a base64 data-URI',
+          `curl "${speechHttpUrl()}" \\`,
+          `  -H "Authorization: Bearer $${KEY_ENV}" \\`,
+          '  -H "Content-Type: application/json" \\',
+          "  -d '{",
+          `    "model": {"alias": "${speechOf(input)}"},`,
+          '    "input": {"audio": "https://example.com/clip.wav"}',
+          "  }'",
+        ].join('\n'),
+      );
   }
 }

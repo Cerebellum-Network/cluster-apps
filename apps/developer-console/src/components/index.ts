@@ -1,5 +1,6 @@
 export * from './AccountDropdown';
 export * from './AppHeader';
+export * from './ClusterChip';
 export * from './HomeLayout';
 export * from './Navigation';
 export * from './PageHeader';
@@ -10,4 +11,5 @@ export * from './Pill';
 export * from './PlanCard';
 export * from './Experimental';
 export * from './AgentSetup';
-export * from './FundsNotice';
+export * from './AccountBarStrip';
+export * from './CreditsChip';

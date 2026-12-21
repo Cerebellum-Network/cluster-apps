@@ -233,6 +233,21 @@ function setupRows(inv: ProviderInvite | null, page: PageState): Row[] {
   return rows;
 }
 
+/**
+ * Why a machine whose place ran out cannot ask for it again yet: the backend takes a request only from a
+ * machine whose latest checks passed, at the host and ports it reports now.
+ */
+function recheckText(inv: ProviderInvite | null, name: string): string {
+  const failed = inv?.checks?.results.find((r) => r.status !== 'pass');
+  const why =
+    inv?.machine && inv.checks && !isCurrent(inv.checks, inv.machine)
+      ? `${cap(name)} reports another address or ports than the ones its checks passed at.`
+      : failed
+        ? [sentence(failed.detail), FIXES[failed.name]].filter(Boolean).join(' ')
+        : '';
+  return `The place the cluster kept for ${name} ran out, and ${name} has to pass its checks again before you can ask for it.${why ? ` ${why}` : ''}`;
+}
+
 /** The view of the page for an invite (null before there is one). */
 export function connectView(inv: ProviderInvite | null, page: PageState): ConnectView {
   const stage = inv?.join?.stage ?? 'none';
@@ -254,10 +269,31 @@ export function connectView(inv: ProviderInvite | null, page: PageState): Connec
   const kept = !!al && al.state !== 'removed';
   const lapsed = al?.state === 'removed' && (al.reason === 'expired' || al.reason === 'withdrawn');
   const staked = STAKED.includes(stage);
+  // A place can also run out after the cluster put the deposit down (it could not add the node in time): the
+  // provider asks again then too, and the new request takes that deposit over. A node that joined never asks.
   const askAgain =
-    phase === 'earn' && checksPassed && !staked && (lapsed || (!kept && !!page.place && !page.place.final));
+    phase === 'earn' &&
+    checksPassed &&
+    !MEMBER.includes(stage) &&
+    (lapsed || (!kept && !!page.place)) &&
+    !page.place?.final;
   // Why the cluster has not moved, on the row it is at: the fees, the deposit or the join.
   const note = kept && al.note ? ` ${sentence(al.note)}` : '';
+  // Where the join stopped once the cluster keeps no place: shown on the deposit's row, or on the join's once
+  // the deposit is down, so a lapsed place never leaves a row spinning with nothing to do.
+  let stopped: Pick<Row, 'detail' | 'state'> | null = null;
+  if (page.place?.final && !kept) stopped = { detail: page.place.error, state: 'fail' };
+  else if (askAgain)
+    stopped = {
+      detail: lapsed
+        ? staked
+          ? `The place the cluster kept for ${name} ran out before the cluster added it. Ask for it again: the deposit stays.`
+          : `The place the cluster kept for ${name} ran out before the deposit was put down. Ask for it again.`
+        : `The cluster could not keep ${name} a place: ${(page.place?.error ?? '').replace(/\.?$/, '.')}`,
+      state: 'act',
+    };
+  else if (lapsed && phase === 'earn' && !checksPassed && !MEMBER.includes(stage))
+    stopped = { detail: recheckText(inv, name), state: 'fail' };
 
   const { fees, feesReady } = feesRow(inv, page, registered);
   if (note && fees.state !== 'ok') fees.detail += note;
@@ -283,14 +319,7 @@ export function connectView(inv: ProviderInvite | null, page: PageState): Connec
     state: 'wait',
   };
   if (staked) Object.assign(deposit, { detail: 'Put down by the cluster.', state: 'ok' });
-  else if (page.place?.final) Object.assign(deposit, { detail: page.place.error, state: 'fail' });
-  else if (askAgain)
-    Object.assign(deposit, {
-      detail: lapsed
-        ? `The place the cluster kept for ${name} ran out before the deposit was put down. Ask for it again.`
-        : `The cluster could not keep ${name} a place: ${(page.place?.error ?? '').replace(/\.?$/, '.')}`,
-      state: 'act',
-    });
+  else if (stopped) Object.assign(deposit, stopped);
   else {
     if (registered) deposit.state = 'run';
     if (fees.state === 'ok') deposit.detail += note;
@@ -299,6 +328,7 @@ export function connectView(inv: ProviderInvite | null, page: PageState): Connec
   const join: Row = { key: 'join', title: 'Join the cluster', detail: 'The cluster adds it.', state: 'wait' };
   if (MEMBER.includes(stage))
     Object.assign(join, { detail: `${cap(name)} is a member of ${clusterName(inv)}.`, state: 'ok' });
+  else if (staked && stopped) Object.assign(join, stopped);
   else if (staked) Object.assign(join, { detail: join.detail + note, state: 'run' });
 
   const signIn: StepState = page.signedIn ? 'done' : phase === 'signin' ? 'now' : 'later';

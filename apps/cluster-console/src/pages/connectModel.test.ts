@@ -292,7 +292,57 @@ describe('start earning', () => {
     }
     for (const reason of ['revoked', 'joined'])
       expect(connectView({ ...ready, allowlist: gone(reason) }, page()).askAgain).toBe(false);
-    expect(connectView({ ...ready, allowlist: gone('expired'), join: stage('staked') }, page()).askAgain).toBe(false);
+  });
+
+  it('asks again on the join’s row for a place that ran out after the deposit was put down', () => {
+    const gone = { ...al('removed'), reason: 'expired' };
+    const v = connectView({ ...ready, allowlist: gone, join: stage('staked') }, page());
+    expect(v).toMatchObject({ phase: 'earn', needsPlace: false, askAgain: true, confirm: null });
+    expect(states(v.earn)).toMatchObject({ register: 'ok', deposit: 'ok', join: 'act' });
+    expect(row(v.earn, 'join').detail).toBe(
+      'The place the cluster kept for rhein-02 ran out before the cluster added it. Ask for it again: the deposit stays.',
+    );
+    // A refusal that cannot change says so on that row, and nothing more is asked.
+    const final = connectView(
+      { ...ready, allowlist: gone, join: stage('staked') },
+      page({ place: { error: 'Ask for a new link.', final: true } }),
+    );
+    expect(final.askAgain).toBe(false);
+    expect(row(final.earn, 'join')).toMatchObject({ state: 'fail', detail: 'Ask for a new link.' });
+    // A node that has been a member never asks for a place from here.
+    for (const s of ['joined', 'leaving', 'left'] as const)
+      expect(connectView({ ...ready, allowlist: gone, join: stage(s) }, page()).askAgain).toBe(false);
+  });
+
+  it('says why a place that ran out cannot be asked for again yet, instead of spinning', () => {
+    const gone = { ...al('removed'), reason: 'expired' };
+    const grpc = checks([...ALL.filter((n) => n !== 'grpc_port').map(pass), fail('grpc_port')]);
+    let v = connectView({ ...ready, allowlist: gone, join: stage('created'), checks: grpc }, page());
+    expect(v).toMatchObject({ phase: 'earn', askAgain: false });
+    expect(row(v.earn, 'deposit')).toEqual({
+      key: 'deposit',
+      title: 'Deposit',
+      state: 'fail',
+      detail:
+        'The place the cluster kept for rhein-02 ran out, and rhein-02 has to pass its checks again before you can ask for it. ' +
+        'Grpc_port failed. Open the gRPC port in the firewall or router. Nothing to reinstall.',
+    });
+    // Passed, but at an address the machine no longer reports: the deposit's down, so it is the join's row.
+    const moved = checks(ALL.map(pass), { host: '203.0.113.8' });
+    v = connectView({ ...ready, allowlist: gone, join: stage('staked'), checks: moved }, page());
+    expect(states(v.earn)).toMatchObject({ deposit: 'ok', join: 'fail' });
+    expect(row(v.earn, 'join').detail).toMatch(
+      /reports another address or ports than the ones its checks passed at\.$/,
+    );
+  });
+
+  it('never offers to ask again once a refusal is final, even for a place that ran out', () => {
+    const v = connectView(
+      { ...ready, allowlist: { ...al('removed'), reason: 'expired' } },
+      page({ place: { error: 'Ask the cluster’s team for a new link.', final: true } }),
+    );
+    expect(v.askAgain).toBe(false);
+    expect(row(v.earn, 'deposit')).toMatchObject({ state: 'fail', detail: 'Ask the cluster’s team for a new link.' });
   });
 
   it('offers to ask again after a refusal, unless the invite has asked as often as it may', () => {

@@ -18,7 +18,7 @@ import {
   pricingByModel,
   useMeterKey,
   useMonthInference,
-  useSandboxMonths,
+  useMonthSandboxes,
   type Part,
   type PricedSandboxes,
 } from '~/billing/useMonthUsage';
@@ -88,7 +88,6 @@ export function BillingMonths({
   const manifests = useMemo(() => pricingByModel(models.cards), [models.cards]);
   const meter = useMeterKey();
   const unit = useMemo(() => pricesPart(prices), [prices]);
-  const sandboxFor = useSandboxMonths(past[past.length - 1] ?? current, unit);
 
   const shared = { meter, manifests, prices: unit, payments, nameOf };
   // The service doesn't serve statements yet (404): say so once, not $0 per month.
@@ -106,14 +105,7 @@ export function BillingMonths({
           </Button>
         </Stack>
       )}
-      <MonthBlock
-        {...shared}
-        month={current}
-        live
-        open
-        statement={byMonth.get(current) ?? null}
-        sandboxes={sandboxFor(current)}
-      />
+      <MonthBlock {...shared} month={current} live open statement={byMonth.get(current) ?? null} />
       {noStatements && (
         <Typography sx={{ ...text.caption, padding: '0 22px 16px' }}>
           Charged and Top-ups by month aren’t available yet.
@@ -133,7 +125,6 @@ export function BillingMonths({
           open={open.has(m)}
           onToggle={() => toggle(m)}
           statement={byMonth.get(m) ?? null}
-          sandboxes={sandboxFor(m)}
         />
       ))}
     </Section>
@@ -152,7 +143,6 @@ interface MonthProps {
   meter: ReturnType<typeof useMeterKey>;
   manifests: ReturnType<typeof pricingByModel>;
   prices: Part<UnitPrices>;
-  sandboxes: Part<PricedSandboxes>;
 }
 
 const STATUS: Record<Statement['status'], { label: string; tone: 'warning' | 'neutral' | 'success' }> = {
@@ -162,8 +152,9 @@ const STATUS: Record<Statement['status'], { label: string; tone: 'warning' | 'ne
 };
 
 function MonthBlock(props: MonthProps) {
-  const { month, live, open, onToggle, statement, payments, nameOf, meter, manifests, prices, sandboxes } = props;
+  const { month, live, open, onToggle, statement, payments, nameOf, meter, manifests, prices } = props;
   const inference = useMonthInference(month, live, meter, manifests, prices);
+  const sandboxes = useMonthSandboxes(month, live, prices);
   const used = usedOf(inference, sandboxes);
   const t = statement?.totals;
   // No statement (loading, or none for this month): a dash, never $0.00.
@@ -409,7 +400,7 @@ function SandboxRows({ part }: { part: Part<PricedSandboxes> }) {
         <Note>{part.message}</Note>
       </>
     );
-  const { cpuSeconds, ramGibSeconds, partial, cpu, ram } = part.data;
+  const { cpuSeconds, ramGibSeconds, cpu, ram } = part.data;
   if (cpuSeconds === 0 && ramGibSeconds === 0)
     return (
       <>
@@ -417,12 +408,11 @@ function SandboxRows({ part }: { part: Part<PricedSandboxes> }) {
         <Note>No sandboxes this month.</Note>
       </>
     );
-  const floor = partial ? 'at least ' : '';
   return (
     <>
       {group}
-      <Row item="CPU" used={`${floor}${hours(cpuSeconds / 3600)} vCPU-h`} amount={usedMoney(cpu)} />
-      <Row item="RAM" used={`${floor}${hours(ramGibSeconds / 3600)} GiB-h`} amount={usedMoney(ram)} />
+      <Row item="CPU" used={`${hours(cpuSeconds / 3600)} vCPU-h`} amount={usedMoney(cpu)} />
+      <Row item="RAM" used={`${hours(ramGibSeconds / 3600)} GiB-h`} amount={usedMoney(ram)} />
     </>
   );
 }
