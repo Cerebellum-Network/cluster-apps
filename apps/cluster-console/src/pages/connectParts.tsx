@@ -456,7 +456,7 @@ export function Ended({ title, body, signedIn = true }: { title: string; body: s
       </Typography>
       <Typography sx={{ ...text.body, color: color.textSecondary, mt: 1 }}>{body}</Typography>
       {signedIn && (
-        <Button component={RouterLink} to={PROVIDER_HOME} variant="outlined" sx={{ mt: 2 }}>
+        <Button component={RouterLink} to="/provider/nodes" variant="outlined" sx={{ mt: 2 }}>
           Back to My nodes
         </Button>
       )}

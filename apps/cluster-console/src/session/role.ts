@@ -4,7 +4,7 @@ import type { ProviderMembership, SessionInfo } from '~/api/types';
 export type Area = 'manager' | 'provider';
 
 export const MANAGER_HOME = '/';
-export const PROVIDER_HOME = '/provider/nodes';
+export const PROVIDER_HOME = '/provider/overview';
 export const homeOf = (a: Area) => (a === 'provider' ? PROVIDER_HOME : MANAGER_HOME);
 
 type Roles = Pick<SessionInfo, 'roles' | 'providers'> | null | undefined;
