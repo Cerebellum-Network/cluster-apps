@@ -46,6 +46,7 @@ From the repository root (Node 22.13.0, `.nvmrc`):
 
 The inference and S3 gateway URLs are where the console makes its own calls (the model catalogue, usage and limits;
 uploads and downloads). The console never shows them: developers are shown the cluster's `api.` and `s3.` hosts (below).
+`VITE_DOCS_URL` is the network's one docs site, which is also the default (below).
 
 `.env.dev` also sets `VITE_DDC_CLUSTER_NAME` (`Dragon 1`), the name in the header's green "Connected to …" chip and on
 the sign-in page. A deployment sets `clusterName` in `/config.js` instead (dragon-ansible's
@@ -55,15 +56,25 @@ Without either the console names no cluster: no chip, and the title is "Develope
 ### The cluster's domain
 
 Every command, snippet and docs link the console shows is for the cluster it runs on. Each cluster has one domain, and
-each service developers call is a fixed subdomain of it, as the cluster's developer docs (`https://docs.<domain>`) give
-them:
+each service developers call is a fixed subdomain of it, as the developer docs give them:
 
 | Host | What |
 | --- | --- |
 | `api.<domain>` | The API: sandboxes and agents under `/v1`, the inference API under `/inference` |
 | `s3.<domain>` | The S3 API of the cluster's storage, path-style |
 | `developer.<domain>` | This console |
-| `docs.<domain>` | The developer docs |
+
+The inference API, `https://api.<domain>/inference`, has the inference gateway's own paths under it:
+
+| URL | What |
+| --- | --- |
+| `https://api.<domain>/inference/openai/v1` | The OpenAI-compatible base URL (OpenAI SDKs, editors) |
+| `https://api.<domain>/inference/anthropic` | The Anthropic-compatible base URL (Anthropic SDKs, Claude Code, agents); the SDK adds `/v1/messages` |
+| `https://api.<domain>/inference/openai/v1/audio/transcriptions` | Speech to text, the OpenAI audio API |
+| `https://api.<domain>/inference/api/v1/…` | The gateway's native API: `inference`, `models`, `limits`, `metrics` |
+
+The developer docs are one site for the whole network, not one per cluster: `https://docs.compute.dev.ddcdragon.com`
+today (`NETWORK_DOCS_URL`, `src/docs/docsConfig.ts`).
 
 | Cluster | Domain |
 | --- | --- |
@@ -79,20 +90,21 @@ older host (`src/cluster/clusterDomain.ts`). From it:
   line, `cere login --api-url https://api.<domain> --console-url https://developer.<domain>`, under it (0.1.x finds
   the console from the API's URL only for its old name; a `--token-stdin` sign-in gives `--api-url` alone;
   `src/compute/cliLogin.ts`);
-- the docs, `https://docs.<domain>` unless `docsUrl` is set, each link with `?cluster=<domain>`
-  (`src/docs/docsConfig.ts`);
+- the docs links, each with `?cluster=<domain>`, so the network's docs open on this cluster (`docsUrl`, when set,
+  takes the place of the network's site; `src/docs/docsConfig.ts`), and the coding-agent setup prompt's
+  `agent-setup.md` URL with the same `?cluster=<domain>`;
 - the compute gateway and `CERE_API_URL`, `https://api.<domain>`, unless `compute.gatewayUrl` is set for the
   console's own calls (`src/compute/computeConfig.ts`);
-- the inference API in every snippet, base URL and agent definition: `https://api.<domain>/inference`, the
-  Anthropic SDK's base URL, and `https://api.<domain>/inference/v1`, the OpenAI SDK's (`src/inference/gateway.ts`).
-  The example agents' model key is bound to `api.<domain>` (`cere secret set ddc-inference --from-login --host
-  api.<domain>`);
+- the inference API in every snippet, base URL and agent definition: `https://api.<domain>/inference/openai/v1`, the
+  OpenAI SDK's base URL, and `https://api.<domain>/inference/anthropic`, the Anthropic SDK's and the agents' model
+  (`src/inference/gateway.ts`). The example agents' model key is bound to `api.<domain>` (`cere secret set
+  ddc-inference --from-login --host api.<domain>`), and a run may POST under `/inference/`;
 - the S3 endpoint, `https://s3.<domain>` (`src/storage/s3Endpoint.ts`).
 
-The console's own calls use the configured URLs as they are: `inference.gatewayUrl` for `/api/v1/models`,
-`/api/v1/limits` and `/api/v1/metrics`, which only the inference gateway's own host serves (`api.<domain>` routes only
-`/inference` to it), and `storage.ddcS3GatewayUrl` for uploads, downloads and the S3 credential's `AWS_REGION` (the
-region the gateway gave the credential).
+The console's own calls use the configured URLs as they are: `inference.gatewayUrl` for `<gatewayUrl>/api/v1/models`,
+`/api/v1/limits` and `/api/v1/metrics`, so it is the inference gateway's own host or, with no other change,
+`https://api.<domain>/inference`; and `storage.ddcS3GatewayUrl` for uploads, downloads and the S3 credential's
+`AWS_REGION` (the region the gateway gave the credential).
 
 A deployed console reads these from `/config.js` (the `cef-developer-console` Helm chart) instead; `src/config.ts`
 and the slices under `src/storage`, `src/inference`, `src/billing` and `src/compute` say which key is which.

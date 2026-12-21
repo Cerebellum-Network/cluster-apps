@@ -1,18 +1,20 @@
 /**
  * The cluster's domain, and the addresses that follow from it.
  *
- * Every cluster has one domain, and each service developers call is a fixed subdomain of it, as the cluster's
- * developer docs (`https://docs.<domain>`) give them:
+ * Every cluster has one domain, and each service developers call is a fixed subdomain of it, as the developer docs
+ * give them:
  *
- *   api.<domain>         the API: sandboxes and agents under `/v1`, and the inference API under `/inference`
- *                        (OpenAI-compatible base URL `…/inference/v1`, Anthropic-compatible `…/inference`)
+ *   api.<domain>         the API: sandboxes and agents under `/v1`, and the inference API under `/inference`, where
+ *                        the inference gateway's own paths are: the OpenAI-compatible base URL `…/inference/openai/v1`,
+ *                        the Anthropic-compatible `…/inference/anthropic` and the native API `…/inference/api/v1`
  *   s3.<domain>          the S3 API of the cluster's storage, path-style
  *   developer.<domain>   this console
- *   docs.<domain>        the developer docs
  *
  *   devnet             compute.dev.ddcdragon.com
  *   Dragon 1 testnet   compute.test.ddcdragon.com
  *   Dragon 2 testnet   test.dragon-2.xyz
+ *
+ * The developer docs are one site for the whole network, not a service of each cluster (src/docs/docsConfig.ts).
  *
  * A deployment's `config.js` may still name a service by an older host (`agent-gateway.`, `inference-gateway.`,
  * `ddc-s3-gateway.`). Such a URL still tells the domain, and the console may call it for its own requests, but
@@ -22,11 +24,14 @@
  */
 
 /** The services a developer is shown, each at `https://<service>.<domain>`. */
-export const SERVICES = ['api', 's3', 'developer', 'docs'] as const;
+export const SERVICES = ['api', 's3', 'developer'] as const;
 export type Service = (typeof SERVICES)[number];
 
-/** Older hosts a configured URL may still name: they tell the domain, and are never shown. */
-const OLD_SERVICE_HOSTS = ['agent-gateway', 'inference-gateway', 'ddc-s3-gateway'] as const;
+/**
+ * Other first labels a URL may name: the older hosts a configured URL may still name, and `docs.`, which clusters
+ * once had. They tell the domain, and are never shown.
+ */
+const OLD_SERVICE_HOSTS = ['agent-gateway', 'inference-gateway', 'ddc-s3-gateway', 'docs'] as const;
 
 /** Every first label that names a service rather than a domain. A cluster domain never starts with one. */
 const isServiceLabel = (label: string): boolean =>
@@ -115,22 +120,41 @@ export function shownServiceUrl(domain: string, service: Service, configured = '
   return serviceUrl(domain || domainOfService(configured), service) || trim(configured);
 }
 
-/** The path under `api.<domain>` at which the API serves the inference API. */
+/** The path under `api.<domain>` at which the API serves the inference API: the gateway's own paths, under it. */
 export const INFERENCE_PATH = '/inference';
 
 /**
- * The inference API developers call: `https://api.<domain>/inference`, the base URL of the Anthropic SDK and the
- * one the OpenAI SDK's (`…/inference/v1`) is under. Without a domain, the configured gateway's own `/inference`,
- * which it serves too. '' when there is neither.
+ * The inference gateway's own APIs, each a path under the inference API (the API host strips `/inference` and
+ * forwards the rest to the gateway): the OpenAI-compatible base URL, the Anthropic-compatible one (the Anthropic SDK
+ * appends `/v1/messages`) and the gateway's native API (`/inference`, `/models`, `/limits`, `/metrics`).
+ */
+export const INFERENCE_APIS = { openai: '/openai/v1', anthropic: '/anthropic', native: '/api/v1' } as const;
+export type InferenceApi = keyof typeof INFERENCE_APIS;
+
+/**
+ * The inference API developers call: `https://api.<domain>/inference`, under which each of the gateway's APIs is
+ * (`inferenceUrl`). Without a domain, the configured gateway as it is, which serves the same paths at its root. ''
+ * when there is neither.
  */
 export function inferenceApiUrl(domain: string, configuredGateway = ''): string {
-  const base = shownServiceUrl(domain, 'api', configuredGateway);
-  return base ? `${base}${INFERENCE_PATH}` : '';
+  const d = domain || domainOfService(configuredGateway);
+  return d ? `${serviceUrl(d, 'api')}${INFERENCE_PATH}` : trim(configuredGateway);
 }
 
 /**
- * The cluster domain whose inference API `baseUrl` is: `https://api.<domain>/inference` (any path under it), or the
- * older `https://inference-gateway.<domain>/…` an agent definition may still name. '' for any other URL.
+ * `path` under one of the gateway's APIs on the inference API `inferenceApi` (`inferenceApiUrl`):
+ * `https://api.<domain>/inference/openai/v1`, `…/inference/anthropic`, `…/inference/api/v1/models`. '' without an
+ * inference API.
+ */
+export function inferenceUrl(inferenceApi: string, api: InferenceApi, path = ''): string {
+  const base = trim(inferenceApi);
+  return base ? `${base}${INFERENCE_APIS[api]}${path}` : '';
+}
+
+/**
+ * The cluster domain whose inference API `baseUrl` is on: `https://api.<domain>/inference` or any path under it
+ * (`…/inference/anthropic`), or the older `https://inference-gateway.<domain>/…` an agent definition may still name.
+ * '' for any other URL.
  */
 export function inferenceDomainOf(baseUrl: string): string {
   const u = urlOf(baseUrl);

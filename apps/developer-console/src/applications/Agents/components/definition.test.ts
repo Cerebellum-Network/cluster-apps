@@ -3,8 +3,8 @@ import { describe, expect, it } from 'vitest';
 import type { AgentDefinition } from '~/compute/agentDefinition';
 import { consoleForModel, missingSecrets, onConsoleGateway, secretPurpose } from './definition';
 
-/** The examples' model: devnet's inference API. */
-const EXAMPLE_MODEL_URL = 'https://api.compute.dev.ddcdragon.com/inference';
+/** The examples' model: devnet's inference API, at its Anthropic-compatible base URL. */
+const EXAMPLE_MODEL_URL = 'https://api.compute.dev.ddcdragon.com/inference/anthropic';
 /** The same model at the older address a definition may still name. */
 const OLD_EXAMPLE_MODEL_URL = 'https://inference-gateway.compute.dev.ddcdragon.com/anthropic';
 
@@ -14,7 +14,7 @@ const def = {
   harness: 'claude-code',
   image: 'cerebellumnetwork/ddc-agent-runner:0.1.0',
   model: {
-    base_url: 'https://api.compute.test.ddcdragon.com/inference',
+    base_url: 'https://api.compute.test.ddcdragon.com/inference/anthropic',
     model: 'glm-5.3',
     credential: 'ddc-inference',
   },
@@ -35,7 +35,7 @@ describe('secretPurpose', () => {
       kind: 'model',
       name: 'ddc-inference',
       model: 'glm-5.3',
-      baseUrl: 'https://api.compute.test.ddcdragon.com/inference',
+      baseUrl: 'https://api.compute.test.ddcdragon.com/inference/anthropic',
       host: 'api.compute.test.ddcdragon.com',
       sameConsole: false,
       console: 'https://developer.compute.test.ddcdragon.com',
@@ -116,14 +116,16 @@ describe('onConsoleGateway', () => {
   });
 
   it('compares hosts for an inference API that names no cluster (a gateway on localhost)', () => {
-    expect(onConsoleGateway('http://localhost:8083/inference', 'http://localhost:8083/inference')).toBe(true);
-    expect(onConsoleGateway('http://127.0.0.1:8083/inference', 'http://localhost:8083/inference')).toBe(false);
+    expect(onConsoleGateway('http://localhost:8083/anthropic', 'http://localhost:8083')).toBe(true);
+    expect(onConsoleGateway('http://127.0.0.1:8083/anthropic', 'http://localhost:8083')).toBe(false);
   });
 });
 
 describe('consoleForModel', () => {
   it('is the developer console of the model’s cluster, in either form of its address', () => {
-    expect(consoleForModel('https://api.test.dragon-2.xyz/inference')).toBe('https://developer.test.dragon-2.xyz');
+    expect(consoleForModel('https://api.test.dragon-2.xyz/inference/anthropic')).toBe(
+      'https://developer.test.dragon-2.xyz',
+    );
     expect(consoleForModel(OLD_EXAMPLE_MODEL_URL)).toBe('https://developer.compute.dev.ddcdragon.com');
   });
 

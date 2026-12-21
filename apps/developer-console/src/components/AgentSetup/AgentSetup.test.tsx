@@ -31,7 +31,7 @@ const button = (label: string) =>
 
 describe('AgentSetupRow', () => {
   it('shows the prompt in one row and copies it', async () => {
-    act(() => root.render(<AgentSetupRow docs={DOCS} />));
+    act(() => root.render(<AgentSetupRow docs={DOCS} domain="" />));
     expect(host.textContent).toContain(PROMPT);
     expect(host.textContent).toContain('Using Claude Code, Cursor or Codex?');
     const links = [...host.querySelectorAll('a')].map((a) => a.getAttribute('href'));
@@ -39,6 +39,16 @@ describe('AgentSetupRow', () => {
     await act(async () => button('Copy').click());
     expect(writeText).toHaveBeenCalledWith(PROMPT);
     expect(host.textContent).toContain('Copied');
+  });
+
+  it('opens the network’s docs on the console’s cluster, in the prompt and the link', async () => {
+    act(() => root.render(<AgentSetupRow docs={DOCS} domain="test.dragon-2.xyz" />));
+    const prompt = `${PROMPT}?cluster=test.dragon-2.xyz`;
+    expect(host.textContent).toContain(prompt);
+    const links = [...host.querySelectorAll('a')].map((a) => a.getAttribute('href'));
+    expect(links).toContain(`${DOCS}/get-started/coding-agent/?cluster=test.dragon-2.xyz`);
+    await act(async () => button('Copy').click());
+    expect(writeText).toHaveBeenCalledWith(prompt);
   });
 
   it('renders nothing on a network without docs', () => {

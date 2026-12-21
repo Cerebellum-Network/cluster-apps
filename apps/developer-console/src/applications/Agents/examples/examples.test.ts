@@ -3,7 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { cliModelKey, examplesSetup, pythonModelKey } from '../components/quickstart';
 import { EXAMPLES_DOWNLOAD, EXAMPLES_MODEL_URL, examplesOnCluster, onClusterModel, RELEASE_EXAMPLES } from '.';
 
-const D2 = 'https://api.test.dragon-2.xyz/inference';
+/** Dragon 2 testnet's Anthropic-compatible base URL, under its inference API. */
+const D2 = 'https://api.test.dragon-2.xyz/inference/anthropic';
 const research = RELEASE_EXAMPLES[0].def;
 
 describe('the example agents', () => {
@@ -14,8 +15,8 @@ describe('the example agents', () => {
     );
   });
 
-  it('call devnet’s inference API in these files, both on the same one', () => {
-    expect(EXAMPLES_MODEL_URL).toBe('https://api.compute.dev.ddcdragon.com/inference');
+  it('call devnet’s inference API in these files, at its Anthropic base URL, both on the same one', () => {
+    expect(EXAMPLES_MODEL_URL).toBe('https://api.compute.dev.ddcdragon.com/inference/anthropic');
     expect(RELEASE_EXAMPLES.map((e) => e.def.model.base_url)).toEqual([EXAMPLES_MODEL_URL, EXAMPLES_MODEL_URL]);
   });
 });
@@ -38,7 +39,7 @@ describe('onClusterModel', () => {
 describe('examplesOnCluster', () => {
   it('sets the downloaded files’ base_url to this cluster’s inference API, naming no other address', () => {
     expect(examplesOnCluster(D2)).toBe(
-      `perl -pi -e 's#"base_url": "[^"]*"#"base_url": "https://api.test.dragon-2.xyz/inference"#' research.json sre.json`,
+      `perl -pi -e 's#"base_url": "[^"]*"#"base_url": "https://api.test.dragon-2.xyz/inference/anthropic"#' research.json sre.json`,
     );
     expect(examplesSetup(D2).split('\n')).toEqual([
       "# The example definitions: assets of the CLI's release",

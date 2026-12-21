@@ -7,8 +7,8 @@ import { color, mono, text } from '~/theme/tokens';
 
 /**
  * Home's one-row setup (as Runpod's): who it is for, one short line of what
- * happens, the prompt and Copy. "How it works" has the steps. Nothing on a
- * network without docs.
+ * happens, the prompt and Copy. "How it works" has the steps. Both name the
+ * console's cluster (src/docs/docsConfig.ts). Nothing without docs.
  */
 export const AgentSetupRow = ({
   docs = docsConfig.url,
@@ -18,7 +18,7 @@ export const AgentSetupRow = ({
   domain?: string;
 }) => {
   const [copied, copy] = useCopy();
-  const prompt = agentSetupPrompt(docs);
+  const prompt = agentSetupPrompt(docs, domain);
   if (!prompt) return null;
   return (
     <Box

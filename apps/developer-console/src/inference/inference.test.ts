@@ -195,37 +195,39 @@ describe('snippets', () => {
     ]);
   });
 
-  it('OpenAI-compatible tabs use the inference API’s /v1 on the cluster’s API host', () => {
-    expect(openAiBaseUrl()).toBe('https://api.test.dragon-2.xyz/inference/v1');
+  it('OpenAI-compatible tabs use the gateway’s OpenAI API under the inference API on the cluster’s API host', () => {
+    expect(openAiBaseUrl()).toBe('https://api.test.dragon-2.xyz/inference/openai/v1');
     expect(code('curl')).toContain(`curl "${openAiBaseUrl()}/chat/completions"`);
     expect(code('python')).toContain(`base_url="${openAiBaseUrl()}"`);
     expect(code('javascript')).toContain(`baseURL: '${openAiBaseUrl()}'`);
     expect(providerFields()[0]).toEqual({ label: 'Base URL', value: openAiBaseUrl() });
   });
 
-  it('Anthropic SDK and Claude Code use the inference API itself (no /v1)', () => {
-    expect(anthropicBaseUrl()).toBe('https://api.test.dragon-2.xyz/inference');
+  it('Anthropic SDK and Claude Code use the gateway’s Anthropic API (no /v1: the SDK adds it)', () => {
+    expect(anthropicBaseUrl()).toBe('https://api.test.dragon-2.xyz/inference/anthropic');
     expect(code('anthropic')).toContain(`base_url="${anthropicBaseUrl()}"`);
     expect(claudeCodeEnv().ANTHROPIC_BASE_URL).toBe(anthropicBaseUrl());
-    expect(code('claude-code')).not.toContain('/inference/v1');
+    expect(code('claude-code')).not.toMatch(/\/v1\b/);
   });
 
   it('speech posts the audio file to the OpenAI transcription endpoint under the same base URL', () => {
     const s = code('speech', { apiKey: KEY, speechModel: 'parakeet' });
-    expect(transcriptionsUrl()).toBe('https://api.test.dragon-2.xyz/inference/v1/audio/transcriptions');
+    expect(transcriptionsUrl()).toBe('https://api.test.dragon-2.xyz/inference/openai/v1/audio/transcriptions');
     expect(s).toContain(`curl "${transcriptionsUrl()}"`);
     expect(s).toContain('Authorization: Bearer $DDC_API_KEY');
     expect(s).toContain('-F model="parakeet"');
     expect(s).toContain('-F file="@clip.wav"');
   });
 
-  it('names only the cluster’s API host, never the gateway’s own', () => {
+  it('names only the inference API on the cluster’s API host, never the gateway’s own host', () => {
     for (const t of SNIPPET_TABS) {
       const s = code(t.id, { apiKey: KEY, model: 'glm-5.3', speechModel: 'parakeet' });
-      expect(s.match(/https?:\/\/[^/"' ]+/g) ?? [], t.id).toEqual(
-        expect.arrayContaining(['https://api.test.dragon-2.xyz']),
-      );
-      expect(s, t.id).not.toMatch(/inference-gateway|\/openai\/|\/anthropic\b|\/api\/v1\//);
+      const urls = s.match(/https?:\/\/[^"' \n]+/g) ?? [];
+      expect(urls.length, t.id).toBeGreaterThan(0);
+      for (const url of urls) {
+        expect(url, t.id).toMatch(/^https:\/\/api\.test\.dragon-2\.xyz\/inference\/(openai\/v1|anthropic)(\/|$)/);
+      }
+      expect(s, t.id).not.toMatch(/inference-gateway|\/inference\/v1\b/);
     }
   });
 

@@ -14,7 +14,7 @@ const def = {
   harness: 'claude-code',
   image: 'cerebellumnetwork/ddc-agent-runner:0.1.0',
   model: {
-    base_url: 'https://api.compute.test.ddcdragon.com/inference',
+    base_url: 'https://api.compute.test.ddcdragon.com/inference/anthropic',
     model: 'glm-5.3',
     credential: 'ddc-inference',
   },
@@ -51,7 +51,7 @@ describe('MissingSecrets', () => {
   it('offers this console’s token when the model is on this console’s own inference API', () => {
     const devnet = {
       ...def,
-      model: { ...def.model, base_url: 'https://api.compute.dev.ddcdragon.com/inference' },
+      model: { ...def.model, base_url: 'https://api.compute.dev.ddcdragon.com/inference/anthropic' },
     } as AgentDefinition;
     const expiresAt = Date.UTC(2026, 10, 26, 1, 16);
     const compute = {

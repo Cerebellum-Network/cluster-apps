@@ -5,6 +5,7 @@ import {
   domainOfService,
   inferenceApiUrl,
   inferenceDomainOf,
+  inferenceUrl,
   normalizeDomain,
   profileSlug,
   serviceUrl,
@@ -19,6 +20,8 @@ describe('normalizeDomain', () => {
     expect(normalizeDomain('api.compute.dev.ddcdragon.com')).toBe('compute.dev.ddcdragon.com');
     expect(normalizeDomain('https://s3.test.dragon-2.xyz')).toBe('test.dragon-2.xyz');
     expect(normalizeDomain('compute.test.ddcdragon.com.')).toBe('compute.test.ddcdragon.com');
+    // Clusters once had their own docs.<domain>: a link to one still names the cluster.
+    expect(normalizeDomain('https://docs.test.dragon-2.xyz/')).toBe('test.dragon-2.xyz');
   });
 
   it('is empty for anything that is not a domain', () => {
@@ -80,10 +83,10 @@ describe('clusterDomainFrom', () => {
 
 describe('serviceUrl', () => {
   it('is the service’s subdomain, and nothing without a domain', () => {
-    expect(serviceUrl('test.dragon-2.xyz', 'docs')).toBe('https://docs.test.dragon-2.xyz');
+    expect(serviceUrl('test.dragon-2.xyz', 'developer')).toBe('https://developer.test.dragon-2.xyz');
     expect(serviceUrl('test.dragon-2.xyz', 'api')).toBe('https://api.test.dragon-2.xyz');
     expect(serviceUrl('compute.test.ddcdragon.com', 's3')).toBe('https://s3.compute.test.ddcdragon.com');
-    expect(serviceUrl('', 'docs')).toBe('');
+    expect(serviceUrl('', 'api')).toBe('');
   });
 });
 
@@ -119,9 +122,43 @@ describe('inferenceApiUrl', () => {
     );
   });
 
-  it('is a gateway’s own /inference when it names no cluster', () => {
-    expect(inferenceApiUrl('', 'http://localhost:8083/')).toBe('http://localhost:8083/inference');
+  it('is the configured inference API on the cluster’s API host as it is', () => {
+    expect(inferenceApiUrl('', 'https://api.test.dragon-2.xyz/inference/')).toBe(
+      'https://api.test.dragon-2.xyz/inference',
+    );
+  });
+
+  it('is a gateway that names no cluster as it is: it serves the same paths at its root', () => {
+    expect(inferenceApiUrl('', 'http://localhost:8083/')).toBe('http://localhost:8083');
     expect(inferenceApiUrl('', '')).toBe('');
+  });
+});
+
+describe('inferenceUrl', () => {
+  const API = 'https://api.test.dragon-2.xyz/inference';
+
+  it('puts each of the gateway’s APIs under the inference API', () => {
+    expect(inferenceUrl(API, 'openai')).toBe('https://api.test.dragon-2.xyz/inference/openai/v1');
+    expect(inferenceUrl(API, 'anthropic')).toBe('https://api.test.dragon-2.xyz/inference/anthropic');
+    expect(inferenceUrl(API, 'openai', '/audio/transcriptions')).toBe(
+      'https://api.test.dragon-2.xyz/inference/openai/v1/audio/transcriptions',
+    );
+    for (const endpoint of ['inference', 'models', 'limits', 'metrics']) {
+      expect(inferenceUrl(`${API}/`, 'native', `/${endpoint}`)).toBe(
+        `https://api.test.dragon-2.xyz/inference/api/v1/${endpoint}`,
+      );
+    }
+  });
+
+  it('never names the inference API’s /v1 itself', () => {
+    for (const api of ['openai', 'anthropic', 'native'] as const) {
+      expect(inferenceUrl(API, api)).not.toMatch(/\/inference\/v1\b/);
+    }
+  });
+
+  it('is under a gateway’s root when it names no cluster, and nothing without an inference API', () => {
+    expect(inferenceUrl('http://localhost:8083', 'anthropic')).toBe('http://localhost:8083/anthropic');
+    expect(inferenceUrl('', 'openai')).toBe('');
   });
 });
 
@@ -129,7 +166,10 @@ describe('inferenceDomainOf', () => {
   it('reads the cluster of a base URL on its inference API, in the current form', () => {
     expect(inferenceDomainOf('https://api.test.dragon-2.xyz/inference')).toBe('test.dragon-2.xyz');
     expect(inferenceDomainOf('https://api.test.dragon-2.xyz/inference/')).toBe('test.dragon-2.xyz');
-    expect(inferenceDomainOf('https://api.compute.dev.ddcdragon.com/inference/v1')).toBe('compute.dev.ddcdragon.com');
+    expect(inferenceDomainOf('https://api.test.dragon-2.xyz/inference/anthropic')).toBe('test.dragon-2.xyz');
+    expect(inferenceDomainOf('https://api.compute.dev.ddcdragon.com/inference/openai/v1')).toBe(
+      'compute.dev.ddcdragon.com',
+    );
   });
 
   it('and in the older form a definition may still name', () => {

@@ -217,7 +217,7 @@ describe('the Agents quickstart', () => {
   it('points the release’s examples at this cluster’s inference API, and offers no langgraph', async () => {
     await open('/agents');
     expect(host.textContent).toContain(
-      `perl -pi -e 's#"base_url": "[^"]*"#"base_url": "https://api.test.dragon-2.xyz/inference"#' research.json sre.json`,
+      `perl -pi -e 's#"base_url": "[^"]*"#"base_url": "https://api.test.dragon-2.xyz/inference/anthropic"#' research.json sre.json`,
     );
     expect(host.textContent).toContain('cere secret set ddc-inference --from-login --host api.test.dragon-2.xyz');
     expect(host.textContent).toContain('Runs research or sre from the release');
@@ -247,6 +247,6 @@ describe('the Agents quickstart', () => {
 
   it('shows no older host of the cluster’s services', async () => {
     await open('/agents');
-    expect(host.textContent).not.toMatch(/inference-gateway|ddc-s3-gateway|agent-gateway/);
+    expect(host.textContent).not.toMatch(/inference-gateway|ddc-s3-gateway|agent-gateway|\/inference\/v1\b/);
   });
 });

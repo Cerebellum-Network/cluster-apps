@@ -10,6 +10,7 @@
  * to that API's host, `api.<domain>`, with `--host` (`hosts=`), whichever host
  * the CLI binds `--from-login` to by default.
  */
+import { anthropicBaseUrl } from '~/inference/gateway';
 import { inferenceConfig } from '~/inference/inferenceConfig';
 import { MODEL_KEY_SECRET } from '../../Sandboxes/components/TokenSecretButton';
 import { AGENT_EXAMPLES, EXAMPLES_DOWNLOAD, examplesOnCluster } from '../examples';
@@ -25,9 +26,9 @@ const hostOf = (url: string): string => {
   }
 };
 
-/** Download the examples, and point their model at this cluster's inference API (`inferenceApiUrl`). */
-export function examplesSetup(inferenceApiUrl: string = inferenceConfig.apiUrl): string {
-  const onCluster = examplesOnCluster(inferenceApiUrl);
+/** Download the examples, and point their model at this cluster's inference API (its Anthropic base URL `modelBaseUrl`). */
+export function examplesSetup(modelBaseUrl: string = anthropicBaseUrl()): string {
+  const onCluster = examplesOnCluster(modelBaseUrl);
   return [
     "# The example definitions: assets of the CLI's release",
     EXAMPLES_DOWNLOAD,

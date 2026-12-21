@@ -21,20 +21,18 @@ describe('agentCommands', () => {
     const { cli, python } = agentCommands(GW, 'glm-5.3');
     expect(cli).toContain(`--image ${AGENT_IMAGE}`);
     expect(cli).toContain('--allow api.compute.dev.ddcdragon.com:POST:/inference/:ddc-inference');
-    expect(cli).toContain('--env ANTHROPIC_BASE_URL=https://api.compute.dev.ddcdragon.com/inference \\\n');
+    expect(cli).toContain('--env ANTHROPIC_BASE_URL=https://api.compute.dev.ddcdragon.com/inference/anthropic \\\n');
     expect(cli).toContain('--env DDC_MODEL=glm-5.3');
     expect(python).toContain('API = "api.compute.dev.ddcdragon.com"');
-    expect(python).toContain('"ANTHROPIC_BASE_URL": f"https://{API}/inference"');
+    expect(python).toContain('"ANTHROPIC_BASE_URL": f"https://{API}/inference/anthropic"');
     expect(python).toContain('cere.Allow(API, ["POST"], path_prefix="/inference/", credential="ddc-inference")');
-    expect(`${cli}\n${python}`).not.toMatch(/inference-gateway|\/anthropic/);
+    expect(`${cli}\n${python}`).not.toMatch(/inference-gateway|\/inference\/v1\b/);
   });
 
   it('stores the model key for the inference API’s host only', () => {
     expect(cliSecret(GW)).toBe('cere secret set ddc-inference --from-login --host api.compute.dev.ddcdragon.com');
     expect(cliSecret(`${GW}/`)).toBe(cliSecret(GW));
-    expect(cliSecret('http://localhost:8083/inference')).toBe(
-      'cere secret set ddc-inference --from-login --host localhost',
-    );
+    expect(cliSecret('http://localhost:8083')).toBe('cere secret set ddc-inference --from-login --host localhost');
   });
 
   it('runs the agent as the main command, so its events are the sandbox logs and it ends with the agent', () => {

@@ -27,8 +27,9 @@ export const agentPath = (bucket: string, name: string) =>
   `${AGENTS_PATH}/${encodeURIComponent(bucket)}/${encodeURIComponent(name)}`;
 
 /**
- * The Developer Console of the cluster whose inference API a model's base URL is, or null for any other URL. Every
- * cluster has one domain: its inference API is `https://api.<domain>/inference` and its console
+ * The Developer Console of the cluster whose inference API a model's base URL is on, or null for any other URL. Every
+ * cluster has one domain: its inference API is `https://api.<domain>/inference` (the Anthropic-compatible base URL
+ * `…/inference/anthropic`) and its console
  * `https://developer.<domain>` (src/cluster/clusterDomain.ts). A definition may still name the older
  * `https://inference-gateway.<domain>/…`, which is the same cluster's.
  */

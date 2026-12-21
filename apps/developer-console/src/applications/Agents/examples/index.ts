@@ -5,15 +5,16 @@
  * the assets over these files, then set `model.base_url` again. Each input is a
  * question the example's tools and allowed hosts can answer.
  *
- * Their model is on a cluster's inference API, `https://api.<domain>/inference`
- * (devnet's in these files; the release's assets still name an older address).
- * The console runs and shows them on its own cluster: the same definition with
- * the model on this cluster's inference API (`onClusterModel`), whose key is
- * the token the CLI signed in with. The release's `langgraph.json` is left out:
+ * Their model is on a cluster's inference API, at its Anthropic-compatible base
+ * URL `https://api.<domain>/inference/anthropic` (devnet's in these files; the
+ * release's assets still name an older address). The console runs and shows
+ * them on its own cluster: the same definition with the model on this
+ * cluster's inference API (`onClusterModel`), whose key is the token the CLI
+ * signed in with. The release's `langgraph.json` is left out:
  * LangGraph is a framework, not an agent to show.
  */
 import { validateAgentDefinition, type AgentDefinition } from '~/compute/agentDefinition';
-import { inferenceConfig } from '~/inference/inferenceConfig';
+import { anthropicBaseUrl } from '~/inference/gateway';
 import research from './research.json';
 import sre from './sre.json';
 
@@ -59,11 +60,11 @@ const trim = (v: string) => v.replace(/\/+$/, '');
 export const EXAMPLES_MODEL_URL = RELEASE_EXAMPLES[0].def.model.base_url;
 
 /**
- * `def` with its model on the inference API at `inferenceApiUrl` (`https://api.<domain>/inference`); `def` itself
- * without one, or when its model is not the examples' (a definition of your own).
+ * `def` with its model at the Anthropic-compatible base URL `modelBaseUrl` (`https://api.<domain>/inference/anthropic`);
+ * `def` itself without one, or when its model is not the examples' (a definition of your own).
  */
-export function onClusterModel(def: AgentDefinition, inferenceApiUrl: string): AgentDefinition {
-  const url = trim(inferenceApiUrl);
+export function onClusterModel(def: AgentDefinition, modelBaseUrl: string): AgentDefinition {
+  const url = trim(modelBaseUrl);
   if (!url || def.model.base_url !== EXAMPLES_MODEL_URL || url === def.model.base_url) return def;
   return { ...def, model: { ...def.model, base_url: url } };
 }
@@ -71,7 +72,7 @@ export function onClusterModel(def: AgentDefinition, inferenceApiUrl: string): A
 /** The examples on this console's cluster. */
 export const AGENT_EXAMPLES: AgentExample[] = RELEASE_EXAMPLES.map((e) => ({
   ...e,
-  def: onClusterModel(e.def, inferenceConfig.apiUrl),
+  def: onClusterModel(e.def, anthropicBaseUrl()),
 }));
 
 /** The shell line that downloads the examples from the release. */
@@ -80,12 +81,12 @@ export const EXAMPLES_DOWNLOAD = `gh release download ${EXAMPLES_RELEASE} -R Cer
 ).join(' ')}`;
 
 /**
- * The shell line that points the downloaded examples' model at the inference API `inferenceApiUrl`
- * (`https://api.<domain>/inference`): it sets each file's `base_url` (perl, the same on macOS and Linux). The release's
- * assets name an older address, so the line is there on every cluster; '' without an inference API.
+ * The shell line that points the downloaded examples' model at the Anthropic-compatible base URL `modelBaseUrl`
+ * (`https://api.<domain>/inference/anthropic`): it sets each file's `base_url` (perl, the same on macOS and Linux). The
+ * release's assets name an older address, so the line is there on every cluster; '' without an inference API.
  */
-export function examplesOnCluster(inferenceApiUrl: string = inferenceConfig.apiUrl): string {
-  const url = trim(inferenceApiUrl);
+export function examplesOnCluster(modelBaseUrl: string = anthropicBaseUrl()): string {
+  const url = trim(modelBaseUrl);
   if (!url) return '';
   return `perl -pi -e 's#"base_url": "[^"]*"#"base_url": "${url}"#' ${RELEASE_EXAMPLES.map((e) => e.file).join(' ')}`;
 }

@@ -8,7 +8,8 @@
  *   deployment that names no cluster shows none.
  * - `consoleBackendUrl` (the public `/api/v1/public/cluster` summary) and `docsUrl`, as configured in `/config.js`
  *   (`window.__RUNTIME_CONFIG__`, mounted by the Helm chart) or `VITE_*` env. Only a local `npm run dev` falls back
- *   to devnet's console backend; the docs follow the domain (src/docs/docsConfig.ts).
+ *   to devnet's console backend; the docs fall back to the network's one docs site, whose links name this cluster
+ *   (src/docs/docsConfig.ts).
  */
 import { clusterDomainFrom } from './clusterDomain';
 
@@ -50,7 +51,7 @@ export function clusterNameFrom(configured: unknown, fromEnv: string | undefined
 export const clusterConfig = {
   /** This cluster's console backend: GET /api/v1/public/cluster. */
   consoleBackendUrl: pick('consoleBackendUrl', env.VITE_CONSOLE_BACKEND_URL),
-  /** The docs site, as configured. Pages read it through src/docs/docsConfig.ts, which falls back to the domain's. */
+  /** The docs site, as configured. Pages read it through src/docs/docsConfig.ts, which falls back to the network's. */
   docsUrl: pick('docsUrl', env.VITE_DOCS_URL),
   /** The header's "Connected to …" chip and the sign-in page; '' shows no chip. */
   clusterName: clusterNameFrom(runtime.clusterName, env.VITE_DDC_CLUSTER_NAME),

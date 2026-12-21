@@ -175,8 +175,7 @@ export function snippetsFor(tab: SnippetTabId, input: SnippetInput = {}): Snippe
     case 'speech':
       // The OpenAI audio API, `/audio/transcriptions` under the OpenAI base URL:
       // a multipart form with the model and the audio file (10 MiB at most),
-      // answered with `{"text": …}`. The gateway's native `/api/v1/inference`
-      // is not on the API host.
+      // answered with `{"text": …}`.
       return run(
         [
           `curl "${transcriptionsUrl()}" \\`,

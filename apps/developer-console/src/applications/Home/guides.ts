@@ -5,9 +5,11 @@
  * The agent guide's commands are the docs' "Run an agent in a sandbox" with
  * the model key stored once in the bucket (`cere secret set ddc-inference
  * --from-login`, reference/cli.md), so the developer pastes no key. The model is
- * the cluster's inference API, `https://api.<domain>/inference`, and the key is
- * bound to its host with `--host`, whichever host the CLI would pick by default.
+ * on the cluster's inference API, `https://api.<domain>/inference`, at its
+ * Anthropic-compatible base URL `…/inference/anthropic`, and the key is bound
+ * to its host with `--host`, whichever host the CLI would pick by default.
  */
+import { inferenceUrl } from '~/cluster/clusterDomain';
 import { cliLogin } from '~/compute/cliLogin';
 import type { Sandbox } from '~/compute/types';
 
@@ -80,18 +82,19 @@ export const AGENT_OUTPUT = '/workspace/output.md';
 
 /**
  * The example agent's run, as the CLI and as Python, against this cluster's
- * inference API (`inferenceApiUrl`, `https://api.<domain>/inference`): the run
- * may POST under its path, with the model key added. The agent is the sandbox's
- * main command, so its events are the sandbox's logs (the console's Logs tab,
- * `cere sandbox logs`), kept 10 minutes after it ends, and the sandbox ends,
- * and stops billing, when the agent exits (or at --timeout). Its answer file is
- * retained, readable for 24 hours. An `exec` would print the events to the
+ * inference API (`inferenceApiUrl`, `https://api.<domain>/inference`): the
+ * model is its Anthropic-compatible base URL (`…/inference/anthropic`), and the
+ * run may POST under the inference API's path, with the model key added. The
+ * agent is the sandbox's main command, so its events are the sandbox's logs
+ * (the console's Logs tab, `cere sandbox logs`), kept 10 minutes after it ends,
+ * and the sandbox ends, and stops billing, when the agent exits (or at
+ * --timeout). Its answer file is retained, readable for 24 hours. An `exec` would print the events to the
  * terminal only and leave the sandbox idle on `sleep infinity` until its timeout.
  */
 export function agentCommands(inferenceApiUrl: string, model: string = AGENT_MODEL): { cli: string; python: string } {
   const host = hostOf(inferenceApiUrl);
-  const base = inferenceApiUrl.replace(/\/+$/, '');
-  const path = pathOf(base);
+  const path = pathOf(inferenceApiUrl);
+  const base = inferenceUrl(inferenceApiUrl, 'anthropic');
   const cli = [
     `ID=$(cere sandbox create --image ${AGENT_IMAGE} --timeout 600 -q \\`,
     `  --label agent=${AGENT_NAME} \\`,
@@ -117,7 +120,7 @@ export function agentCommands(inferenceApiUrl: string, model: string = AGENT_MOD
     `    image="${AGENT_IMAGE}",`,
     '    timeout=600,',
     `    labels={"agent": "${AGENT_NAME}"},`,
-    `    env={"ANTHROPIC_BASE_URL": f"https://{API}${path}",`,
+    `    env={"ANTHROPIC_BASE_URL": f"https://{API}${pathOf(base)}",`,
     '         "ANTHROPIC_API_KEY": "placeholder",',
     `         "DDC_MODEL": "${model}"},`,
     `    egress=[cere.Allow(API, ["POST"], path_prefix="${path}/", credential="${MODEL_SECRET}"),`,

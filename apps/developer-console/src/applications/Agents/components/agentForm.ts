@@ -220,7 +220,7 @@ export function definitionFromForm(form: AgentForm): {
     const u = new URL(baseUrl);
     if (u.protocol !== 'https:' && u.protocol !== 'http:') errors.baseUrl = 'An http(s) URL.';
   } catch {
-    errors.baseUrl = 'The model’s Anthropic-compatible base URL, e.g. https://api.<domain>/inference.';
+    errors.baseUrl = 'The model’s Anthropic-compatible base URL, e.g. https://api.<domain>/inference/anthropic.';
   }
   const model = form.model.trim();
   if (!model) errors.model = 'A model name is required.';
