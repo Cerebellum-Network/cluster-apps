@@ -162,14 +162,16 @@ export function transactionRow(t: Transaction, index = 0, nameOf: (id: string) =
     };
   }
   if (t.type === 'topup') {
-    const status = t.status && t.status !== 'succeeded' ? ` · ${t.status}` : '';
+    // Refunded or disputed: the money went back (or may), so it isn't shown as added.
+    const back = !!t.status && t.status !== 'succeeded';
+    const status = back ? ` · ${t.status === 'disputed' ? 'disputed with your bank' : t.status}` : '';
     return {
       key: t.payment_id ?? `topup:${t.at}:${index}`,
       when,
       label: 'Top-up',
-      tone: 'success',
-      amount: `+${usdExact(usd)}`,
-      credit: true,
+      tone: back ? 'neutral' : 'success',
+      amount: back ? usdExact(usd) : `+${usdExact(usd)}`,
+      credit: !back,
       details: `${t.card_last4 ? `Card •••• ${t.card_last4}` : 'Card top-up'}${status}`,
     };
   }
