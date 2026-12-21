@@ -32,6 +32,12 @@ export interface Account {
   plan: string;
   /** The plan fee's state: past_due while Stripe retries a failed fee. */
   plan_status?: 'active' | 'past_due' | 'canceled';
+  /**
+   * Only while past_due: Stripe's page for the overdue fee, the bank's
+   * confirmation included. Absent when the service couldn't read it just now
+   * (or is older).
+   */
+  plan_pay_url?: string;
   /** Set with next_plan when a move at the period's end is scheduled. */
   plan_ends_at?: string;
   next_plan?: string;
@@ -53,7 +59,13 @@ export interface Account {
    */
   balance?: { cere_planck: string; usd_cents: number; usd_micros?: number; direct_planck?: string };
   /** What one top-up (auto top-up included) may take; the service refuses others with invalid_amount. */
-  topup_limits?: { min_cents: number; max_cents: number };
+  topup_limits?: {
+    min_cents: number;
+    max_cents: number;
+    /** The most one top-up may take now: less than max_cents when the day's or a new card's limit leaves less; absent on an older service. */
+    today_cents?: number;
+  };
+  /** auto_topup_paused, auto_topup_off, auto_topup_limited, funding_held, funding_failed. */
   attention: string[];
 }
 
@@ -76,7 +88,8 @@ export type FundingStatus =
   | 'finalized'
   | 'held'
   | 'expired'
-  | 'failed';
+  | 'failed'
+  | 'canceled';
 
 /** One payment or credit: GET /v1/accounts/{account}/payments, POST …/topups. */
 export interface Payment {

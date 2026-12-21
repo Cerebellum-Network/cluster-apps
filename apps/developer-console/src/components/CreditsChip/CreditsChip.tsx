@@ -128,15 +128,21 @@ const CreditsChip = () => {
               </Typography>
               {/* Straight to Stripe's card page (setup mode), no dialog first. */}
               <LoadingButton
-                onClick={() => void addCard.start(profile.data?.card ?? null)}
+                onClick={() => void addCard.start(profile.data?.card ?? null, { noticeShown: true })}
                 loading={addCard.starting}
+                disabled={!!addCard.blocked}
                 size="small"
                 variant="contained"
                 sx={{ marginTop: '8px' }}
               >
                 Add a card
               </LoadingButton>
-              {addCard.error && (
+              {(addCard.blocked ?? addCard.notice) && (
+                <Typography sx={{ ...text.secondary, marginTop: '6px' }}>
+                  {addCard.blocked ?? addCard.notice}
+                </Typography>
+              )}
+              {addCard.error && addCard.error !== addCard.blocked && (
                 <Typography role="alert" sx={{ ...text.secondary, color: color.danger, marginTop: '6px' }}>
                   {addCard.error}
                 </Typography>

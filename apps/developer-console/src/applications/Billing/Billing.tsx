@@ -19,6 +19,7 @@ import {
 } from '~/billing/useBilling';
 import { money, num, usdExact, brandName, runway } from '~/billing/format';
 import { balanceUsd, normalizeAccount, newIdempotencyKey, toCents } from '~/billing/api';
+import { topUpKeys } from '~/billing/topUpKey';
 import { cereOf } from '~/billing/model';
 import { onItsWay, pendingCents } from '~/billing/accountBar';
 import {
@@ -46,6 +47,7 @@ import { BillingPayments } from './BillingPayments';
 import { BillingMonths } from './BillingMonths';
 import { BillingTransactions } from './BillingTransactions';
 import { planRows, planSummary } from '~/billing/welcome';
+import { accountNotices } from '~/billing/notices';
 import { ChangePlanDialog } from './ChangePlanDialog';
 
 /**
@@ -57,6 +59,7 @@ import { ChangePlanDialog } from './ChangePlanDialog';
  */
 const Billing = () => {
   const account = useAccount();
+  const pubkey = account.account ? normalizeAccount(account.account) : null;
   const statements = useStatements();
   // One read of the account: balance, card, auto top-up and top-up limits.
   const profile = useProfile();
@@ -155,22 +158,15 @@ const Billing = () => {
     return () => clearTimeout(t);
   }, [added]);
 
-  // Idempotency key for a top-up, held by the page (not the dialog) so closing
+  // Idempotency keys for top-ups, held by the page (not the dialog) so closing
   // and reopening Add funds cannot mint a new key for the same charge and
-  // double-charge. Tied to the body — editing the amount or switching to a new
-  // card starts a fresh key, since payment-service refuses another body under a
-  // key — and cleared by the dialog only on a definite outcome.
-  const idemRef = useRef<{ cents: number; newCard: boolean; key: string } | null>(null);
-  const idemKeyFor = (amt: number, newCard: boolean): string => {
-    const cents = toCents(amt);
-    if (!idemRef.current || idemRef.current.cents !== cents || idemRef.current.newCard !== newCard) {
-      idemRef.current = { cents, newCard, key: newIdempotencyKey() };
-    }
-    return idemRef.current.key;
-  };
-  const clearIdem = () => {
-    idemRef.current = null;
-  };
+  // double-charge. Tied to the body, and let go by the dialog only on a definite
+  // outcome of its own request; a saved-card charge left without an answer is
+  // taken up again from storage, after a reload or a payment with another card
+  // (topUpKey.ts).
+  const [idemKeys] = useState(() => topUpKeys(newIdempotencyKey));
+  const idemKeyFor = (amt: number, newCard: boolean) => idemKeys.keyFor(pubkey, toCents(amt), newCard);
+  const clearIdem = (key: string) => idemKeys.clear(pubkey, key);
 
   // Back from Stripe Checkout the page lands on `/billing?checkout=success` with
   // the Add funds dialog closed, so the page — not the dialog, which is
@@ -187,12 +183,13 @@ const Billing = () => {
   const [cardReturn, setCardReturn] = useState<{ before: string | null } | null>(null);
   const [pollDone, setPollDone] = useState(false);
   // Add card / Replace card go straight to Stripe's card page (setup mode,
-  // nothing charged); `cardFrom` names the button that spins meanwhile.
+  // nothing charged unless a plan fee is overdue); `cardFrom` names the button
+  // that spins meanwhile. Both buttons show addCard.notice beside them.
   const addCard = useAddCard();
   const [cardFrom, setCardFrom] = useState<'plan' | 'method' | null>(null);
   const startCard = (from: 'plan' | 'method') => {
     setCardFrom(from);
-    return addCard.start(profile.data?.card ?? null);
+    return addCard.start(profile.data?.card ?? null, { noticeShown: true });
   };
   // `/billing?card=1` (a deep link to Add a card) leaves for Stripe as soon as
   // the account has loaded: once, even when StrictMode runs the effect twice.
@@ -203,7 +200,10 @@ const Billing = () => {
   useEffect(() => {
     if (!wantsCard || !accountLoaded || cardLinkStarted.current) return;
     cardLinkStarted.current = true;
-    void startCard('method').then((ok) => {
+    // Not acknowledged: with an overdue fee (addCard.notice) the link stops here,
+    // at the buttons that say the new card pays it.
+    setCardFrom('method');
+    void addCard.start(profile.data?.card ?? null).then((ok) => {
       if (ok) return;
       cardLinkStarted.current = false;
       setSearchParams(
@@ -274,6 +274,25 @@ const Billing = () => {
     return () => window.removeEventListener('focus', onFocus);
   }, [watching]);
 
+  // An overdue plan fee being paid on Stripe's page, in another tab: the account
+  // is read until the plan is active again, as for a move the bank confirms.
+  const [feePay, setFeePay] = useState<'waiting' | 'slow' | 'paid' | null>(null);
+  useEffect(() => {
+    if (feePay !== 'waiting') return;
+    const t = setInterval(notifyProfileChanged, PLAN_POLL_MS);
+    const stop = setTimeout(() => setFeePay('slow'), PLAN_CONFIRM_GIVE_UP_MS);
+    window.addEventListener('focus', notifyProfileChanged);
+    return () => {
+      clearInterval(t);
+      clearTimeout(stop);
+      window.removeEventListener('focus', notifyProfileChanged);
+    };
+  }, [feePay]);
+  const planStatus = profile.data?.plan_status;
+  useEffect(() => {
+    if ((feePay === 'waiting' || feePay === 'slow') && planStatus === 'active') setFeePay('paid');
+  }, [feePay, planStatus]);
+
   // In a build a missing endpoint stays undefined (no silent devnet fallback).
   if (!isBillingConfigured()) {
     return (
@@ -291,7 +310,6 @@ const Billing = () => {
     );
   }
 
-  const pubkey = account.account ? normalizeAccount(account.account) : null;
   const bal = profile.data ? balanceUsd(profile.data) : null;
   // A registered account whose balance the service couldn't read from the chain: say so, never $0.
   const balanceError = profile.data && bal == null ? 'The balance is unavailable right now.' : null;
@@ -310,6 +328,9 @@ const Billing = () => {
   const mine = accountPlan(profile.data, plans.data);
   const summary = mine ? planSummary(mine) : null;
   const included = mine ? planRows(mine, plans.trials, !!card) : [];
+  const notices = accountNotices(profile.data ?? null);
+  // The service refuses top-ups, plan changes and new cards of a suspended account.
+  const suspended = profile.data?.status === 'suspended';
   // The new card shows only once the PSP webhook lands: "saving" until the profile has it.
   const cardStatus = cardReturn && cardReturnStatus(cardReturn.before, profile.data ? card : undefined, pollDone);
   const auto = card ? (profile.data?.auto_topup ?? null) : null;
@@ -374,6 +395,23 @@ const Billing = () => {
                 : `${planWait.name} fee paid. Your plan changes in a moment.`}
         </Alert>
       )}
+      {notices.map((notice) => (
+        <Alert key={notice} severity="warning">
+          {notice}
+        </Alert>
+      ))}
+      {feePay && (
+        <Alert
+          severity={feePay === 'paid' ? 'success' : feePay === 'slow' ? 'warning' : 'info'}
+          onClose={() => setFeePay(null)}
+        >
+          {feePay === 'paid'
+            ? `Your ${plan?.name ?? 'plan'} fee is paid.`
+            : feePay === 'slow'
+              ? 'The plan fee isn’t paid yet. Refresh this page once you have paid it on Stripe.'
+              : 'Pay the fee on Stripe’s page in the other tab. This page updates once it is paid.'}
+        </Alert>
+      )}
       {planNote && (
         <Alert severity="success" onClose={() => setPlanNote(null)}>
           {planNote}
@@ -412,7 +450,13 @@ const Billing = () => {
           )}
           <Typography sx={{ ...text.secondary, marginTop: '4px' }}>{runwayText ?? autoStatus}</Typography>
           <Stack direction="row" alignItems="center" spacing={1.5} sx={{ marginTop: 'auto', paddingTop: '16px' }}>
-            <Button variant="outlined" color="secondary" size="small" onClick={() => setAddOpen(true)}>
+            <Button
+              variant="outlined"
+              color="secondary"
+              size="small"
+              disabled={suspended}
+              onClick={() => setAddOpen(true)}
+            >
               Add funds
             </Button>
             {runwayText && <Typography sx={text.secondary}>{autoStatus}</Typography>}
@@ -477,18 +521,31 @@ const Billing = () => {
               variant="outlined"
               color="secondary"
               size="small"
-              disabled={!pubkey || !profile.data}
+              disabled={!pubkey || !profile.data || suspended}
               onClick={() => setPlanOpen(true)}
             >
               Change plan
             </Button>
-            {/* The fee failed: replacing the card is what the developer can do. */}
-            {plan?.replaceCard && (
+            {/* The fee failed: pay it on Stripe's page; without one, replacing the card is
+                what the developer can do (the new card pays the fee, as the notice says). */}
+            {plan?.payUrl && (
+              <Button
+                variant="contained"
+                size="small"
+                href={plan.payUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => setFeePay('waiting')}
+              >
+                Pay now
+              </Button>
+            )}
+            {plan?.replaceCard && !plan.payUrl && (
               <LoadingButton
                 variant="outlined"
                 color="warning"
                 size="small"
-                disabled={!pubkey || addCard.starting}
+                disabled={!pubkey || addCard.starting || !!addCard.blocked}
                 loading={addCard.starting && cardFrom === 'plan'}
                 onClick={() => void startCard('plan')}
               >
@@ -496,6 +553,9 @@ const Billing = () => {
               </LoadingButton>
             )}
           </Stack>
+          {plan?.replaceCard && !plan.payUrl && addCard.notice && (
+            <Typography sx={{ ...text.caption, marginTop: '6px' }}>{addCard.notice}</Typography>
+          )}
         </Section>
         <Section title="Payment method" fill>
           <Typography sx={text.value}>
@@ -516,14 +576,16 @@ const Billing = () => {
                 variant="outlined"
                 color="secondary"
                 size="small"
-                disabled={!pubkey || addCard.starting}
+                disabled={!pubkey || addCard.starting || !!addCard.blocked}
                 loading={addCard.starting && cardFrom === 'method'}
                 onClick={() => void startCard('method')}
               >
                 {card ? 'Replace card' : 'Add card'}
               </LoadingButton>
-              {!card && (
-                <Typography sx={{ ...text.caption, marginTop: '6px' }}>Nothing is charged until you use it.</Typography>
+              {(addCard.blocked ?? addCard.notice ?? (!card && 'Nothing is charged until you use it.')) && (
+                <Typography sx={{ ...text.caption, marginTop: '6px' }}>
+                  {addCard.blocked ?? addCard.notice ?? 'Nothing is charged until you use it.'}
+                </Typography>
               )}
             </Box>
           )}
@@ -532,7 +594,7 @@ const Billing = () => {
 
       {/* Add funds dialog (mockup board 11). Opened from the balance card; the
           account menu and the low-balance alert deep-link to it (?add=1). */}
-      <Dialog open={addOpen && !!pubkey} onClose={closeAdd} maxWidth="md" fullWidth>
+      <Dialog open={addOpen && !!pubkey && !suspended} onClose={closeAdd} maxWidth="md" fullWidth>
         <DialogTitle sx={{ paddingBottom: 1 }}>
           <Stack direction="row" alignItems="center" justifyContent="space-between">
             Add funds
@@ -559,7 +621,7 @@ const Billing = () => {
 
       {pubkey && (
         <ChangePlanDialog
-          open={planOpen && !!profile.data}
+          open={planOpen && !!profile.data && !suspended}
           account={pubkey}
           profile={profile.data ?? null}
           plans={plans.data}
