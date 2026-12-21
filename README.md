@@ -6,6 +6,7 @@ A collection Web Applications to manage a DDC Cluster
 
 - [Developer Console](apps/developer-console/README.md)
 - [Node Provider Console](apps/node-provider)
+- [Cluster Console](apps/cluster-console/README.md)
 - [Global Registry](apps/global-registry)
 
 ## Releases
@@ -20,7 +21,8 @@ A collection Web Applications to manage a DDC Cluster
 nvm exec npm i
 ```
 
-2. Copy ENV file:
+2. Copy ENV file (`.env.dev` is Dragon 1 devnet, `.env.stage` testnet, `.env.prod` mainnet; the Developer
+   Console's Sandboxes and Agents run on devnet, see [its README](apps/developer-console/README.md)):
 
 ```bash
 cp .env.dev .env

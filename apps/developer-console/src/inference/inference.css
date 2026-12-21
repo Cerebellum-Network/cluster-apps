@@ -1,0 +1,6 @@
+/*
+ * Inference pages share the console tokens in theme/tokens.ts; this scope class
+ * stays for page-level layout hooks only.
+ */
+.inference-root {
+}

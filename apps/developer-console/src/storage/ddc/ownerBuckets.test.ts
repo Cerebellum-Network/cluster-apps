@@ -11,7 +11,13 @@ const OWNER = '0xabcdef0123456789';
 type Page = {
   contractVersion?: number;
   owner?: string;
-  buckets?: Array<{ contractVersion?: number; bucketId: number; owner?: string; hasBalance?: boolean; isRemoved?: boolean }>;
+  buckets?: Array<{
+    contractVersion?: number;
+    bucketId: number;
+    owner?: string;
+    hasBalance?: boolean;
+    isRemoved?: boolean;
+  }>;
   nextAfter?: number;
 };
 
@@ -64,16 +70,16 @@ describe('listOwnerBuckets', () => {
 
   it('de-duplicates by id and stops on a non-advancing cursor', async () => {
     // nextAfter never advances past `after`; the loop must break, not spin.
-    const { fetchImpl, urls } = pagedFetch([
-      { buckets: [{ bucketId: 5 }], nextAfter: 0 },
-    ]);
+    const { fetchImpl, urls } = pagedFetch([{ buckets: [{ bucketId: 5 }], nextAfter: 0 }]);
     const out = await listOwnerBuckets(OWNER, { fetchImpl });
     expect(out.map((b) => b.id)).toEqual(['5']);
     expect(urls).toHaveLength(1);
   });
 
   it('accepts an echoed owner that differs only by 0x prefix / case', async () => {
-    const { fetchImpl } = pagedFetch([{ owner: 'ABCDEF0123456789', buckets: [{ bucketId: 1, owner: 'abcdef0123456789' }], nextAfter: 0 }]);
+    const { fetchImpl } = pagedFetch([
+      { owner: 'ABCDEF0123456789', buckets: [{ bucketId: 1, owner: 'abcdef0123456789' }], nextAfter: 0 },
+    ]);
     const out = await listOwnerBuckets(OWNER, { fetchImpl });
     expect(out.map((b) => b.id)).toEqual(['1']);
   });

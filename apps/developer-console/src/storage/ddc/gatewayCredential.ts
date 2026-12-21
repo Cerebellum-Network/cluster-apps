@@ -1,22 +1,23 @@
 /**
  * Mint a DDC S3 Gateway credential for the connected wallet.
  *
- * Ported from ROC (accountStore.createBucketStorageCredentialRegistration +
- * createGatewayDelegationToken). The flow:
- *   1. Read the gateway's public key (`GET /auth/info`).
- *   2. Mint a wallet-wide, full-access DDC `AuthToken` whose subject is the
- *      gateway (so the gateway may act for the wallet), signed by the wallet.
- *   3. Sign the registration body ('data' intent -> bare 64-byte signature, hex,
- *      no 0x, which the gateway's X-Signature verifier expects).
- *   4. `POST /auth/credentials` -> short-lived S3 access key / secret.
- *
- * NOT runtime-verified yet (needs the live gateway on an https origin the wallet
- * allows -- see STORAGE-SLICE.md).
+ * Proxy-backed (set-and-forget, ddc-s3-gateway#44): the wallet has added the
+ * gateway as its on-chain proxy (`AccountStore.authorizeGateway`), so the gateway
+ * mints DDC tokens off that grant and the console signs no delegation token.
+ *   1. Sign the registration body ('data' intent -> bare 64-byte signature, hex,
+ *      no 0x, which the gateway's X-Signature verifier expects). The body carries
+ *      an empty delegation_token, this browser's device_id and the TTL.
+ *   2. `POST /auth/credentials` -> S3 access key / secret.
  */
 import { encodeAddress } from '@cere-ddc-sdk/blockchain';
 import type { CefSigner } from '@cef-ai/wallet';
 import { bytesToHex, hexToBytes, hexWithPrefix } from './hex';
-import { buildRegistrationBody, type GatewayAuthStatus, type GatewayClient, type GatewayCredentials } from './gatewayClient';
+import {
+  buildRegistrationBody,
+  type GatewayAuthStatus,
+  type GatewayClient,
+  type GatewayCredentials,
+} from './gatewayClient';
 import { createDdcSigner } from './signer';
 
 const CREDENTIAL_LABEL = 'developer-console';
@@ -44,11 +45,13 @@ export function getOrCreateDeviceId(): string {
 }
 
 /**
- * TTL of the proxy-backed S3 credential. There is no 24h delegation token to
- * bound it any more — the gateway mints DDC tokens off the wallet's on-chain proxy
- * grant — so this is just the cadence at which the S3 credential is silently
- * re-minted (a 'data' signature, no wallet popup; `bucketStorage` refreshes near
- * expiry). 30 days.
+ * TTL of the proxy-backed S3 credential: 30 days, the product's sign-in cadence.
+ * No client-minted delegation token bounds it any more (the gateway mints DDC
+ * tokens off the wallet's on-chain proxy grant), so this is just how often the
+ * credential is re-registered. Re-registering signs, and a wallet resumed after
+ * a reload can only sign behind its passkey prompt, so `bucketStorage` does it
+ * silently only for a warm wallet and otherwise from a click (Continue). The
+ * credential persists in localStorage and is revoked from Content Storage.
  */
 const CREDENTIAL_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -63,9 +66,14 @@ export function gatewayPubKeyToSs58(pubKeyOrAddress: string): string {
   return encodeAddress(hexToBytes(hex));
 }
 
+/**
+ * `label` names the credential at the gateway: the console's own is
+ * `developer-console`; one handed to the `cere` CLI is `cere-cli`.
+ */
 export async function registerGatewayCredential(
   getSigner: () => CefSigner,
   gateway: GatewayClient,
+  label: string = CREDENTIAL_LABEL,
 ): Promise<GatewayCredentials> {
   // `.describing(...)` labels what the signature authorizes. The 'data' signing
   // intent used below does not raise the wallet's consent screen (only 'extrinsic'
@@ -75,15 +83,20 @@ export async function registerGatewayCredential(
   // Proxy-backed registration: the wallet has added the gateway as its on-chain
   // proxy (addProxy, done in AccountStore.authorizeGateway before the first
   // bucket), so the gateway mints DDC tokens off that grant — no client-minted
-  // 24h delegation token. We register with an EMPTY delegation_token and a
+  // delegation token. We register with an EMPTY delegation_token and a
   // credential TTL; the storage node authorizes the gateway's prev-less token via
-  // the owner's honored proxy delegates. The S3 credential is re-minted silently
-  // (a 'data' signature, no popup) before it lapses, with no new on-chain grant.
-  const deviceId = getOrCreateDeviceId();
+  // the owner's honored proxy delegates. The S3 credential is re-minted before it
+  // lapses, with no new on-chain grant.
+  //
+  // device_id makes the console's own credential idempotent per device. The
+  // gateway keys that on (wallet, device_id) alone, not the label, so a credential
+  // handed to another client (`cere-cli`) goes without it: it must be a row of
+  // its own, never the console's (AccountStore.createS3Credential).
+  const deviceId = label === CREDENTIAL_LABEL ? getOrCreateDeviceId() : undefined;
   const expiresInSeconds = Math.floor(CREDENTIAL_TTL_MS / 1000);
-  // device_id (idempotent per device) and expires_in_seconds must be inside the
-  // SIGNED body, so signer and sender both build it through buildRegistrationBody.
-  const body = buildRegistrationBody('', CREDENTIAL_LABEL, deviceId, expiresInSeconds);
+  // device_id and expires_in_seconds must be inside the SIGNED body, so signer
+  // and sender both build it through buildRegistrationBody.
+  const body = buildRegistrationBody('', label, deviceId, expiresInSeconds);
   const signature = bytesToHex(await signer.sign(new TextEncoder().encode(body), 'data'));
 
   return gateway.registerCredentials({
@@ -91,7 +104,7 @@ export async function registerGatewayCredential(
     signature,
     signatureType: signer.type,
     delegationToken: '',
-    label: CREDENTIAL_LABEL,
+    label,
     deviceId,
     expiresInSeconds,
   });
@@ -117,9 +130,41 @@ export async function fetchGatewayProxyRegistered(
   });
 }
 
+const delay = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+/**
+ * Seed the wallet's free CERE for the one-time addProxy, via the gateway's
+ * onboarding faucet (TESTNET STOPGAP). A fiat wallet funded by card has its
+ * deposit in the customer-deposit contract but 0 free CERE, so it can't pay the
+ * addProxy reserve + fee. When `/auth/onboarding/status` reports `fund_wallet`,
+ * POST `/auth/onboarding/bootstrap` (same empty-body signature as /auth/status)
+ * sends ~10 CERE free, then we wait for it to land on-chain before addProxy.
+ *
+ * Both the status read and the bootstrap use a 'data'-intent signature (a plain
+ * message, no consent popup). On mainnet the gas rides in with the card top-up
+ * through the bridge, and this call goes away.
+ */
+export async function ensureWalletFundedForProxy(getSigner: () => CefSigner, gateway: GatewayClient): Promise<void> {
+  const signer = createDdcSigner(getSigner);
+  const signature = bytesToHex(await signer.sign(new Uint8Array(0), 'data'));
+  const auth = { publicKey: hexWithPrefix(signer.publicKey), signature, signatureType: signer.type };
+
+  const status = await gateway.getOnboardingStatus(auth);
+  if (status.nextUserAction !== 'fund_wallet') return; // already funded, or faucet not needed
+
+  await gateway.onboardingBootstrap(auth);
+  // Wait for the native transfer to reflect on-chain before addProxy reads the
+  // balance. Poll the faucet status (same signature) rather than a blind sleep.
+  for (let i = 0; i < 8; i++) {
+    await delay(2000);
+    const next = await gateway.getOnboardingStatus(auth);
+    if (next.nextUserAction !== 'fund_wallet') return;
+  }
+}
+
 /**
  * Revoke a specific gateway credential (DELETE /auth/credentials), so it stops
- * working at once rather than lapsing in up to 24h. Signed by the wallet ('data'
+ * working at once rather than lapsing in up to 30 days. Signed by the wallet ('data'
  * intent: a plain message signature, no consent screen); the signature covers the
  * exact `{"access_key_id":...}` body bytes, which the gateway binds to the wallet.
  */

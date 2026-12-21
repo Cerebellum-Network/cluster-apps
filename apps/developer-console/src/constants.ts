@@ -2,6 +2,7 @@ import { ClusterId } from '@cere-ddc-sdk/blockchain';
 
 import npmPackage from '../package.json';
 
+import { clusterConfig } from './cluster/clusterConfig';
 import { storageConfig } from './storage/storageConfig';
 
 /**
@@ -24,7 +25,8 @@ export const APP_VERSION = npmPackage.version;
  * reject a plain `string`.
  */
 export const DDC_CLUSTER_ID = storageConfig.clusterId as ClusterId;
-export const DDC_CLUSTER_NAME = import.meta.env.VITE_DDC_CLUSTER_NAME || 'Dragon 1';
+/** The deployment's `clusterName` ("Dragon 2 (TESTNET)"); '' when it names none (src/cluster/clusterConfig.ts). */
+export const DDC_CLUSTER_NAME = clusterConfig.clusterName;
 
 /**
  * Cere blockchain configuration

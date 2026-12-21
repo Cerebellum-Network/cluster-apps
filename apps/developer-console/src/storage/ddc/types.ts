@@ -28,8 +28,13 @@ export interface ChainClient {
   getDeposit(address: string): Promise<bigint>;
   /** Free (spendable) CERE balance of `address`, smallest unit; 0 if it can't be read. */
   getBalance(address: string): Promise<bigint>;
-  /** Lock `value` (smallest unit) as a new/topped-up deposit in the configured cluster. */
-  deposit(value: bigint, signer: Signer): Promise<void>;
+  /**
+   * Lock `value` (smallest unit) as a new/topped-up deposit in the configured
+   * cluster. `caller` is the depositor's address -- the account the deposit is
+   * credited to and the one whose balance funds it (needed to size the contract
+   * call); it is the same wallet that `signer` signs with.
+   */
+  deposit(value: bigint, signer: Signer, caller: string): Promise<void>;
   /** Create a bucket in the configured cluster; resolves to the new bucket id. */
   createBucket(signer: Signer, options?: { isPublic?: boolean }): Promise<bigint>;
   /** Hydrate one bucket, or undefined if it does not exist. */
@@ -69,8 +74,11 @@ export interface BucketStorage {
   /** Create the bucket at the gateway (mints on-chain + the gateway row). Idempotent. */
   createBucket(bucketName: string): Promise<void>;
   uploadObject(input: UploadInput): Promise<void>;
-  /** Download object bytes (private objects require the wallet's gateway credential). */
-  readObject(bucketName: string, key: string): Promise<Blob>;
+  /**
+   * Download object bytes (private objects require the wallet's gateway credential).
+   * `interactive`: from a click, so a lapsed credential is registered (the wallet may prompt) instead of failing.
+   */
+  readObject(bucketName: string, key: string, interactive?: boolean): Promise<Blob>;
   setBucketAcl(bucketName: string, acl: Acl): Promise<void>;
   /** Read a bucket's ACL (public/private) from the gateway. */
   getBucketAcl(bucketName: string): Promise<Acl>;
@@ -79,6 +87,13 @@ export interface BucketStorage {
   /** Every object in the bucket (optionally under `prefix`), paginated, with real sizes. */
   listObjects(bucketName: string, prefix?: string): Promise<StorageObject[]>;
   deleteObject(bucketName: string, key: string): Promise<void>;
+  /**
+   * Get a gateway credential now, from a click: registers one (the wallet may ask
+   * for the passkey) unless a fresh one is held. Reads then work without signing.
+   */
+  connect(): Promise<void>;
+  /** Whether a fresh gateway credential is held (reads need no signature). */
+  hasFreshCredential(): boolean;
   /** Public URL for a `public-read` object (anonymous GET off the gateway origin). */
   publicUrl(bucketName: string, key: string): string;
   /**
@@ -87,6 +102,12 @@ export interface BucketStorage {
    * a revoke — so the caller must not blank the bucket list (#189 review).
    */
   isGatewayAuthorized(): Promise<GatewayAuthStatus>;
+  /**
+   * Seed the wallet's free CERE for the one-time addProxy via the gateway's
+   * onboarding faucet, when it reports `fund_wallet` (testnet stopgap). No-op if
+   * already funded.
+   */
+  ensureWalletFunded(): Promise<void>;
   /** Revoke the wallet's gateway credentials (DELETE /auth/credentials). */
   revokeCredentials(): Promise<void>;
   /** Drop the cached gateway credential (in-memory + persisted), e.g. on account switch. */

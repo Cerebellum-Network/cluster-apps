@@ -5,6 +5,7 @@ import {
   Button,
   ButtonGroup,
   IconButton,
+  Stack,
   styled,
   Typography,
   AddCircleOutlinedIcon,
@@ -13,6 +14,7 @@ import {
   useIsDesktop,
   CircularProgress,
 } from '@cluster-apps/ui';
+import { ContentCopy } from '@mui/icons-material';
 import { DownloadIcon, FilledFolderIcon, FolderIcon, ShareIcon, useMessages } from '@cluster-apps/ui';
 import TreeView, { flattenTree, INode } from 'react-accessible-treeview';
 import { RowData } from './types.ts';
@@ -20,6 +22,8 @@ import { bytesToSize } from './helpers.ts';
 import { EMPTY_FILE_NAME } from '~/constants.ts';
 import { UploadStatus } from './UploadStatus.tsx';
 import { UploadButton } from './UploadButton.tsx';
+import { alpha } from '@mui/material';
+import { color } from '~/theme/tokens';
 import { useAccount } from '~/hooks';
 
 interface StyledRowProps extends BoxProps {
@@ -31,13 +35,13 @@ const StyledRow = styled(Box, {
 })<StyledRowProps>(({ theme, open, locked }) => ({
   display: 'flex',
   alignItems: 'center',
-  padding: '16px 12px',
+  padding: '16px 22px',
   '&:hover': {
     cursor: !locked ? 'pointer' : 'not-allowed',
-    backgroundColor: '#7A9FFF0A',
+    backgroundColor: color.inset,
   },
   '&:nth-of-type(odd)': {
-    backgroundColor: open ? theme.palette.common.white : '#7A9FFF0A',
+    backgroundColor: open ? theme.palette.common.white : color.inset,
   },
   backgroundColor: open ? theme.palette.common.white : 'transparent',
   border: open ? `1px solid ${theme.palette.divider}` : 'none',
@@ -52,7 +56,7 @@ const ExpandedRow = styled(Box)<StyledRowProps>(({ theme, open }) => ({
   border: `1px solid ${theme.palette.divider}`,
   borderTop: 'none',
   borderRadius: theme.spacing(0, 0, 0.5, 0.5),
-  boxShadow: '0px 8px 12px 0px #1A0A7C1A',
+  boxShadow: `0px 8px 12px 0px ${alpha(color.text, 0.08)}`,
   maxHeight: '352px',
   overflowY: 'auto',
   width: '100%',
@@ -110,7 +114,7 @@ export const Row = ({
       setDownloadingNodeId(element.id);
       // Reads through the gateway with the wallet's credential, so it works for
       // both public and private objects.
-      const blob = await account.storage.readObject(bucketId, keyOf(element));
+      const blob = await account.storage.readObject(bucketId, keyOf(element), true);
       const url = window.URL.createObjectURL(blob);
 
       const link = document.createElement('a');
@@ -169,10 +173,33 @@ export const Row = ({
   return (
     <>
       <StyledRow locked={lockUi} open={isOpen} onClick={onRowClick}>
-        <Typography variant="subtitle1" flex={1} sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>
-          {row.bucketId}
-        </Typography>
-        <Box display="flex" alignItems="center" flex={1.5} justifyContent="end">
+        <Stack direction="row" alignItems="center" spacing={0.5} flex={4} minWidth={0}>
+          <Typography
+            variant="subtitle1"
+            noWrap
+            sx={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}
+            title={row.bucketId}
+          >
+            {row.bucketId}
+          </Typography>
+          <IconButton
+            size="small"
+            sx={{ flexShrink: 0 }}
+            onClick={(event) => {
+              event.stopPropagation();
+              navigator.clipboard.writeText(row.bucketId);
+              showMessage({
+                appearance: 'success',
+                message: 'Bucket name copied.',
+                placement: { vertical: 'top', horizontal: 'right' },
+                autoDismiss: true,
+              });
+            }}
+          >
+            <ContentCopy sx={{ fontSize: 16 }} />
+          </IconButton>
+        </Stack>
+        <Box display="flex" alignItems="center" flex={1.4} justifyContent="end">
           {isOpen && (
             <>
               {/*    <IconButton*/}
@@ -277,15 +304,21 @@ export const Row = ({
                         alignItems: 'center',
                         padding: '6px 6px',
                         borderRadius: '6px',
-                        backgroundColor: '#f5f5f5',
+                        backgroundColor: color.neutralFill,
                         whiteSpace: 'nowrap',
                         '&:hover': {
-                          backgroundColor: '#e0e0e0',
+                          backgroundColor: color.border,
                           cursor: 'pointer',
                         },
                       }}
                     >
-                      <svg xmlns="http://www.w3.org/2000/svg" height={18} viewBox="0 0 24 24" width={18} fill={'#555'}>
+                      <svg
+                        xmlns="http://www.w3.org/2000/svg"
+                        height={18}
+                        viewBox="0 0 24 24"
+                        width={18}
+                        fill={color.textSecondary}
+                      >
                         <path d="M0 0h24v24H0z" fill="none" />
                         <path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 18H8V7h11v16z" />
                       </svg>

@@ -2,5 +2,13 @@
 // populated config.js over this file; locally, src/config.ts + the storage slice
 // (src/storage/storageConfig.ts) fall back to VITE_* env vars. Keys:
 //   walletOrigin, network, walletTransport,
-//   storage { blockchainIndexUrl, ddcS3GatewayUrl, ddcCdnUrl, clusterId, statsEndpoint }.
+//   storage { blockchainIndexUrl, ddcS3GatewayUrl, ddcCdnUrl, clusterId, statsEndpoint },
+//   inference { gatewayUrl, modelsCdnUrl },
+//   compute { gatewayUrl }  (the compute gateway: sandboxes and agents, src/compute/computeConfig.ts).
+//   turnstileSiteKey  (optional Cloudflare Turnstile on registration, src/billing/turnstile.ts; empty = off).
+//   clusterName  (the header's "Connected to <name>" chip and the sign-in page, src/cluster/clusterConfig.ts;
+//     e.g. "Dragon 2 (TESTNET)"; empty or absent = no chip).
+//   consoleBackendUrl, docsUrl  (the public page's cluster stats and docs links, src/cluster/clusterConfig.ts;
+//     docsUrl is also Home's docs and coding-agent setup prompt, src/docs/docsConfig.ts).
+//   billing { paymentUrl, termsVersion }  (payment-service, src/billing/billingConfig.ts).
 window.__RUNTIME_CONFIG__ = window.__RUNTIME_CONFIG__ || {};

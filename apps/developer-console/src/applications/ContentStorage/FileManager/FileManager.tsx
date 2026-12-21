@@ -1,20 +1,12 @@
 import { useEffect } from 'react';
-import {
-  AddCircleOutlinedIcon,
-  Box,
-  Button,
-  CircularProgress,
-  LoadingAnimation,
-  styled,
-  Typography,
-  BoxProps,
-} from '@cluster-apps/ui';
+import { Box, Button, CircularProgress, LoadingAnimation, styled, Typography, BoxProps } from '@cluster-apps/ui';
 import { AnalyticsId } from '@cluster-apps/analytics';
 
 import { Row } from './Row.tsx';
 import { RealData } from './types.ts';
 import { transformData } from './helpers.ts';
 import { useApplicationTour, elementsRendered } from '~/components/ApplicationTour';
+import { text } from '~/theme/tokens';
 
 /**
  * This component resets default CSS styles.
@@ -106,27 +98,17 @@ export const FileManager = ({
     callback();
   };
 
-  const onCreateNextBucket = () => {
-    hideTour();
-    onCreateBucket();
-  };
-
   return (
     <CssReset>
-      <StyledBox
-        locked={lockUi && userHasBuckets}
-        display="flex"
-        alignItems="center"
-        padding={(theme) => theme.spacing(1, 1.5)}
-      >
-        <Typography variant="body1" color="secondary" flex={1}>
-          Bucket ID
+      <StyledBox locked={lockUi && userHasBuckets} display="flex" alignItems="center" padding="8px 22px">
+        <Typography flex={4} sx={text.label}>
+          Bucket
         </Typography>
-        <Typography variant="body1" color="secondary" flex={1.5} textAlign="right">
-          Used Storage
+        <Typography flex={1.4} textAlign="right" sx={text.label}>
+          Stored
         </Typography>
-        <Typography variant="body1" color="secondary" flex={1} textAlign="center">
-          ACL
+        <Typography flex={1} textAlign="center" sx={text.label}>
+          Access
         </Typography>
         <Box flex={1}></Box>
       </StyledBox>
@@ -162,7 +144,14 @@ export const FileManager = ({
             />
           ))
         )}
-        <Box marginTop="20px" display="flex" alignItems="center" justifyContent="center" flexDirection="column">
+        <Box
+          marginTop="20px"
+          paddingBottom="24px"
+          display="flex"
+          alignItems="center"
+          justifyContent="center"
+          flexDirection="column"
+        >
           {isBucketCreating && (
             <Box
               display="flex"
@@ -175,28 +164,21 @@ export const FileManager = ({
               </Box>
             </Box>
           )}
-          {userHasBuckets && !firstBucketLocked ? (
+          {/* Adding more buckets is the "New bucket" primary in the card header
+              (ContentStorage). Only the first-bucket onboarding CTA stays here. */}
+          {(!userHasBuckets || firstBucketLocked) && (
             <Button
-              startIcon={<AddCircleOutlinedIcon />}
-              className={AnalyticsId.createBucketBtn}
-              onClick={onCreateNextBucket}
-              disabled={isBucketCreating}
-              data-tour="bucket"
-            >
-              {isBucketCreating ? 'Creating Bucket' : 'Create New Bucket'}
-            </Button>
-          ) : (
-            <Button
+              variant="contained"
               onClick={onFirstBucketClick}
               disabled={isBucketCreating || !isAccountReady}
               className={AnalyticsId.createFirstBucketBtn}
               data-tour="bucket"
             >
-              {isBucketCreating ? 'Creating Your First Bucket...' : 'Create Your First Bucket'}
+              {isBucketCreating ? 'Creating your first bucket…' : 'Create your first bucket'}
             </Button>
           )}
-          <Typography marginTop={(theme) => theme.spacing(2.5)} variant="caption" fontSize="small">
-            Buckets allow you to create discrete and decoupled storage bins for each of your applications
+          <Typography sx={{ ...text.secondary, marginTop: '12px' }}>
+            A bucket keeps one app’s files apart from the rest. Create one per app.
           </Typography>
         </Box>
       </Box>

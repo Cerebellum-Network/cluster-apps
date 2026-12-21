@@ -3,14 +3,19 @@ import Reporting from '@cluster-apps/reporting';
 
 import { CERE_DECIMALS } from '~/constants';
 import { createChainClient } from '~/storage/ddc/chainClient';
-import { createBucketStorage } from '~/storage/ddc/bucketStorage';
+import { createBucketStorage, isSigningNeeded } from '~/storage/ddc/bucketStorage';
 import { createDdcSigner } from '~/storage/ddc/signer';
 import { createGatewayClient } from '~/storage/ddc/gatewayClient';
-import { gatewayPubKeyToSs58 } from '~/storage/ddc/gatewayCredential';
+import { gatewayPubKeyToSs58, registerGatewayCredential } from '~/storage/ddc/gatewayCredential';
+import type { GatewayCredentials } from '~/storage/ddc/gatewayClient';
 import { generateBucketName } from '~/storage/gatewayBuckets';
+import { buildInferenceApiKey } from '~/inference/inferenceKey';
+import { buildCliGrant } from '~/compute/cliGrant';
 import type { CefSigner } from '@cef-ai/wallet';
 import type { BucketStorage, GatewayAuthStatus } from '~/storage/ddc/types';
 import type { Account, AccountStatus, Bucket, ReadyAccount, SessionInput } from './types';
+import { knownGatewayAuthorized, rememberGatewayAuthorized } from './gatewayAuthorized';
+import { readCachedBuckets, writeCachedBuckets } from './bucketsCache';
 
 const toCere = (units: bigint | null | undefined) =>
   units == null ? undefined : parseFloat((Number(units) / 10 ** CERE_DECIMALS).toFixed(2));
@@ -21,19 +26,30 @@ const toCere = (units: bigint | null | undefined) =>
  * created through the gateway (addressed by name, after a one-time Proxy
  * authorization). The bucket list and each bucket's public/private flag are read
  * from the gateway itself (ListBuckets / GetBucketAcl), and the proxy state from
- * `/auth/status` -- nothing is tracked in localStorage. Deposit is read from chain.
+ * `/auth/status` (remembered per account once seen, since asking needs a warm
+ * wallet: see gatewayAuthorized.ts). Deposit is read from chain.
  */
 export class AccountStore implements Account {
   private chain = createChainClient();
   private gateway = createGatewayClient();
-  readonly storage: BucketStorage = createBucketStorage(() => this.requireSigner());
+  readonly storage: BucketStorage = createBucketStorage(
+    () => this.requireSigner(),
+    () => !!this.session?.hasKeys,
+  );
 
   private session: SessionInput | null = null;
   private _buckets?: Bucket[];
   private _bucketsLoading = false;
+  private _bucketsError: string | null = null;
   private _deposit?: bigint;
   private _balance?: bigint;
-  private _gatewayAuthStatus: GatewayAuthStatus = 'unknown';
+  /**
+   * The gateway's answer to /auth/status, tri-state (#189 review). Undefined
+   * until it is asked: a cold wallet is not asked (see bootstrap), and a probe
+   * in flight is not a failure. 'unknown' is a probe that got no answer.
+   */
+  private _gatewayAuthStatus?: GatewayAuthStatus;
+  private _storageNeedsSigning = false;
 
   constructor() {
     makeAutoObservable<AccountStore, 'chain' | 'gateway'>(this, { storage: false, chain: false, gateway: false });
@@ -53,6 +69,13 @@ export class AccountStore implements Account {
     if (prevAcc && nextAcc && prevAcc !== nextAcc) this.storage.resetCredentials();
     if (connected && prevAcc !== nextAcc) {
       void this.bootstrap();
+    } else if (connected && next?.hasKeys && !prev?.hasKeys) {
+      // The wallet turned warm (the user signed something): what waited for it runs now, at no prompt.
+      // The probe goes first: a re-read keys off it (a wallet with no proxy can't register a credential).
+      void (async () => {
+        if (this._gatewayAuthStatus !== 'authorized') await this.loadGatewayStatus();
+        if (this._storageNeedsSigning) await this.refreshBuckets();
+      })();
     } else if (!connected) {
       this.cleanup();
     }
@@ -79,40 +102,58 @@ export class AccountStore implements Account {
 
   private async bootstrap() {
     const acc = this.session?.account;
-    if (acc) {
-      // Read the proxy state from the gateway, not a local flag, so a returning
-      // device doesn't get a needless re-grant prompt. Awaited before the loads
-      // below because refreshBuckets() keys off it: an unauthorized wallet must
-      // skip ListBuckets (which would 400) and show the empty state.
-      await this.loadGatewayStatus();
+    if (acc && !this.session?.walletless) {
+      if (knownGatewayAuthorized(acc)) {
+        runInAction(() => (this._gatewayAuthStatus = 'authorized'));
+      } else if (this.session?.hasKeys) {
+        // Awaited before the loads below because refreshBuckets() keys off it: a
+        // wallet with no proxy must skip ListBuckets (a proxy-backed credential
+        // can't be registered for it) and show the empty state.
+        await this.loadGatewayStatus();
+        // Signed out or switched while it asked: the new session runs its own bootstrap.
+        if (this.session?.account !== acc) return;
+      }
+      // A cold wallet (every page reload) is not asked: /auth/status is signed,
+      // and that signature would put up the passkey prompt on every refresh.
+      // Storage's Continue and Authorize ask it first, inside the click.
     }
     await Promise.all([this.refreshBuckets(), this.refreshDeposit(), this.refreshBalance()]);
   }
 
   /**
-   * Probe the gateway proxy state (tri-state). A failed probe is 'unknown', not
+   * Read the proxy state from the gateway (a signed request: only with a warm
+   * wallet or in a click). Tri-state: a failed probe is 'unknown', not
    * 'unauthorized', so a gateway blip doesn't blank an authorized wallet's bucket
-   * list or push a needless add_proxy fee (#189 review). Shared by bootstrap and
-   * the "Retry" action.
+   * list or push a needless add_proxy fee (#189 review). Shared by bootstrap, the
+   * wallet turning warm, Continue and the "Retry" action.
    */
   private async loadGatewayStatus() {
+    const acc = this.session?.account;
+    if (!acc) return;
+    let status: GatewayAuthStatus;
     try {
-      const status = await this.storage.isGatewayAuthorized();
-      runInAction(() => (this._gatewayAuthStatus = status));
+      status = await this.storage.isGatewayAuthorized();
     } catch (e) {
       Reporting.error(e);
-      runInAction(() => (this._gatewayAuthStatus = 'unknown'));
+      status = 'unknown';
     }
+    // The wallet may have signed out or switched while this was asking.
+    if (this.session?.account !== acc) return;
+    if (status !== 'unknown') rememberGatewayAuthorized(acc, status === 'authorized');
+    runInAction(() => (this._gatewayAuthStatus = status));
   }
 
   private cleanup() {
     runInAction(() => {
       this._buckets = undefined;
       this._bucketsLoading = false;
+      this._bucketsError = null;
       this._deposit = undefined;
       this._balance = undefined;
-      this._gatewayAuthStatus = 'unknown';
+      this._gatewayAuthStatus = undefined;
+      this._storageNeedsSigning = false;
     });
+    this.storage.resetCredentials();
   }
 
   get status(): AccountStatus {
@@ -143,6 +184,35 @@ export class AccountStore implements Account {
   get bucketsLoading() {
     return this._bucketsLoading;
   }
+  /**
+   * Why the last bucket listing failed, or null. While set, `buckets` is the
+   * list from before the failure (or [] when there was none), so an empty list
+   * does not mean "no buckets".
+   */
+  get bucketsError() {
+    return this._bucketsError;
+  }
+  /**
+   * Storage reads need a new gateway credential, and minting it would put up the
+   * wallet's passkey prompt (a keyless wallet, after a reload): the page offers
+   * Continue (`connectStorage`) instead of signing on its own. `buckets` is then
+   * the list as last read on this device.
+   */
+  get storageNeedsSigning() {
+    return this._storageNeedsSigning;
+  }
+
+  /** From a click: get the gateway credential (the wallet may ask for the passkey), then read the buckets again. */
+  async connectStorage() {
+    // Ask the proxy state first, inside the click: a wallet with no proxy can't
+    // register a proxy-backed credential, so it gets the empty state and
+    // "Allow Cere to manage your storage" instead of a failed Continue.
+    if (this._gatewayAuthStatus !== 'authorized') await this.loadGatewayStatus();
+    if (this._gatewayAuthStatus !== 'unauthorized') await this.storage.connect();
+    runInAction(() => (this._storageNeedsSigning = false));
+    await this.refreshBuckets();
+  }
+
   /** Whether this wallet has authorized the storage gateway (observable). */
   get gatewayAuthorized() {
     return this._gatewayAuthStatus === 'authorized';
@@ -150,6 +220,7 @@ export class AccountStore implements Account {
   /**
    * Tri-state gateway proxy status (observable). 'unknown' = the gateway didn't
    * answer; the UI shows a Retry rather than treating it as "not authorized".
+   * Undefined = not asked yet (a cold wallet, or the probe is in flight).
    */
   get gatewayAuthStatus() {
     return this._gatewayAuthStatus;
@@ -160,6 +231,15 @@ export class AccountStore implements Account {
     if (!this.session?.account) {
       runInAction(() => {
         this._buckets = undefined;
+        this._bucketsError = null;
+      });
+      return;
+    }
+    if (this.session.walletless) {
+      // Listing signs a gateway request; this view has no wallet to sign with.
+      runInAction(() => {
+        this._buckets = [];
+        this._bucketsError = 'no wallet in this development view';
       });
       return;
     }
@@ -170,7 +250,9 @@ export class AccountStore implements Account {
     if (this._gatewayAuthStatus === 'unauthorized') {
       runInAction(() => {
         this._buckets = [];
+        this._bucketsError = null;
         this._bucketsLoading = false;
+        this._storageNeedsSigning = false;
       });
       return;
     }
@@ -178,12 +260,18 @@ export class AccountStore implements Account {
     // and -- crucially -- don't blank a populated list or flip the "not authorized"
     // banner on; the page shows "Couldn't load your buckets. Retry" instead, so a
     // hiccup never looks like data loss or pushes a needless add_proxy (#189 review).
+    // The error is set so other pages don't read the list as "no buckets".
     if (this._gatewayAuthStatus === 'unknown') {
       runInAction(() => {
+        this._buckets = this._buckets ?? [];
+        this._bucketsError = 'the storage gateway did not respond';
         this._bucketsLoading = false;
       });
       return;
     }
+    const acc = this.session.account;
+    // A sign-out or account switch while a read is in flight: its answer is for the old account.
+    const stale = () => this.session?.account !== acc;
     runInAction(() => {
       this._bucketsLoading = true;
     });
@@ -195,24 +283,46 @@ export class AccountStore implements Account {
           try {
             isPublic = (await this.storage.getBucketAcl(name)) === 'public-read';
           } catch (e) {
-            Reporting.error(e); // an ACL read failure defaults to private, not a broken list
+            // A lapsed credential is not "private": the whole read waits for Continue (below).
+            if (isSigningNeeded(e)) throw e;
+            Reporting.error(e); // another ACL read failure defaults to private, not a broken list
           }
           return { name, isPublic } satisfies Bucket;
         }),
       );
+      if (stale()) return;
+      writeCachedBuckets(acc, buckets);
       runInAction(() => {
         this._buckets = buckets;
+        this._bucketsError = null;
+        this._storageNeedsSigning = false;
       });
     } catch (e) {
+      if (stale()) return;
+      if (isSigningNeeded(e)) {
+        // The credential lapsed and the wallet can't sign without a prompt: show
+        // the list as last read here, and let the page offer Continue.
+        const cached = readCachedBuckets(acc);
+        runInAction(() => {
+          this._storageNeedsSigning = true;
+          this._buckets = this._buckets ?? cached ?? [];
+          this._bucketsError = cached ? null : (e as Error).message;
+        });
+        return;
+      }
       Reporting.error(e);
-      // Keep whatever we had rather than flipping a populated list to empty.
+      // Keep whatever we had rather than flipping a populated list to empty,
+      // and say that the listing failed so pages don't read [] as "no buckets".
       runInAction(() => {
         this._buckets = this._buckets ?? [];
+        this._bucketsError = e instanceof Error ? e.message : String(e);
       });
     } finally {
-      runInAction(() => {
-        this._bucketsLoading = false;
-      });
+      if (!stale()) {
+        runInAction(() => {
+          this._bucketsLoading = false;
+        });
+      }
     }
   }
 
@@ -221,6 +331,7 @@ export class AccountStore implements Account {
     if (!addr) return;
     try {
       const d = await this.chain.getDeposit(addr);
+      if (this.session?.address !== addr) return; // signed out or switched meanwhile
       runInAction(() => {
         this._deposit = d;
       });
@@ -234,6 +345,7 @@ export class AccountStore implements Account {
     if (!addr) return;
     try {
       const b = await this.chain.getBalance(addr);
+      if (this.session?.address !== addr) return; // signed out or switched meanwhile
       runInAction(() => {
         this._balance = b;
       });
@@ -244,17 +356,23 @@ export class AccountStore implements Account {
 
   /** Authorize the DDC storage gateway to act for this wallet (addProxy, once). */
   async authorizeGateway() {
-    this.requireAccount();
+    const acc = this.requireAccount();
     // Ask the gateway whether the proxy already exists (new device, or a prior
     // grant) before prompting -- avoids a needless add_proxy popup and fee. Only a
     // definite 'authorized' skips addProxy; on 'unauthorized' or 'unknown' we go
     // ahead (addProxy is idempotent -- Proxy.Duplicate is swallowed below).
     if ((await this.storage.isGatewayAuthorized()) === 'authorized') {
+      rememberGatewayAuthorized(acc, true);
       runInAction(() => {
         this._gatewayAuthStatus = 'authorized';
       });
       return;
     }
+    // A fiat wallet (deposit in the contract, 0 free CERE) can't pay the addProxy
+    // reserve + fee. Seed free CERE via the gateway's onboarding faucet first
+    // (no-op once funded). TESTNET STOPGAP — on mainnet the gas rides in with the
+    // card top-up through the bridge, and this call drops out.
+    await this.storage.ensureWalletFunded();
     const info = await this.gateway.getInfo();
     const ss58 = gatewayPubKeyToSs58(info.gatewayPublicKey);
     try {
@@ -269,6 +387,7 @@ export class AccountStore implements Account {
       // i.e. already authorized — not an error. Anything else is real.
       if (!/duplicate/i.test((e as Error)?.message ?? '')) throw e;
     }
+    rememberGatewayAuthorized(acc, true);
     runInAction(() => {
       this._gatewayAuthStatus = 'authorized';
     });
@@ -277,7 +396,7 @@ export class AccountStore implements Account {
   /**
    * Revoke the storage gateway's authorization: remove its on-chain proxy AND
    * delete the gateway credential (removeProxy alone leaves the credential working
-   * -- data ops for up to 24h, index ops indefinitely). After this the gateway can
+   * -- data ops for up to 30 days, index ops indefinitely). After this the gateway can
    * no longer act for the wallet; the next create re-authorizes.
    */
   async revokeGateway() {
@@ -295,6 +414,7 @@ export class AccountStore implements Account {
     } catch (e) {
       Reporting.error(e); // best-effort: the proxy is already gone, which is the main effect
     }
+    if (this.session?.account) rememberGatewayAuthorized(this.session.account, false);
     runInAction(() => {
       this._gatewayAuthStatus = 'unauthorized';
     });
@@ -325,11 +445,48 @@ export class AccountStore implements Account {
     await this.refreshBuckets();
   }
 
+  /**
+   * Mint a COMPUTE-only Inference API key (a base58 DDC bearer token) scoped to
+   * `bucketId`, signed by this wallet (which must own the bucket). Shown once;
+   * stateless, so it only expires. Signs, so call from a user gesture.
+   */
+  async createInferenceApiKey(bucketId: bigint, ttlMs: number): Promise<string> {
+    this.requireAccount();
+    const signer = createDdcSigner(() => this.requireSigner());
+    return buildInferenceApiKey(signer, { bucketId, expiresInMs: ttlMs });
+  }
+
+  /**
+   * Sign the `cere` CLI's grant (browser sign-in): a COMPUTE token for `bucketId` whose subject is the CLI's own
+   * ed25519 key, so the CLI must sign a token under it to use it. Signs, so call from a user gesture.
+   */
+  async createCliGrant(bucketId: bigint, cliKey: string, ttlMs: number): Promise<string> {
+    this.requireAccount();
+    const signer = createDdcSigner(() => this.requireSigner());
+    return buildCliGrant(signer, { bucketId, cliKey, expiresInMs: ttlMs });
+  }
+
+  /**
+   * A separate S3 gateway credential for another client (the `cere` CLI): its
+   * own label at the gateway, not the console's cached one, so handing it out
+   * never shares the console's credential. Signs, so call from a user gesture.
+   * Proxy-backed like the console's own, so the gateway must hold the wallet's
+   * proxy first: authorize it if this wallet hasn't (one addProxy, as for a bucket).
+   */
+  async createS3Credential(label: string): Promise<GatewayCredentials> {
+    this.requireAccount();
+    if (this._gatewayAuthStatus !== 'authorized') await this.authorizeGateway();
+    return registerGatewayCredential(() => this.requireSigner(), this.gateway, label);
+  }
+
   async topUp(amount: number) {
+    const addr = this.session?.address;
+    if (!addr) throw new Error('Account is not ready');
     const value = BigInt(Math.round(amount * 10 ** CERE_DECIMALS));
     // Name the amount in the wallet consent so the user approves a known figure,
-    // not an opaque "add a deposit" (#185 review).
-    await this.chain.deposit(value, this.consentSigner(`Add a ${amount} CERE deposit to DDC`));
+    // not an opaque "add a deposit" (#185 review). `addr` is the depositor: the
+    // deposit is credited to it and funded from it.
+    await this.chain.deposit(value, this.consentSigner(`Add a ${amount} CERE deposit to DDC`), addr);
     await Promise.all([this.refreshDeposit(), this.refreshBalance()]);
   }
 }

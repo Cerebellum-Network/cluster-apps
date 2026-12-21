@@ -1,0 +1,76 @@
+import { Navigate, useLocation } from 'react-router-dom';
+import { Box, Logo, Stack, Typography } from '@cluster-apps/ui';
+import { CircularProgress } from '@mui/material';
+
+import { color, hairline, text } from '~/components/ui';
+import { useSession } from '~/session/SessionProvider';
+import { SignInActions } from '~/session/SignInActions';
+import { useWalletSignIn } from '~/session/useWalletSignIn';
+
+/**
+ * Sign-in in one step: one button connects the SSCP wallet and signs once for
+ * the console backend and the operators; the backend reads the roles from the blockchain.
+ */
+export function Login() {
+  const session = useSession();
+  const location = useLocation();
+  if (session.info) {
+    const from = (location.state as { from?: string } | null)?.from ?? '/';
+    return <Navigate to={from} replace />;
+  }
+  if (session.restoring) {
+    return (
+      <Stack minHeight="100vh" alignItems="center" justifyContent="center" spacing={1}>
+        <CircularProgress size={24} />
+        <Typography sx={text.secondary}>Checking your session…</Typography>
+      </Stack>
+    );
+  }
+  return <SignIn />;
+}
+
+function SignIn() {
+  const s = useWalletSignIn();
+  return (
+    <Stack
+      minHeight="100vh"
+      alignItems="center"
+      justifyContent="center"
+      sx={{ backgroundColor: color.page, padding: 2 }}
+    >
+      <Box
+        sx={{
+          width: '100%',
+          maxWidth: 420,
+          backgroundColor: color.surface,
+          border: hairline,
+          borderRadius: '16px',
+          padding: { xs: '24px 20px', sm: '32px 36px 28px' },
+        }}
+      >
+        <Logo>
+          <Typography sx={{ fontSize: 15, fontWeight: 700 }}>Cluster Console</Typography>
+          <Typography sx={{ fontSize: 12, color: color.textTertiary }}>Powered by Cere Network</Typography>
+        </Logo>
+        <Typography component="h1" sx={{ ...text.pageTitle, marginTop: 4 }}>
+          Sign in
+        </Typography>
+        <Typography sx={{ ...text.secondary, marginTop: 1 }}>
+          Sign in with your SSCP wallet once. It opens the cluster manager's pages for a manager and the Provider pages
+          for everyone.
+        </Typography>
+
+        <Box sx={{ marginTop: 3.5 }}>
+          <SignInActions s={s} />
+        </Box>
+
+        <Typography
+          sx={{ ...text.caption, color: color.textTertiary, marginTop: 3, paddingTop: 2, borderTop: hairline }}
+        >
+          Signing in has the wallet sign one message, which proves you hold its key and lets this browser tab sign in to
+          the console and your operators. It moves no money and sends no transaction.
+        </Typography>
+      </Box>
+    </Stack>
+  );
+}

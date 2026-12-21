@@ -202,7 +202,12 @@ function createS3Client(baseUrl: string, creds: GatewayCredentials): S3Client {
       }
       return next(args);
     },
-    { name: 'removeDdcCorsUnsupportedSdkHeaders', relation: 'before', toMiddleware: 'awsAuthMiddleware', override: true },
+    {
+      name: 'removeDdcCorsUnsupportedSdkHeaders',
+      relation: 'before',
+      toMiddleware: 'awsAuthMiddleware',
+      override: true,
+    },
   );
   // A bare-bucket path arrives as `/bucket/`; the gateway wants `/bucket`.
   client.middlewareStack.add(
@@ -242,7 +247,14 @@ export interface GatewayClient {
    * NOT known to the gateway.
    */
   createBucket(creds: GatewayCredentials, bucket: string): Promise<void>;
-  putObject(creds: GatewayCredentials, bucket: string, key: string, body: Blob | Uint8Array | string, contentType: string, acl?: Acl): Promise<void>;
+  putObject(
+    creds: GatewayCredentials,
+    bucket: string,
+    key: string,
+    body: Blob | Uint8Array | string,
+    contentType: string,
+    acl?: Acl,
+  ): Promise<void>;
   getObject(creds: GatewayCredentials, bucket: string, key: string): Promise<Blob>;
   setBucketAcl(creds: GatewayCredentials, bucket: string, acl: Acl): Promise<void>;
   getBucketAcl(creds: GatewayCredentials, bucket: string): Promise<Acl>;
@@ -257,12 +269,39 @@ export interface GatewayClient {
    */
   getAuthStatus(input: { publicKey: string; signature: string; signatureType: string }): Promise<GatewayAuthStatus>;
   /**
+   * Onboarding faucet status (testnet). Signed GET (`/auth/onboarding/status`) over
+   * an EMPTY body; returns the gateway's `next_user_action` ("fund_wallet" when the
+   * wallet's free balance is below the proxy threshold, null/other when it's fine).
+   */
+  getOnboardingStatus(input: {
+    publicKey: string;
+    signature: string;
+    signatureType: string;
+  }): Promise<{ nextUserAction: string | null }>;
+  /**
+   * Onboarding faucet (testnet stopgap, #192/#190 flow). Signed POST
+   * (`/auth/onboarding/bootstrap`) over an EMPTY body: when the wallet's free
+   * balance is < 1 CERE the gateway sends it ~10 CERE so a fiat wallet (deposit in
+   * the contract, 0 free CERE) can pay the one-time addProxy. Leaves the DDC
+   * deposit untouched. Returns whether native CERE was transferred.
+   */
+  onboardingBootstrap(input: {
+    publicKey: string;
+    signature: string;
+    signatureType: string;
+  }): Promise<{ nativeTransferred: boolean }>;
+  /**
    * Revoke this wallet's gateway credentials (so they stop working at once, not in
-   * up to 24h). Signed DELETE (`/auth/credentials`) over `body`
+   * up to 30 days). Signed DELETE (`/auth/credentials`) over `body`
    * (`{"access_key_id":"<key>"}` for a specific credential, or empty for the
    * legacy row). The signature must cover these exact `body` bytes.
    */
-  deleteCredentials(input: { publicKey: string; signature: string; signatureType: string; body: string }): Promise<void>;
+  deleteCredentials(input: {
+    publicKey: string;
+    signature: string;
+    signatureType: string;
+    body: string;
+  }): Promise<void>;
 }
 
 export function createGatewayClient(gatewayUrl: string = storageConfig.ddcS3GatewayUrl): GatewayClient {
@@ -315,7 +354,9 @@ export function createGatewayClient(gatewayUrl: string = storageConfig.ddcS3Gate
     async putObject(creds, bucket, key, body, contentType, acl): Promise<void> {
       const client = createS3Client(baseUrl, creds);
       const blob: Blob =
-        body instanceof Blob ? body : new Blob([body instanceof Uint8Array ? toArrayBuffer(body) : body], { type: contentType });
+        body instanceof Blob
+          ? body
+          : new Blob([body instanceof Uint8Array ? toArrayBuffer(body) : body], { type: contentType });
 
       if (blob.size <= MULTIPART_THRESHOLD) {
         const single: PutObjectCommandInput['Body'] = blob;
@@ -339,7 +380,13 @@ export function createGatewayClient(gatewayUrl: string = storageConfig.ddcS3Gate
         for (let offset = 0; offset < blob.size; offset += MULTIPART_PART_SIZE) {
           const chunk = blob.slice(offset, Math.min(offset + MULTIPART_PART_SIZE, blob.size));
           const res = await client.send(
-            new UploadPartCommand({ Bucket: bucket, Key: key, UploadId: uploadId, PartNumber: partNumber, Body: chunk }),
+            new UploadPartCommand({
+              Bucket: bucket,
+              Key: key,
+              UploadId: uploadId,
+              PartNumber: partNumber,
+              Body: chunk,
+            }),
           );
           if (!res.ETag) throw new Error(`Gateway did not return an ETag for part ${partNumber}.`);
           parts.push({ ETag: res.ETag, PartNumber: partNumber });
@@ -377,9 +424,7 @@ export function createGatewayClient(gatewayUrl: string = storageConfig.ddcS3Gate
       // else -- including no ACL grants -- is private.
       const out = await createS3Client(baseUrl, creds).send(new GetBucketAclCommand({ Bucket: bucket }));
       const publicRead = (out.Grants ?? []).some(
-        (g) =>
-          (g.Permission === 'READ' || g.Permission === 'FULL_CONTROL') &&
-          /AllUsers/i.test(g.Grantee?.URI ?? ''),
+        (g) => (g.Permission === 'READ' || g.Permission === 'FULL_CONTROL') && /AllUsers/i.test(g.Grantee?.URI ?? ''),
       );
       return publicRead ? 'public-read' : 'private';
     },
@@ -452,6 +497,44 @@ export function createGatewayClient(gatewayUrl: string = storageConfig.ddcS3Gate
       } catch {
         return 'unknown';
       }
+    },
+
+    async getOnboardingStatus(input): Promise<{ nextUserAction: string | null }> {
+      // Signed GET /auth/onboarding/status over an EMPTY body (same auth as
+      // /auth/status). A non-OK response reads as "no action" so the caller just
+      // proceeds to addProxy (which fails loudly if the wallet is truly unfunded).
+      try {
+        const res = await fetch(`${baseUrl}/auth/onboarding/status`, {
+          cache: 'no-store',
+          headers: {
+            'X-Public-Key': input.publicKey,
+            'X-Signature': input.signature,
+            'X-Signature-Type': input.signatureType,
+          },
+        });
+        if (!res.ok) return { nextUserAction: null };
+        const data = (await res.json()) as { next_user_action?: string | null };
+        return { nextUserAction: data.next_user_action ?? null };
+      } catch {
+        return { nextUserAction: null };
+      }
+    },
+
+    async onboardingBootstrap(input): Promise<{ nativeTransferred: boolean }> {
+      // Signed POST /auth/onboarding/bootstrap over an EMPTY body. Seeds ~10 CERE
+      // of free balance when it's below the threshold (the DDC deposit is left
+      // alone). Testnet stopgap — on mainnet the gas rides in with the card top-up
+      // via the bridge.
+      const res = await fetch(`${baseUrl}/auth/onboarding/bootstrap`, {
+        method: 'POST',
+        headers: {
+          'X-Public-Key': input.publicKey,
+          'X-Signature': input.signature,
+          'X-Signature-Type': input.signatureType,
+        },
+      });
+      const data = await parseJson<{ native_transferred?: boolean }>(res, 'Failed to seed the wallet for setup');
+      return { nativeTransferred: data.native_transferred === true };
     },
 
     async deleteCredentials(input): Promise<void> {
