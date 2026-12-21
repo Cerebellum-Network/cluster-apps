@@ -2,9 +2,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { SessionInput } from './types';
+import type { GatewayAuthStatus } from '~/storage/ddc/types';
 
 // The gateway's /auth/status is a signed request; count who asks it.
-const isGatewayAuthorized = vi.fn(async () => true);
+const isGatewayAuthorized = vi.fn(async (): Promise<GatewayAuthStatus> => 'authorized');
 // Listing the buckets: with a lapsed credential on a keyless wallet it fails with SigningNeededError.
 const listBuckets = vi.fn(async (): Promise<string[]> => []);
 const connect = vi.fn(async () => {});
@@ -133,13 +134,13 @@ describe('AccountStore reads that finish after the wallet signed out', () => {
   };
 
   it('does not mark the gateway authorized or remember it', async () => {
-    const answer = deferred<boolean>();
+    const answer = deferred<GatewayAuthStatus>();
     isGatewayAuthorized.mockImplementationOnce(() => answer.promise);
     const store = new AccountStore();
     store.setSession(session({ hasKeys: false }));
     store.setSession(session({ hasKeys: true }));
     store.setSession(null);
-    answer.resolve(true);
+    answer.resolve('authorized');
     await settle();
     expect(store.gatewayAuthorized).toBe(false);
     expect(knownGatewayAuthorized('ab')).toBe(false);
@@ -163,6 +164,8 @@ describe('AccountStore reads that finish after the wallet signed out', () => {
     listBuckets.mockImplementation(async () => ['mine']);
     const store = new AccountStore();
     store.setSession(session({ hasKeys: true, account: 'ab' }));
+    // A warm boot asks the gateway's proxy state before it lists: let ab's listing start.
+    await settle();
     store.setSession(session({ hasKeys: true, account: 'cd' }));
     await settle();
     names.resolve(['theirs']);
@@ -194,5 +197,54 @@ describe('AccountStore when a bucket ACL needs a signature', () => {
     store.setSession(session({ hasKeys: true }));
     await settle();
     expect(store.buckets).toEqual([{ name: 'b1', isPublic: false }]);
+  });
+});
+
+describe('AccountStore with the tri-state gateway status (proxy-backed credentials)', () => {
+  it('does not list for a wallet with no proxy: an empty list, no error', async () => {
+    isGatewayAuthorized.mockImplementationOnce(async () => 'unauthorized');
+    const store = new AccountStore();
+    store.setSession(session({ hasKeys: true }));
+    await settle();
+    expect(listBuckets).not.toHaveBeenCalled();
+    expect(store.gatewayAuthStatus).toBe('unauthorized');
+    expect(store.buckets).toEqual([]);
+    expect(store.bucketsError).toBeNull();
+  });
+
+  it('keeps the list and says the listing failed when the gateway does not answer', async () => {
+    isGatewayAuthorized.mockImplementationOnce(async () => 'unknown');
+    const store = new AccountStore();
+    store.setSession(session({ hasKeys: true }));
+    await settle();
+    expect(listBuckets).not.toHaveBeenCalled();
+    expect(store.gatewayAuthStatus).toBe('unknown');
+    expect(store.bucketsError).not.toBeNull();
+    expect(knownGatewayAuthorized('ab')).toBe(false);
+  });
+
+  it('leaves the status unasked on a cold boot, so no "couldn\u2019t load" warning shows', async () => {
+    const store = new AccountStore();
+    store.setSession(session({ hasKeys: false }));
+    await settle();
+    expect(store.gatewayAuthStatus).toBeUndefined();
+  });
+
+  it('Continue asks the proxy state first and does not register for a wallet with no proxy', async () => {
+    listBuckets.mockImplementation(async () => {
+      throw new SigningNeededError();
+    });
+    const store = new AccountStore();
+    store.setSession(session({ hasKeys: false }));
+    await settle();
+    expect(store.storageNeedsSigning).toBe(true);
+
+    isGatewayAuthorized.mockImplementationOnce(async () => 'unauthorized');
+    await store.connectStorage();
+    expect(isGatewayAuthorized).toHaveBeenCalledTimes(1);
+    expect(connect).not.toHaveBeenCalled();
+    expect(store.storageNeedsSigning).toBe(false);
+    expect(store.buckets).toEqual([]);
+    expect(store.bucketsError).toBeNull();
   });
 });

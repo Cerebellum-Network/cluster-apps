@@ -14,8 +14,10 @@
  * cefDdcSigner.ts), re-exported here so call sites take one type.
  */
 import type { Signer } from '@cere-ddc-sdk/blockchain';
+import type { GatewayAuthStatus } from './gatewayClient';
 
 export type { Signer };
+export type { GatewayAuthStatus };
 
 /** ACL a bucket/object is stored under. `public-read` is readable via the CDN. */
 export type Acl = 'public-read' | 'private';
@@ -94,8 +96,12 @@ export interface BucketStorage {
   hasFreshCredential(): boolean;
   /** Public URL for a `public-read` object (anonymous GET off the gateway origin). */
   publicUrl(bucketName: string, key: string): string;
-  /** Whether the gateway holds this wallet's on-chain proxy (skip a needless re-grant). */
-  isGatewayAuthorized(): Promise<boolean>;
+  /**
+   * Whether the gateway holds this wallet's on-chain proxy (skip a needless
+   * re-grant). Tri-state: `unknown` means the gateway didn't answer — a blip, not
+   * a revoke — so the caller must not blank the bucket list (#189 review).
+   */
+  isGatewayAuthorized(): Promise<GatewayAuthStatus>;
   /**
    * Seed the wallet's free CERE for the one-time addProxy via the gateway's
    * onboarding faucet, when it reports `fund_wallet` (testnet stopgap). No-op if

@@ -12,7 +12,7 @@ import { generateBucketName } from '~/storage/gatewayBuckets';
 import { buildInferenceApiKey } from '~/inference/inferenceKey';
 import { buildCliGrant } from '~/compute/cliGrant';
 import type { CefSigner } from '@cef-ai/wallet';
-import type { BucketStorage } from '~/storage/ddc/types';
+import type { BucketStorage, GatewayAuthStatus } from '~/storage/ddc/types';
 import type { Account, AccountStatus, Bucket, ReadyAccount, SessionInput } from './types';
 import { knownGatewayAuthorized, rememberGatewayAuthorized } from './gatewayAuthorized';
 import { readCachedBuckets, writeCachedBuckets } from './bucketsCache';
@@ -43,7 +43,12 @@ export class AccountStore implements Account {
   private _bucketsError: string | null = null;
   private _deposit?: bigint;
   private _balance?: bigint;
-  private _gatewayAuthorized = false;
+  /**
+   * The gateway's answer to /auth/status, tri-state (#189 review). Undefined
+   * until it is asked: a cold wallet is not asked (see bootstrap), and a probe
+   * in flight is not a failure. 'unknown' is a probe that got no answer.
+   */
+  private _gatewayAuthStatus?: GatewayAuthStatus;
   private _storageNeedsSigning = false;
 
   constructor() {
@@ -66,8 +71,11 @@ export class AccountStore implements Account {
       void this.bootstrap();
     } else if (connected && next?.hasKeys && !prev?.hasKeys) {
       // The wallet turned warm (the user signed something): what waited for it runs now, at no prompt.
-      if (!this._gatewayAuthorized) this.probeGateway();
-      if (this._storageNeedsSigning) void this.refreshBuckets();
+      // The probe goes first: a re-read keys off it (a wallet with no proxy can't register a credential).
+      void (async () => {
+        if (this._gatewayAuthStatus !== 'authorized') await this.loadGatewayStatus();
+        if (this._storageNeedsSigning) await this.refreshBuckets();
+      })();
     } else if (!connected) {
       this.cleanup();
     }
@@ -96,30 +104,43 @@ export class AccountStore implements Account {
     const acc = this.session?.account;
     if (acc && !this.session?.walletless) {
       if (knownGatewayAuthorized(acc)) {
-        runInAction(() => (this._gatewayAuthorized = true));
+        runInAction(() => (this._gatewayAuthStatus = 'authorized'));
       } else if (this.session?.hasKeys) {
-        this.probeGateway();
+        // Awaited before the loads below because refreshBuckets() keys off it: a
+        // wallet with no proxy must skip ListBuckets (a proxy-backed credential
+        // can't be registered for it) and show the empty state.
+        await this.loadGatewayStatus();
+        // Signed out or switched while it asked: the new session runs its own bootstrap.
+        if (this.session?.account !== acc) return;
       }
       // A cold wallet (every page reload) is not asked: /auth/status is signed,
       // and that signature would put up the passkey prompt on every refresh.
-      // Storage's Authorize asks it first, inside the click.
+      // Storage's Continue and Authorize ask it first, inside the click.
     }
     await Promise.all([this.refreshBuckets(), this.refreshDeposit(), this.refreshBalance()]);
   }
 
-  /** Read the proxy state from the gateway (a signed request: only with a warm wallet or in a click). */
-  private probeGateway() {
+  /**
+   * Read the proxy state from the gateway (a signed request: only with a warm
+   * wallet or in a click). Tri-state: a failed probe is 'unknown', not
+   * 'unauthorized', so a gateway blip doesn't blank an authorized wallet's bucket
+   * list or push a needless add_proxy fee (#189 review). Shared by bootstrap, the
+   * wallet turning warm, Continue and the "Retry" action.
+   */
+  private async loadGatewayStatus() {
     const acc = this.session?.account;
     if (!acc) return;
-    this.storage
-      .isGatewayAuthorized()
-      .then((ok) => {
-        // The wallet may have signed out or switched while this was asking.
-        if (this.session?.account !== acc) return;
-        rememberGatewayAuthorized(acc, ok);
-        runInAction(() => (this._gatewayAuthorized = ok));
-      })
-      .catch((e) => Reporting.error(e));
+    let status: GatewayAuthStatus;
+    try {
+      status = await this.storage.isGatewayAuthorized();
+    } catch (e) {
+      Reporting.error(e);
+      status = 'unknown';
+    }
+    // The wallet may have signed out or switched while this was asking.
+    if (this.session?.account !== acc) return;
+    if (status !== 'unknown') rememberGatewayAuthorized(acc, status === 'authorized');
+    runInAction(() => (this._gatewayAuthStatus = status));
   }
 
   private cleanup() {
@@ -129,7 +150,7 @@ export class AccountStore implements Account {
       this._bucketsError = null;
       this._deposit = undefined;
       this._balance = undefined;
-      this._gatewayAuthorized = false;
+      this._gatewayAuthStatus = undefined;
       this._storageNeedsSigning = false;
     });
     this.storage.resetCredentials();
@@ -183,14 +204,26 @@ export class AccountStore implements Account {
 
   /** From a click: get the gateway credential (the wallet may ask for the passkey), then read the buckets again. */
   async connectStorage() {
-    await this.storage.connect();
+    // Ask the proxy state first, inside the click: a wallet with no proxy can't
+    // register a proxy-backed credential, so it gets the empty state and
+    // "Allow Cere to manage your storage" instead of a failed Continue.
+    if (this._gatewayAuthStatus !== 'authorized') await this.loadGatewayStatus();
+    if (this._gatewayAuthStatus !== 'unauthorized') await this.storage.connect();
     runInAction(() => (this._storageNeedsSigning = false));
     await this.refreshBuckets();
   }
 
   /** Whether this wallet has authorized the storage gateway (observable). */
   get gatewayAuthorized() {
-    return this._gatewayAuthorized;
+    return this._gatewayAuthStatus === 'authorized';
+  }
+  /**
+   * Tri-state gateway proxy status (observable). 'unknown' = the gateway didn't
+   * answer; the UI shows a Retry rather than treating it as "not authorized".
+   * Undefined = not asked yet (a cold wallet, or the probe is in flight).
+   */
+  get gatewayAuthStatus() {
+    return this._gatewayAuthStatus;
   }
 
   /** Load the account's buckets from the gateway (ListBuckets + GetBucketAcl). */
@@ -207,6 +240,32 @@ export class AccountStore implements Account {
       runInAction(() => {
         this._buckets = [];
         this._bucketsError = 'no wallet in this development view';
+      });
+      return;
+    }
+    // A wallet that hasn't authorized the gateway has no proxy, so ListBuckets ->
+    // ensureCreds would register a proxy-backed credential and 400. Skip the call
+    // and show the empty state (Create bucket authorizes on first use; a revoked
+    // wallet re-authorizes via "Allow Cere to manage your storage").
+    if (this._gatewayAuthStatus === 'unauthorized') {
+      runInAction(() => {
+        this._buckets = [];
+        this._bucketsError = null;
+        this._bucketsLoading = false;
+        this._storageNeedsSigning = false;
+      });
+      return;
+    }
+    // Couldn't determine the proxy state (a gateway blip). Don't call ListBuckets
+    // and -- crucially -- don't blank a populated list or flip the "not authorized"
+    // banner on; the page shows "Couldn't load your buckets. Retry" instead, so a
+    // hiccup never looks like data loss or pushes a needless add_proxy (#189 review).
+    // The error is set so other pages don't read the list as "no buckets".
+    if (this._gatewayAuthStatus === 'unknown') {
+      runInAction(() => {
+        this._buckets = this._buckets ?? [];
+        this._bucketsError = 'the storage gateway did not respond';
+        this._bucketsLoading = false;
       });
       return;
     }
@@ -299,11 +358,13 @@ export class AccountStore implements Account {
   async authorizeGateway() {
     const acc = this.requireAccount();
     // Ask the gateway whether the proxy already exists (new device, or a prior
-    // grant) before prompting -- avoids a needless add_proxy popup and fee.
-    if (await this.storage.isGatewayAuthorized()) {
+    // grant) before prompting -- avoids a needless add_proxy popup and fee. Only a
+    // definite 'authorized' skips addProxy; on 'unauthorized' or 'unknown' we go
+    // ahead (addProxy is idempotent -- Proxy.Duplicate is swallowed below).
+    if ((await this.storage.isGatewayAuthorized()) === 'authorized') {
       rememberGatewayAuthorized(acc, true);
       runInAction(() => {
-        this._gatewayAuthorized = true;
+        this._gatewayAuthStatus = 'authorized';
       });
       return;
     }
@@ -328,7 +389,7 @@ export class AccountStore implements Account {
     }
     rememberGatewayAuthorized(acc, true);
     runInAction(() => {
-      this._gatewayAuthorized = true;
+      this._gatewayAuthStatus = 'authorized';
     });
   }
 
@@ -355,8 +416,18 @@ export class AccountStore implements Account {
     }
     if (this.session?.account) rememberGatewayAuthorized(this.session.account, false);
     runInAction(() => {
-      this._gatewayAuthorized = false;
+      this._gatewayAuthStatus = 'unauthorized';
     });
+  }
+
+  /**
+   * Re-probe the gateway proxy state and reload buckets. Backs the "Retry" action
+   * the storage page shows when the status is 'unknown' (a gateway blip).
+   */
+  async retryGateway() {
+    if (!this.session?.account) return;
+    await this.loadGatewayStatus();
+    await this.refreshBuckets();
   }
 
   /** Create a gateway bucket (authorizing the gateway first if needed). Returns its name. */
@@ -399,9 +470,12 @@ export class AccountStore implements Account {
    * A separate S3 gateway credential for another client (the `cere` CLI): its
    * own label at the gateway, not the console's cached one, so handing it out
    * never shares the console's credential. Signs, so call from a user gesture.
+   * Proxy-backed like the console's own, so the gateway must hold the wallet's
+   * proxy first: authorize it if this wallet hasn't (one addProxy, as for a bucket).
    */
   async createS3Credential(label: string): Promise<GatewayCredentials> {
     this.requireAccount();
+    if (this._gatewayAuthStatus !== 'authorized') await this.authorizeGateway();
     return registerGatewayCredential(() => this.requireSigner(), this.gateway, label);
   }
 

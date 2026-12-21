@@ -1,38 +1,59 @@
 /**
  * Mint a DDC S3 Gateway credential for the connected wallet.
  *
- * Ported from ROC (accountStore.createBucketStorageCredentialRegistration +
- * createGatewayDelegationToken). The flow:
- *   1. Read the gateway's public key (`GET /auth/info`).
- *   2. Mint a wallet-wide, full-access DDC `AuthToken` whose subject is the
- *      gateway (so the gateway may act for the wallet), signed by the wallet.
- *   3. Sign the registration body ('data' intent -> bare 64-byte signature, hex,
- *      no 0x, which the gateway's X-Signature verifier expects).
- *   4. `POST /auth/credentials` -> short-lived S3 access key / secret.
- *
- * NOT runtime-verified yet (needs the live gateway on an https origin the wallet
- * allows -- see STORAGE-SLICE.md).
+ * Proxy-backed (set-and-forget, ddc-s3-gateway#44): the wallet has added the
+ * gateway as its on-chain proxy (`AccountStore.authorizeGateway`), so the gateway
+ * mints DDC tokens off that grant and the console signs no delegation token.
+ *   1. Sign the registration body ('data' intent -> bare 64-byte signature, hex,
+ *      no 0x, which the gateway's X-Signature verifier expects). The body carries
+ *      an empty delegation_token, this browser's device_id and the TTL.
+ *   2. `POST /auth/credentials` -> S3 access key / secret.
  */
-import { AuthToken } from '@cere-ddc-sdk/ddc';
 import { encodeAddress } from '@cere-ddc-sdk/blockchain';
 import type { CefSigner } from '@cef-ai/wallet';
 import { bytesToHex, hexToBytes, hexWithPrefix } from './hex';
-import { buildRegistrationBody, type GatewayClient, type GatewayCredentials } from './gatewayClient';
+import {
+  buildRegistrationBody,
+  type GatewayAuthStatus,
+  type GatewayClient,
+  type GatewayCredentials,
+} from './gatewayClient';
 import { createDdcSigner } from './signer';
 
 const CREDENTIAL_LABEL = 'developer-console';
 
+/** localStorage key holding this browser's stable device id. */
+const DEVICE_ID_KEY = 'dc:deviceId';
+
 /**
- * Lifetime of the wallet-wide gateway delegation token: 30 days, the SDK
- * default (`AUTH_TOKEN_EXPIRATION_TIME`). It was 24h (#185 review: a
- * full-access, delegable, wallet-wide bearer), but minting it signs, and a
- * wallet resumed after a reload can only sign behind its passkey prompt: a
- * short lifetime meant a prompt every day. The product choice is a 30-day
- * sign-in. The credential persists in localStorage and is revoked from Content
- * Storage; it is re-registered (from a click when the wallet is keyless) once
- * it lapses.
+ * A stable per-device id so credential registration is idempotent per device:
+ * the gateway returns this device's existing credential instead of minting a new
+ * row on every reload. Persisted in localStorage; regenerated only if cleared.
+ * Private-mode / blocked storage falls back to a fresh ephemeral id (still valid,
+ * just not deduplicated across reloads).
  */
-export const DELEGATION_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+export function getOrCreateDeviceId(): string {
+  try {
+    const existing = localStorage.getItem(DEVICE_ID_KEY);
+    if (existing) return existing;
+    const id = crypto.randomUUID();
+    localStorage.setItem(DEVICE_ID_KEY, id);
+    return id;
+  } catch {
+    return crypto.randomUUID();
+  }
+}
+
+/**
+ * TTL of the proxy-backed S3 credential: 30 days, the product's sign-in cadence.
+ * No client-minted delegation token bounds it any more (the gateway mints DDC
+ * tokens off the wallet's on-chain proxy grant), so this is just how often the
+ * credential is re-registered. Re-registering signs, and a wallet resumed after
+ * a reload can only sign behind its passkey prompt, so `bucketStorage` does it
+ * silently only for a warm wallet and otherwise from a click (Continue). The
+ * credential persists in localStorage and is revoked from Content Storage.
+ */
+const CREDENTIAL_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
 /**
  * SDK 3.x decodes an AuthToken subject as SS58 only; the gateway advertises its
@@ -54,42 +75,39 @@ export async function registerGatewayCredential(
   gateway: GatewayClient,
   label: string = CREDENTIAL_LABEL,
 ): Promise<GatewayCredentials> {
-  // `.describing(...)` labels what the signature authorizes. The token/data
-  // signing intents used below do not raise the wallet's consent screen (only
-  // 'extrinsic' does -- see cefDdcSigner), so this is for self-documentation and
-  // in case the wallet ever surfaces token-sign consent; it is not a popup.
+  // `.describing(...)` labels what the signature authorizes. The 'data' signing
+  // intent used below does not raise the wallet's consent screen (only 'extrinsic'
+  // does -- see cefDdcSigner), so this is for self-documentation; it is not a popup.
   const signer = createDdcSigner(getSigner).describing('Authorize a DDC storage gateway credential');
-  const info = await gateway.getInfo();
 
-  const token = AuthToken.fullAccess({
-    subject: gatewayPubKeyToSs58(info.gatewayPublicKey),
-    canDelegate: true,
-    expiresIn: DELEGATION_TOKEN_TTL_MS,
-  });
-  await token.sign(signer);
-  const delegationToken = token.toString();
-
-  const body = buildRegistrationBody(delegationToken, label);
-  // 'data' intent: a plain message signature (no wallet consent screen, no
-  // MultiSignature variant byte) -- the gateway verifies raw bytes.
+  // Proxy-backed registration: the wallet has added the gateway as its on-chain
+  // proxy (addProxy, done in AccountStore.authorizeGateway before the first
+  // bucket), so the gateway mints DDC tokens off that grant — no client-minted
+  // delegation token. We register with an EMPTY delegation_token and a
+  // credential TTL; the storage node authorizes the gateway's prev-less token via
+  // the owner's honored proxy delegates. The S3 credential is re-minted before it
+  // lapses, with no new on-chain grant.
+  //
+  // device_id makes the console's own credential idempotent per device. The
+  // gateway keys that on (wallet, device_id) alone, not the label, so a credential
+  // handed to another client (`cere-cli`) goes without it: it must be a row of
+  // its own, never the console's (AccountStore.createS3Credential).
+  const deviceId = label === CREDENTIAL_LABEL ? getOrCreateDeviceId() : undefined;
+  const expiresInSeconds = Math.floor(CREDENTIAL_TTL_MS / 1000);
+  // device_id and expires_in_seconds must be inside the SIGNED body, so signer
+  // and sender both build it through buildRegistrationBody.
+  const body = buildRegistrationBody('', label, deviceId, expiresInSeconds);
   const signature = bytesToHex(await signer.sign(new TextEncoder().encode(body), 'data'));
 
-  const tokenExpiresAt = Date.now() + DELEGATION_TOKEN_TTL_MS;
-  const creds: GatewayCredentials = await gateway.registerCredentials({
+  return gateway.registerCredentials({
     publicKey: hexWithPrefix(signer.publicKey),
     signature,
     signatureType: signer.type,
-    delegationToken,
+    delegationToken: '',
     label,
+    deviceId,
+    expiresInSeconds,
   });
-  // The S3 credential can outlive -- or carry no expiry at all, in which case it
-  // would read as "fresh forever" -- but the delegation token it rides on lapses
-  // at DELEGATION_TOKEN_TTL_MS. Cap the effective expiry to the token's lifetime
-  // so the credential is re-minted before the token dies (#188 review).
-  return {
-    ...creds,
-    expiresAt: creds.expiresAt === undefined ? tokenExpiresAt : Math.min(creds.expiresAt, tokenExpiresAt),
-  };
 }
 
 /**
@@ -102,7 +120,7 @@ export async function registerGatewayCredential(
 export async function fetchGatewayProxyRegistered(
   getSigner: () => CefSigner,
   gateway: GatewayClient,
-): Promise<boolean> {
+): Promise<GatewayAuthStatus> {
   const signer = createDdcSigner(getSigner);
   const signature = bytesToHex(await signer.sign(new Uint8Array(0), 'data'));
   return gateway.getAuthStatus({

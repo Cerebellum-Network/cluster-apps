@@ -19,7 +19,7 @@
  */
 import type { CefSigner } from '@cef-ai/wallet';
 import { storageConfig } from '../storageConfig';
-import { createGatewayClient, type GatewayCredentials } from './gatewayClient';
+import { createGatewayClient, type GatewayAuthStatus, type GatewayCredentials } from './gatewayClient';
 import {
   ensureWalletFundedForProxy,
   fetchGatewayProxyRegistered,
@@ -37,8 +37,9 @@ const GATEWAY = storageConfig.ddcS3GatewayUrl;
 const credKey = (account: string) => `dc:gwCred:${account}:${GATEWAY}`;
 
 function isFresh(c: GatewayCredentials | null): c is GatewayCredentials {
-  // `expiresAt` is always set (capped to the delegation token's lifetime at mint),
-  // so a missing expiry is treated as stale rather than fresh-forever.
+  // `expiresAt` is always set (the gateway's `expires_at` for the TTL the
+  // registration asks for), so a missing expiry is treated as stale rather than
+  // fresh-forever.
   return !!c && c.expiresAt !== undefined && c.expiresAt - Date.now() > REFRESH_MARGIN_MS;
 }
 
@@ -237,7 +238,7 @@ export function createBucketStorage(getSigner: () => CefSigner, canSign: () => b
       return `${base}/${encodeURIComponent(bucketName)}/${key.split('/').map(encodeURIComponent).join('/')}`;
     },
 
-    isGatewayAuthorized(): Promise<boolean> {
+    isGatewayAuthorized(): Promise<GatewayAuthStatus> {
       return fetchGatewayProxyRegistered(getSigner, gateway);
     },
 

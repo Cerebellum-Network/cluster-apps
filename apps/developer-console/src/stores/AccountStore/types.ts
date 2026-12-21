@@ -1,6 +1,6 @@
 import type { GatewayCredentials } from '~/storage/ddc/gatewayClient';
 import type { CefSigner } from '@cef-ai/wallet';
-import type { BucketStorage } from '~/storage/ddc/types';
+import type { BucketStorage, GatewayAuthStatus } from '~/storage/ddc/types';
 
 /** Mirrors the wallet session states exposed by the React SessionProvider. */
 export type AccountStatus = 'idle' | 'connecting' | 'waiting' | 'connected' | 'error' | 'expired';
@@ -58,6 +58,13 @@ export interface Account {
   readonly status: AccountStatus;
   /** Whether this wallet has authorized the storage gateway (gates the revoke control). */
   readonly gatewayAuthorized?: boolean;
+  /**
+   * Tri-state gateway proxy status: 'authorized' | 'unauthorized' | 'unknown'.
+   * 'unknown' means the gateway didn't answer (a blip) or hasn't been asked yet
+   * (a cold wallet) — the page shows Retry after a failed probe rather than the
+   * "not authorized" banner (#189 review).
+   */
+  readonly gatewayAuthStatus?: GatewayAuthStatus;
   /** Storage reads wait for the wallet to sign from a click (Continue: `connectStorage`). */
   readonly storageNeedsSigning?: boolean;
   /** From a click: get the gateway credential (the wallet may ask for the passkey) and read the buckets again. */
@@ -67,6 +74,8 @@ export interface Account {
   /** Create a gateway bucket (authorizing the gateway first if needed); returns its name. */
   createBucket(): Promise<string>;
   saveBucket(name: string, params: { isPublic: boolean }): Promise<void>;
+  /** Authorize the storage gateway (addProxy); lets an unauthorized wallet list without creating. */
+  authorizeGateway(): Promise<void>;
   /**
    * Mint a COMPUTE-only Inference API key (base58 DDC bearer) scoped to
    * `bucketId`, signed by this wallet. Shown once; stateless (expires only).
@@ -75,12 +84,15 @@ export interface Account {
   createCliGrant(bucketId: bigint, cliKey: string, ttlMs: number): Promise<string>;
   /**
    * Register a separate DDC S3 gateway credential (its own label) to hand to
-   * another client, e.g. the `cere` CLI for agent definitions. Wallet-wide,
-   * lives as long as its 30-day delegation token. Shown once by the caller.
+   * another client, e.g. the `cere` CLI for agent definitions. Wallet-wide and
+   * proxy-backed (authorizes the gateway first if needed); lives 30 days.
+   * Shown once by the caller.
    */
   createS3Credential(label: string): Promise<GatewayCredentials>;
   /** Revoke the storage gateway's on-chain proxy authorization for this wallet. */
   revokeGateway(): Promise<void>;
+  /** Re-probe the gateway proxy state and reload buckets (the "Retry" on 'unknown'). */
+  retryGateway(): Promise<void>;
   topUp(amount: number): Promise<void>;
   refreshBuckets(): Promise<void>;
 }
