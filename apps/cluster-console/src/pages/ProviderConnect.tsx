@@ -62,9 +62,12 @@ export function ProviderConnect() {
     setRefused(link.refused);
     navigate({ search: link.search, hash: link.hash }, { replace: true });
   }, [location.search, location.hash, navigate]);
+  // Once the wallet has claimed the invite the token goes, and an old-form link opened over it earlier no
+  // longer matters: the page must not turn into "This link cannot be used" in the middle of the flow.
   const taken = useCallback(() => {
     inviteLink.clear();
     setToken(null);
+    setRefused(false);
   }, []);
 
   if (session.restoring)
@@ -451,7 +454,7 @@ function SignedIn({ token, chain, onTaken }: { token: string | null; chain: Chai
 
   // Ask the cluster for a place (and the fees). An invite may ask only a few times, so the page asks by
   // itself once, when the checks pass; after that only the provider does, at "Start earning" or on the
-  // deposit's row. Until there is a place, nothing is registered.
+  // deposit's row (the join's, once the deposit is down). Until there is a place, nothing is registered.
   const inviteId = inv?.id;
   const online = !!inv?.machine?.online;
   const [asking, setAsking] = useState(false);
@@ -594,7 +597,7 @@ function SignedIn({ token, chain, onTaken }: { token: string | null; chain: Chai
           rows={view.earn}
           done="Done"
           action={(r) =>
-            r.state !== 'act' ? null : r.key === 'deposit' ? (
+            r.state !== 'act' ? null : r.key === 'deposit' || r.key === 'join' ? (
               <Button size="small" variant="contained" disabled={asking} onClick={() => void askForPlace()}>
                 Ask for a place again
               </Button>

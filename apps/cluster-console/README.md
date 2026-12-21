@@ -72,8 +72,9 @@ The old addresses `/placements`, `/egress`, `/usage`, `/sandboxes/placements` an
 ## Provider role: connecting a machine
 
 `/provider/connect` (T30) brings a provider's own machine into the cluster. It is one page outside the shell, with three
-steps. It works signed out, by an invite link `/provider/connect#invite=<token>` (`?invite=` too). The token is taken out
-of the address at once and kept for the tab until a wallet claims it.
+steps. It works signed out, by an invite link `/provider/connect#invite=<token>`. The token is taken out
+of the address at once and kept for the tab until a wallet claims it. An old `?invite=<token>` link is refused: web servers
+log query strings, so the page asks for the link to be revoked and a new one sent.
 
 1. **Set up a node.** The page shows the install command with a join code made from the link, then the checks from outside,
    each with what to do when it fails. The cluster does not test inference, sandboxes or storage yet; those rows say so.
