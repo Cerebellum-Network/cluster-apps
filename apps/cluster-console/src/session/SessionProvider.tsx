@@ -20,6 +20,9 @@ export interface Session {
   signOut: () => void;
   /** Why the last session ended or could not be restored, if not a plain expiry. */
   error: string | null;
+  /** A session is stored but the backend could not be asked about it (`error` says why): `retry` asks again. */
+  unconfirmed: boolean;
+  retry: () => void;
   api: ConsoleApi;
 }
 
@@ -45,16 +48,21 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [info, setInfo] = useState<SessionInfo | null>(null);
   const [restoring, setRestoring] = useState(() => tokenRef.current !== null);
   const [error, setError] = useState<string | null>(null);
+  const [unconfirmed, setUnconfirmed] = useState(false);
+  const shown = useRef<string | null>(null);
+  shown.current = info?.account ?? null;
 
   const drop = useCallback(() => {
     tokenRef.current = null;
     clearStored();
     setInfo(null);
+    setRestoring(false);
+    setUnconfirmed(false);
   }, []);
 
   // A stored session is used only after the backend confirms it (and re-reads
   // the roles from the blockchain). Only a 401 ends it: a backend that is down or
-  // restarting says nothing about the session, so it is kept for the next load.
+  // restarting says nothing about the session, so it is kept, for `retry` or the next load.
   const confirm = useCallback(async () => {
     const token = tokenRef.current;
     if (!token) return;
@@ -63,32 +71,38 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       if (tokenRef.current !== token) return;
       setError(null);
       setInfo(s);
+      setUnconfirmed(false);
+      setRestoring(false);
     } catch (e) {
       if (tokenRef.current !== token) return;
-      if (e instanceof ApiError && e.isUnauthorized) drop();
-      else setError(describeError(e));
+      if (e instanceof ApiError && e.isUnauthorized) {
+        drop();
+        return;
+      }
+      setError(describeError(e));
+      setUnconfirmed(true);
+      setRestoring(false);
     }
   }, [api, drop]);
 
-  useEffect(() => {
-    let live = true;
-    void confirm().finally(() => live && setRestoring(false));
-    return () => {
-      live = false;
-    };
-  }, [confirm]);
+  useEffect(() => void confirm(), [confirm]);
 
   // The session is the browser's, not the tab's: follow a sign-in, a sign-out or
   // another wallet from another tab. The store is read, not the event, which may be late.
   useEffect(() => {
     const onStorage = () => {
-      const token = loadStored()?.token ?? null;
-      if (token === tokenRef.current) return;
-      if (!token) {
+      const stored = loadStored();
+      if ((stored?.token ?? null) === tokenRef.current) return;
+      if (!stored) {
         drop();
         return;
       }
-      tokenRef.current = token;
+      tokenRef.current = stored.token;
+      if (stored.account !== shown.current) {
+        // Another wallet: the pages of the one before go at once, whatever the backend answers.
+        setInfo(null);
+        setRestoring(true);
+      }
       void confirm();
     };
     window.addEventListener('storage', onStorage);
@@ -107,11 +121,19 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       restoring,
       info,
       error,
+      unconfirmed,
+      retry: () => {
+        setError(null);
+        setRestoring(true);
+        void confirm();
+      },
       api,
       adopt: (s) => {
         tokenRef.current = s.session ?? null;
         if (s.session) saveStored({ token: s.session, account: s.account, expiresAt: s.expires_at });
         setError(null);
+        setUnconfirmed(false);
+        setRestoring(false);
         setInfo({ ...s, session: undefined });
       },
       signOut: () => {
@@ -119,7 +141,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         setError(null);
       },
     }),
-    [restoring, info, error, api, drop],
+    [restoring, info, error, unconfirmed, api, confirm, drop],
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;

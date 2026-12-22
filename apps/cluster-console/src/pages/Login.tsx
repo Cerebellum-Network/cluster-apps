@@ -37,6 +37,7 @@ const PHASE: Record<Exclude<SignInPhase, 'idle' | 'needs-click'>, string> = {
 };
 
 function SignIn() {
+  const { unconfirmed, retry } = useSession();
   const s = useWalletSignIn();
   return (
     <Stack
@@ -66,6 +67,16 @@ function SignIn() {
           For the cluster manager. Your role is read from the blockchain when you sign in.
         </Typography>
 
+        {unconfirmed && !s.busy && (
+          <Stack spacing={1.25} sx={{ marginTop: 3 }}>
+            <Typography sx={text.secondary}>
+              You are still signed in, but the console could not check it. You don’t need to sign in again.
+            </Typography>
+            <Button variant="outlined" size="large" fullWidth onClick={retry}>
+              Try again
+            </Button>
+          </Stack>
+        )}
         <Stack spacing={1.25} sx={{ marginTop: 3.5 }}>
           {s.phase === 'needs-click' ? (
             <>
