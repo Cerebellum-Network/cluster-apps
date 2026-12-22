@@ -15,7 +15,8 @@
  *   Dragon 2 testnet   test.dragon-2.xyz
  *
  * The developer docs are one site for the whole network, not a service of each cluster (src/docs/docsConfig.ts), so
- * a `docs.` host names no cluster domain.
+ * `docs.` is not a service label: `domainOfService` reads no cluster domain from a `docs.` host, while
+ * `normalizeDomain`, given one as a `clusterDomain`, keeps it whole like any other name (`docs.test.dragon-2.xyz`).
  *
  * A deployment's `config.js` may still name a service by an older host (`agent-gateway.`, `inference-gateway.`,
  * `ddc-s3-gateway.`). Such a URL still tells the domain, and the console may call it for its own requests, but
@@ -35,8 +36,12 @@ const OLD_SERVICE_HOSTS = ['agent-gateway', 'inference-gateway', 'ddc-s3-gateway
 const isServiceLabel = (label: string): boolean =>
   (SERVICES as readonly string[]).includes(label) || (OLD_SERVICE_HOSTS as readonly string[]).includes(label);
 
-/** A DNS name of two labels or more, each of letters, digits and inner hyphens. */
-const HOSTNAME = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/;
+/**
+ * A DNS name of two labels or more, each of letters, digits and inner hyphens, the last not all digits: an IP address
+ * (`127.0.0.1`) is no cluster domain.
+ */
+const HOSTNAME =
+  /^(?=.{1,253}$)(?!.*\.[0-9]+$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/;
 
 const trim = (v: string) => v.trim().replace(/\/+$/, '');
 
@@ -51,8 +56,11 @@ function urlOf(value: string): URL | null {
   }
 }
 
-/** The host of `value`: a bare name or a URL, lowercased, without scheme, port, path or trailing dot. */
-function hostOf(value: string): string {
+/**
+ * The host of `value`: a bare name or a URL, lowercased, without scheme, port, path or trailing dot; '' when it does not
+ * parse. What a snippet names a host by (`--host`, an `--allow` rule): never with a port.
+ */
+export function hostOf(value: string): string {
   return urlOf(value)?.hostname.replace(/\.$/, '') ?? '';
 }
 

@@ -38,19 +38,27 @@ describe('onClusterModel', () => {
 
 describe('examplesOnCluster', () => {
   it('sets the downloaded files’ base_url to this cluster’s inference API, naming no other address', () => {
-    expect(examplesOnCluster(D2)).toBe(
+    expect(examplesOnCluster(D2).split('\n')).toEqual([
       `perl -pi -e 's#"base_url": "[^"]*"#"base_url": "https://api.test.dragon-2.xyz/inference/anthropic"#' research.json sre.json`,
-    );
+      `for f in research.json sre.json; do grep -qF '"base_url": "https://api.test.dragon-2.xyz/inference/anthropic"' "$f" || echo "$f: base_url not set, edit it by hand" >&2; done`,
+    ]);
     expect(examplesSetup(D2).split('\n')).toEqual([
       "# The example definitions: assets of the CLI's release",
       EXAMPLES_DOWNLOAD,
       "# Point their model at this cluster's inference API",
-      examplesOnCluster(D2),
+      ...examplesOnCluster(D2).split('\n'),
     ]);
+  });
+
+  it('checks each file afterwards, so a rewrite that matched nothing does not pass in silence', () => {
+    const check = examplesOnCluster(D2).split('\n')[1];
+    for (const e of RELEASE_EXAMPLES) expect(check).toContain(` ${e.file}`);
+    expect(check).toContain(`grep -qF '"base_url": "${D2}"' "$f" || echo`);
   });
 
   it('is there on devnet too: the release’s assets name an older address', () => {
     expect(examplesOnCluster(`${EXAMPLES_MODEL_URL}/`)).toContain(`"base_url": "${EXAMPLES_MODEL_URL}"#'`);
+    expect(examplesOnCluster(`${EXAMPLES_MODEL_URL}/`)).toContain(`grep -qF '"base_url": "${EXAMPLES_MODEL_URL}"'`);
     expect(examplesOnCluster('')).toBe('');
     expect(examplesSetup('').split('\n')).toHaveLength(2);
   });
@@ -70,5 +78,10 @@ describe('the model key', () => {
     );
     expect(pythonModelKey('')).toBe('cere.Secret.set_from_login("ddc-inference")');
     expect(cliModelKey('')).toBe('cere secret set ddc-inference --from-login');
+  });
+
+  it('names the host without a port, as every other snippet does', () => {
+    expect(cliModelKey('http://localhost:8083')).toBe('cere secret set ddc-inference --from-login --host localhost');
+    expect(pythonModelKey('http://localhost:8083')).toContain('hosts=["localhost"])');
   });
 });

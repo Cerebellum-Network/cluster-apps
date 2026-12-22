@@ -6,6 +6,7 @@ describe('tokenSecretHosts', () => {
   it('sends the token to this cluster’s inference API host by default', () => {
     expect(tokenSecretHosts(undefined, 'https://api.test.dragon-2.xyz/inference')).toEqual(['api.test.dragon-2.xyz']);
     expect(tokenSecretHosts([], 'https://api.test.dragon-2.xyz/inference')).toEqual(['api.test.dragon-2.xyz']);
+    expect(tokenSecretHosts(undefined, 'http://localhost:8083')).toEqual(['localhost']);
   });
 
   it('or to the model’s own host when one is given', () => {

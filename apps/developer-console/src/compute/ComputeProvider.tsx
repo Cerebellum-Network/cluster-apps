@@ -5,6 +5,7 @@
  */
 import { createContext, useCallback, useContext, useMemo, type ReactNode } from 'react';
 
+import { hostOf } from '~/cluster/clusterDomain';
 import { inferenceConfig } from '~/inference/inferenceConfig';
 import { useOwnerBuckets } from '~/inference/useInference';
 import { createComputeClient, type ComputeClient } from './client';
@@ -58,12 +59,7 @@ export interface Compute {
  */
 export function tokenSecretHosts(hosts: string[] | undefined, inferenceApiUrl: string): string[] {
   if (hosts?.length) return hosts;
-  let host = '';
-  try {
-    host = new URL(inferenceApiUrl).hostname;
-  } catch {
-    /* no inference API */
-  }
+  const host = hostOf(inferenceApiUrl);
   if (!host) throw new Error('this console knows no inference API to bind the token to');
   return [host];
 }

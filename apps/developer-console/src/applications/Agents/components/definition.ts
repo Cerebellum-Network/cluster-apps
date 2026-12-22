@@ -1,4 +1,4 @@
-import { inferenceDomainOf, serviceUrl } from '~/cluster/clusterDomain';
+import { hostOf, inferenceDomainOf, serviceUrl } from '~/cluster/clusterDomain';
 import type { AgentDefinition } from '~/compute/agentDefinition';
 import { credentialsFor, ruleCredentials } from '~/compute/credentials';
 import type { SecretSummary } from '~/compute/types';
@@ -36,14 +36,6 @@ export const agentPath = (bucket: string, name: string) =>
 export function consoleForModel(baseUrl: string): string | null {
   return serviceUrl(inferenceDomainOf(baseUrl), 'developer') || null;
 }
-
-const hostOf = (url: string): string => {
-  try {
-    return new URL(url).hostname;
-  } catch {
-    return '';
-  }
-};
 
 /**
  * Whether a model at `baseUrl` is on this console's own inference API (`inferenceApiUrl`, `https://api.<domain>/inference`),

@@ -81,12 +81,18 @@ export const EXAMPLES_DOWNLOAD = `gh release download ${EXAMPLES_RELEASE} -R Cer
 ).join(' ')}`;
 
 /**
- * The shell line that points the downloaded examples' model at the Anthropic-compatible base URL `modelBaseUrl`
- * (`https://api.<domain>/inference/anthropic`): it sets each file's `base_url` (perl, the same on macOS and Linux). The
- * release's assets name an older address, so the line is there on every cluster; '' without an inference API.
+ * The shell lines that point the downloaded examples' model at the Anthropic-compatible base URL `modelBaseUrl`
+ * (`https://api.<domain>/inference/anthropic`): one sets each file's `base_url` (perl, the same on macOS and Linux),
+ * and the next checks each file now has it, so that a rewrite that matched nothing (no perl, or the release's JSON
+ * written differently) says so instead of leaving the files on another cluster. The release's assets name an older
+ * address, so the lines are there on every cluster; '' without an inference API.
  */
 export function examplesOnCluster(modelBaseUrl: string = anthropicBaseUrl()): string {
   const url = trim(modelBaseUrl);
   if (!url) return '';
-  return `perl -pi -e 's#"base_url": "[^"]*"#"base_url": "${url}"#' ${RELEASE_EXAMPLES.map((e) => e.file).join(' ')}`;
+  const files = RELEASE_EXAMPLES.map((e) => e.file).join(' ');
+  return [
+    `perl -pi -e 's#"base_url": "[^"]*"#"base_url": "${url}"#' ${files}`,
+    `for f in ${files}; do grep -qF '"base_url": "${url}"' "$f" || echo "$f: base_url not set, edit it by hand" >&2; done`,
+  ].join('\n');
 }

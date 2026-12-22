@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   clusterDomainFrom,
   domainOfService,
+  hostOf,
   inferenceApiUrl,
   inferenceDomainOf,
   inferenceUrl,
@@ -20,7 +21,7 @@ describe('normalizeDomain', () => {
     expect(normalizeDomain('api.compute.dev.ddcdragon.com')).toBe('compute.dev.ddcdragon.com');
     expect(normalizeDomain('https://s3.test.dragon-2.xyz')).toBe('test.dragon-2.xyz');
     expect(normalizeDomain('compute.test.ddcdragon.com.')).toBe('compute.test.ddcdragon.com');
-    // The docs are one site for the network: a docs. host is not a service of a cluster.
+    // The docs are one site for the network: docs. is no service label, so a docs. host is kept whole.
     expect(normalizeDomain('https://docs.test.dragon-2.xyz/')).toBe('docs.test.dragon-2.xyz');
   });
 
@@ -28,6 +29,20 @@ describe('normalizeDomain', () => {
     for (const v of ['', '  ', 'localhost', 'localhost:5173', 'api.xyz', 'not a domain', undefined, null, 42]) {
       expect(normalizeDomain(v)).toBe('');
     }
+  });
+
+  it('is empty for an IP address, with or without a service label, so no api.<IP> is ever built', () => {
+    for (const v of [
+      '127.0.0.1',
+      'https://127.0.0.1:5173/',
+      'api.127.0.0.1',
+      'developer.10.0.0.7',
+      '[::1]',
+      'a.b.123',
+    ]) {
+      expect(normalizeDomain(v)).toBe('');
+    }
+    expect(normalizeDomain('127.0.0.1.nip.io')).toBe('127.0.0.1.nip.io');
   });
 });
 
@@ -49,6 +64,7 @@ describe('domainOfService', () => {
     expect(domainOfService('https://docs.compute.dev.ddcdragon.com/?cluster=test.dragon-2.xyz')).toBe('');
     expect(domainOfService('https://storage.test.dragon-2.xyz')).toBe('');
     expect(domainOfService('http://localhost:8083')).toBe('');
+    expect(domainOfService('https://api.127.0.0.1:8080/inference')).toBe('');
     expect(domainOfService(undefined)).toBe('');
   });
 });
@@ -77,9 +93,22 @@ describe('clusterDomainFrom', () => {
 
   it('is empty when nothing names one, rather than guessing a cluster', () => {
     expect(clusterDomainFrom({ host: 'localhost' })).toBe('');
+    expect(clusterDomainFrom({ host: 'localhost:5173', serviceUrls: ['http://localhost:8083'] })).toBe('');
+    expect(clusterDomainFrom({ configured: '127.0.0.1', host: '127.0.0.1:5173' })).toBe('');
+    expect(clusterDomainFrom({ host: 'developer.127.0.0.1' })).toBe('');
     expect(clusterDomainFrom({ host: 'localhost', serviceUrls: ['https://docs.compute.dev.ddcdragon.com'] })).toBe('');
     expect(clusterDomainFrom({ host: 'console.example.com', serviceUrls: ['https://inference.example.com'] })).toBe('');
     expect(clusterDomainFrom({})).toBe('');
+  });
+});
+
+describe('hostOf', () => {
+  it('is the hostname a snippet names: no scheme, port, path or trailing dot', () => {
+    expect(hostOf('https://api.test.dragon-2.xyz/inference')).toBe('api.test.dragon-2.xyz');
+    expect(hostOf('http://localhost:8083/')).toBe('localhost');
+    expect(hostOf('API.Test.Dragon-2.xyz.:443')).toBe('api.test.dragon-2.xyz');
+    expect(hostOf('not a url/x')).toBe('');
+    expect(hostOf('')).toBe('');
   });
 });
 
