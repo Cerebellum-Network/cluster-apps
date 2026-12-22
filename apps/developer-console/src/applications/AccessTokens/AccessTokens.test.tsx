@@ -11,7 +11,7 @@ vi.mock('../../hooks', async (importOriginal) => ({
   useAccount: () => ({
     buckets: [{ name: 'agents-4116' }],
     bucketsError: null,
-    createS3Credential: async () => ({ accessKeyId: 'AKID', secretAccessKey: 'shh' }),
+    createS3Credential: async () => ({ accessKeyId: 'AKID', secretAccessKey: 'shh', region: 'us-west-1' }),
   }),
 }));
 vi.mock('../../inference/useInference', async (importOriginal) => ({
@@ -23,19 +23,33 @@ vi.mock('../../compute/walletSigning', async (importOriginal) => ({
   useCanSign: () => true,
 }));
 
-const DEV = 'https://api.compute.dev.ddcdragon.com';
-const TEST = 'https://agent-gateway.compute.test.ddcdragon.com';
-const gateway = vi.hoisted(() => ({ url: '' }));
-vi.mock('../../compute/computeConfig', async (importOriginal) => {
-  const real = await importOriginal<typeof import('../../compute/computeConfig')>();
+const cluster = vi.hoisted(() => ({ domain: '', name: '' }));
+vi.mock('../../cluster/clusterConfig', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../cluster/clusterConfig')>();
   return {
     ...real,
-    computeConfig: {
-      ...real.computeConfig,
-      get gatewayUrl() {
-        return gateway.url;
+    clusterConfig: {
+      ...real.clusterConfig,
+      get domain() {
+        return cluster.domain;
+      },
+      get clusterName() {
+        return cluster.name;
       },
     },
+  };
+});
+// The console's own gateway as a testnet's /config.js still sets it; the page must show the cluster's api. host instead.
+const GATEWAY = vi.hoisted(() => 'https://agent-gateway.test.dragon-2.xyz');
+vi.mock('../../compute/computeConfig', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../compute/computeConfig')>();
+  return { ...real, computeConfig: { ...real.computeConfig, gatewayUrl: GATEWAY } };
+});
+vi.mock('../../storage/storageConfig', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../storage/storageConfig')>();
+  return {
+    ...real,
+    storageConfig: { ...real.storageConfig, ddcS3GatewayUrl: 'https://ddc-s3-gateway.test.dragon-2.xyz' },
   };
 });
 
@@ -64,8 +78,9 @@ const headings = (host: HTMLElement) => [...host.querySelectorAll('h2')].map((h)
 
 describe('Access tokens', () => {
   beforeEach(() => {
-    // A console of another network than the CLI's default.
-    gateway.url = TEST;
+    // The Dragon 2 testnet console.
+    cluster.domain = 'test.dragon-2.xyz';
+    cluster.name = 'Dragon 2 (TESTNET)';
   });
 
   it('offers an S3 credential for any S3 client, with nothing about agents', async () => {
@@ -74,6 +89,12 @@ describe('Access tokens', () => {
       expect(headings(host)).toEqual(['On your own computer', 'A token for CI', 'S3 credential']);
       await createCredential(host);
       expect(host.textContent).toContain('export AWS_ACCESS_KEY_ID=AKID\n');
+      // The cluster's S3 API, s3.<domain> (not the older host its config.js sets), and the region the gateway gave
+      // the credential, not devnet's.
+      expect(host.textContent).toContain('export AWS_ENDPOINT_URL=https://s3.test.dragon-2.xyz\n');
+      expect(host.textContent).not.toContain('ddc-s3-gateway');
+      expect(host.textContent).toContain('export AWS_REGION=us-west-1\n');
+      expect(host.textContent).not.toContain('eu-central-1');
       expect(host.textContent).not.toMatch(/agent definitions|cere agent|--s3-|Experimental/i);
       close();
     }
@@ -86,22 +107,36 @@ describe('Access tokens', () => {
     expect(headings(host)).not.toContain('S3 credential');
     await createCredential(host);
     expect(host.textContent).toContain('cere login --s3-access-key-id AKID --s3-bucket agents-4116');
+    expect(host.textContent).toContain('--s3-endpoint https://s3.test.dragon-2.xyz --s3-secret-stdin');
+    expect(host.textContent).not.toContain('ddc-s3-gateway');
     close();
   });
 
-  it('signs the CLI in to this console’s gateway, with a browser and without', () => {
+  it('signs the CLI in to this console’s cluster, with a browser and without, and in CI', () => {
     const { host, close } = open();
-    expect(host.textContent).toContain(`cere login --api-url ${TEST}`);
-    expect(host.textContent).toContain(`cere login --no-browser --api-url ${TEST}`);
-    expect(host.textContent).toContain(`cere login --token-stdin --api-url ${TEST}`);
+    const login = 'cere login --url test.dragon-2.xyz --profile dragon-2-testnet --default';
+    expect(host.textContent).toContain(login);
+    expect(host.textContent).toContain(`${login} --no-browser`);
+    expect(host.textContent).toContain(`printenv CERE_TOKEN |\n  ${login} --token-stdin`);
+    expect(host.textContent).toContain('CERE_API_URL=https://api.test.dragon-2.xyz');
+    expect(host.textContent).not.toContain('agent-gateway');
     close();
   });
 
-  it('prints plain sign-ins on the gateway the CLI takes by default, for CI too', () => {
-    gateway.url = DEV;
+  it('gives the same sign-in for cere 0.1.x, on the cluster’s API', () => {
     const { host, close } = open();
-    expect(host.textContent).toContain('printenv CERE_TOKEN | cere login --token-stdin');
-    expect(host.textContent).not.toContain('--api-url');
+    expect(host.textContent).toContain('needs cere 0.2.0 or later');
+    expect(host.textContent).toContain(
+      'cere login --api-url https://api.test.dragon-2.xyz --console-url https://developer.test.dragon-2.xyz',
+    );
+    close();
+  });
+
+  it('prints a plain sign-in, and no note, where the console knows no cluster', () => {
+    cluster.domain = '';
+    const { host, close } = open();
+    expect(host.textContent).toContain('printenv CERE_TOKEN |\n  cere login --token-stdin');
+    expect(host.textContent).not.toMatch(/--url|--api-url|0\.1\.x/);
     close();
   });
 });

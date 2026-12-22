@@ -54,10 +54,19 @@ describe('TokenSecretButton', () => {
 
     await act(async () => button.click());
     await flush();
-    expect(store).toHaveBeenCalledWith('ddc-inference');
+    // No hosts: the provider binds it to this cluster's inference API host.
+    expect(store).toHaveBeenCalledWith('ddc-inference', undefined);
     expect(onStored).toHaveBeenCalledTimes(1);
     expect(host.textContent).toContain('Stored ddc-inference: this console’s access token for compute bucket 4116.');
     expect(host.textContent).toContain(`It stops working when that token expires, ${fmtDateTime(EXPIRES)}`);
+  });
+
+  it('binds it to the model’s host when it is given one', async () => {
+    const store = vi.fn(async () => {});
+    const button = await render(compute(store), { hosts: ['inference-gateway.compute.dev.ddcdragon.com'] });
+    await act(async () => button.click());
+    await flush();
+    expect(store).toHaveBeenCalledWith('ddc-inference', ['inference-gateway.compute.dev.ddcdragon.com']);
   });
 
   it('says it replaces a secret the bucket already holds', async () => {

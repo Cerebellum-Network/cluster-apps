@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import { parseAgentDefinition } from '../../../compute/agentDefinition';
 import type { SecretSummary } from '../../../compute/types';
-import { AGENT_EXAMPLES } from '../examples';
+import { AGENT_EXAMPLES, RELEASE_EXAMPLES } from '../examples';
 import {
   definitionFromForm,
   emptyForm,
@@ -162,7 +162,7 @@ describe('definitionFromForm', () => {
 const readExample = (file: string) => readFileSync(new URL(`../examples/${file}`, import.meta.url), 'utf8');
 
 describe('formFromDefinition', () => {
-  it.each(AGENT_EXAMPLES.map((e) => [e.file, e] as const))(
+  it.each(RELEASE_EXAMPLES.map((e) => [e.file, e] as const))(
     'gives back %s field for field, in its order, as the import dialog would save it',
     (file, e) => {
       const { def, errors } = definitionFromForm(formFromDefinition(e.def));
@@ -174,7 +174,12 @@ describe('formFromDefinition', () => {
   );
 
   it('shows a container command as one line the form splits back', () => {
-    const lg = AGENT_EXAMPLES.find((e) => e.def.harness === 'container')!.def;
+    const lg = {
+      ...AGENT_EXAMPLES[0].def,
+      harness: 'container' as const,
+      image: 'cerebellumnetwork/ddc-example-langgraph-agent:0.1.1',
+      command: ['/app/entrypoint.sh', 'python', '/app/agent.py'],
+    };
     expect(formFromDefinition(lg).command).toBe('/app/entrypoint.sh python /app/agent.py');
     expect(formFromDefinition({ ...lg, command: ['sh', '-c', 'echo "a b"'] }).command).toBe(`sh -c 'echo "a b"'`);
   });

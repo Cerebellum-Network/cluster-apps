@@ -10,7 +10,7 @@ import { saveAgent, type StoredAgent } from '~/compute/agentStore';
 import { errorMessage } from '~/compute/client';
 import { useCanSign } from '~/compute/walletSigning';
 import { mono, text } from '~/theme/tokens';
-import { EXAMPLES_RELEASE } from '../examples';
+import { AGENT_EXAMPLES, EXAMPLES_DOWNLOAD } from '../examples';
 import StorageBucketField, { useStorageBucket } from './StorageBucketField';
 
 /**
@@ -78,9 +78,23 @@ const AddDefinitionDialog = ({
             </Box>{' '}
             JSON document. The examples are assets of the CLI’s release:{' '}
             <Box component="span" sx={{ fontFamily: mono }}>
-              gh release download {EXAMPLES_RELEASE} -R Cerebellum-Network/ddc-node -p &apos;*.json&apos;
+              {EXAMPLES_DOWNLOAD}
             </Box>
             .
+            {AGENT_EXAMPLES[0].def.model.base_url && (
+              <>
+                {' '}
+                On this cluster, set their{' '}
+                <Box component="span" sx={{ fontFamily: mono }}>
+                  model.base_url
+                </Box>{' '}
+                to{' '}
+                <Box component="span" sx={{ fontFamily: mono }}>
+                  {AGENT_EXAMPLES[0].def.model.base_url}
+                </Box>
+                , its inference API.
+              </>
+            )}
           </Typography>
           <StorageBucketField choice={choice} fixed={initial?.bucket} />
           {!initial && (

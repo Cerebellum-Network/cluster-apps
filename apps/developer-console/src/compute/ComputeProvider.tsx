@@ -5,6 +5,7 @@
  */
 import { createContext, useCallback, useContext, useMemo, type ReactNode } from 'react';
 
+import { hostOf } from '~/cluster/clusterDomain';
 import { inferenceConfig } from '~/inference/inferenceConfig';
 import { useOwnerBuckets } from '~/inference/useInference';
 import { createComputeClient, type ComputeClient } from './client';
@@ -45,10 +46,22 @@ export interface Compute {
   tokenExpiresAt: number | null;
   /**
    * Store the console's COMPUTE token as the bucket secret `name`, `Authorization: Bearer <token>`, through the
-   * gateway's write-only secrets API. The inference gateway of the same network takes that token as the model key
-   * for this bucket; the secret stops working at `tokenExpiresAt`. Null until `status` is `ready`.
+   * gateway's write-only secrets API. The inference API of the same cluster takes that token as the model key for
+   * this bucket; the secret stops working at `tokenExpiresAt`. It is sent only to `hosts`, by default the inference
+   * API's host (`api.<domain>`). Null until `status` is `ready`.
    */
-  storeTokenAsSecret: ((name: string) => Promise<void>) | null;
+  storeTokenAsSecret: ((name: string, hosts?: string[]) => Promise<void>) | null;
+}
+
+/**
+ * The hosts the console's token is sent to as a model key: the given ones (a definition's model host), else the host of
+ * this cluster's inference API (`api.<domain>`), the only place it is a model key. Throws rather than store it unbound.
+ */
+export function tokenSecretHosts(hosts: string[] | undefined, inferenceApiUrl: string): string[] {
+  if (hosts?.length) return hosts;
+  const host = hostOf(inferenceApiUrl);
+  if (!host) throw new Error('this console knows no inference API to bind the token to');
+  return [host];
 }
 
 const TOKEN_MESSAGES = {
@@ -69,15 +82,17 @@ export function ComputeProvider({ children }: { children: ReactNode }) {
   const tokenExpiresAt = state.kind === 'ready' ? state.expiresAt : null;
   const client = useMemo(() => (key ? createComputeClient(key) : null), [key]);
   const storeToken = useCallback(
-    (name: string) =>
+    (name: string, hosts?: string[]) =>
       client && key
-        ? client.putSecret(name, {
-            type: 'header',
-            header: 'Authorization',
-            value: `Bearer ${key}`,
-            // The token is a key only for this network's inference gateway: bind it there and nowhere else.
-            hosts: [new URL(inferenceConfig.gatewayUrl).hostname],
-          })
+        ? Promise.resolve().then(() =>
+            client.putSecret(name, {
+              type: 'header',
+              header: 'Authorization',
+              value: `Bearer ${key}`,
+              // The token is the model key on this cluster's inference API: bind it there and nowhere else.
+              hosts: tokenSecretHosts(hosts, inferenceConfig.apiUrl),
+            }),
+          )
         : Promise.reject(new Error('the compute client is not ready')),
     [client, key],
   );
@@ -88,9 +103,9 @@ export function ComputeProvider({ children }: { children: ReactNode }) {
     if (!configured) {
       status = 'not-configured';
       error = {
-        message: `This console has no sandbox API for ${computeConfig.network}. Sandboxes run on devnet.`,
+        message: 'This console doesn’t know its cluster’s sandbox API.',
         detail:
-          'Set compute.gatewayUrl in /config.js (VITE_COMPUTE_GATEWAY_URL for a local run) to the sandbox API of the network the console bills, or run the console against devnet (apps/developer-console/README.md).',
+          'Set clusterDomain (or compute.gatewayUrl) in /config.js, VITE_CLUSTER_DOMAIN or VITE_COMPUTE_GATEWAY_URL for a local run (apps/developer-console/README.md).',
       };
     } else if (bucketsError) {
       status = 'buckets-error';

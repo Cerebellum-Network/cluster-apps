@@ -4,9 +4,9 @@ import { cliLogin } from '~/compute/cliLogin';
  * The canonical quickstart, verbatim: the CLI and Python SDK's own text (ddc-node
  * `docs/compute/sandboxes/README.md`, quickstart section, and `API.md` 3.10), one
  * block per tab. The console shows it exactly as written, so a reader can diff the
- * page against the docs. Change it there first, then here. Two things differ: off the
- * CLI's default network the sign-in names this console's gateway (compute/cliLogin.ts), and
- * the sandbox is labelled `agent=quickstart`, as "Try it here" labels its own.
+ * page against the docs. Change it there first, then here. Two things differ: the sign-in
+ * names this console's cluster (`--url <domain>`, compute/cliLogin.ts), and the sandbox is
+ * labelled `agent=quickstart`, as "Try it here" labels its own.
  */
 export const QUICKSTART_CLI = `pip install cere
 ${cliLogin()}

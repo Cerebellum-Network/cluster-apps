@@ -1,22 +1,25 @@
 import { describe, expect, it } from 'vitest';
 
-import { computeGatewayUrl, GATEWAY_BY_NETWORK } from './computeConfig';
+import { computeGatewayUrl } from './computeConfig';
 
 describe('computeGatewayUrl', () => {
-  it('follows the network when nothing is configured', () => {
-    expect(computeGatewayUrl('devnet')).toBe('https://agent-gateway.compute.dev.ddcdragon.com');
-    expect(computeGatewayUrl('devnet')).toBe(GATEWAY_BY_NETWORK.devnet);
+  it('is the cluster’s API when nothing is configured', () => {
+    expect(computeGatewayUrl('compute.dev.ddcdragon.com')).toBe('https://api.compute.dev.ddcdragon.com');
+    expect(computeGatewayUrl('test.dragon-2.xyz')).toBe('https://api.test.dragon-2.xyz');
   });
 
-  it('has no gateway for a network without sandboxes, instead of calling another network’s', () => {
-    expect(computeGatewayUrl('testnet')).toBe('');
-    expect(computeGatewayUrl('mainnet')).toBe('');
+  it('tells the two testnets apart', () => {
+    expect(computeGatewayUrl('compute.test.ddcdragon.com')).toBe('https://api.compute.test.ddcdragon.com');
+  });
+
+  it('has no gateway without a domain, instead of calling another cluster’s', () => {
+    expect(computeGatewayUrl('')).toBe('');
   });
 
   it('takes the configured URL over the default, without a trailing slash', () => {
-    expect(computeGatewayUrl('testnet', 'https://agent-gateway.compute.test.ddcdragon.com/')).toBe(
+    expect(computeGatewayUrl('test.dragon-2.xyz', 'https://agent-gateway.compute.test.ddcdragon.com/')).toBe(
       'https://agent-gateway.compute.test.ddcdragon.com',
     );
-    expect(computeGatewayUrl('devnet', 'http://localhost:8083')).toBe('http://localhost:8083');
+    expect(computeGatewayUrl('', 'http://localhost:8083')).toBe('http://localhost:8083');
   });
 });

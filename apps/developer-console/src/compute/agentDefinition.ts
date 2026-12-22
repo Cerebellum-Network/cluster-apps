@@ -11,7 +11,7 @@ export const AGENT_SCHEMA = 'cere.agent/v1';
 export type Harness = 'claude-code' | 'container';
 
 export interface AgentModel {
-  /** The Anthropic-compatible endpoint, e.g. `https://inference-gateway.…/anthropic`. */
+  /** The Anthropic-compatible endpoint, e.g. a cluster's inference API, `https://api.<domain>/inference/anthropic`. */
   base_url: string;
   model: string;
   /** The bucket secret the egress proxy injects on calls to the model host. */

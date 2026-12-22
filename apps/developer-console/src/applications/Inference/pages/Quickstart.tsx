@@ -393,13 +393,13 @@ const QuickstartBody = () => {
             <Stack spacing={2}>
               {tab === 'claude-code' && (
                 <Typography variant="body2" color="text.secondary">
-                  Point Claude Code at the gateway’s Anthropic-compatible endpoint. Restart Claude Code after changing
-                  the settings.
+                  Point Claude Code at the inference API’s Anthropic-compatible endpoint. Restart Claude Code after
+                  changing the settings.
                 </Typography>
               )}
               {tab === 'speech' && (
                 <Typography variant="body2" color="text.secondary">
-                  Speech-to-text models take plain HTTP, not the chat SDKs.
+                  Speech-to-text models take an audio file on the OpenAI audio API, under the same base URL.
                 </Typography>
               )}
               {blocks.map((b, i) => (

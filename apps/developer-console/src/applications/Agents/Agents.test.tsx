@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ComputeClient } from '../../compute/client';
 import type { Compute, ComputeStatus } from '../../compute/ComputeProvider';
 import type { Polled } from '../../compute/hooks';
-import { EMPTY_USAGE, type Sandbox } from '../../compute/types';
+import { EMPTY_USAGE, type Sandbox, type SecretSummary } from '../../compute/types';
 import { AGENT_EXAMPLES } from './examples';
 import Agents from './Agents';
 
@@ -52,6 +52,8 @@ const polled = <T,>(data: T): Polled<T> => ({ data, error: null, loading: false,
 const client = new Proxy({}, { get: (_, k) => (k === 'then' ? undefined : () => new Promise(() => {})) });
 
 let status: ComputeStatus = 'ready';
+/** The bucket's secrets, as GET /v1/secrets lists them. */
+let secretList: SecretSummary[] = [];
 const compute = (): Compute => ({
   status,
   bucketId: '4116',
@@ -67,8 +69,22 @@ const compute = (): Compute => ({
   storeTokenAsSecret: status === 'ready' ? async () => {} : null,
 });
 
-// A console of another network than the CLI's default.
-const gatewayUrl = vi.hoisted(() => 'https://agent-gateway.compute.test.ddcdragon.com');
+// The Dragon 2 testnet console: another cluster than the release examples' (devnet).
+const gatewayUrl = vi.hoisted(() => 'https://api.test.dragon-2.xyz');
+vi.mock('../../cluster/clusterConfig', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../cluster/clusterConfig')>();
+  return {
+    ...real,
+    clusterConfig: { ...real.clusterConfig, domain: 'test.dragon-2.xyz', clusterName: 'Dragon 2 (TESTNET)' },
+  };
+});
+vi.mock('../../inference/inferenceConfig', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../inference/inferenceConfig')>();
+  return {
+    ...real,
+    inferenceConfig: { ...real.inferenceConfig, gatewayUrl: 'https://inference-gateway.test.dragon-2.xyz' },
+  };
+});
 vi.mock('../../compute/computeConfig', async (importOriginal) => {
   const real = await importOriginal<typeof import('../../compute/computeConfig')>();
   return { ...real, computeConfig: { ...real.computeConfig, gatewayUrl } };
@@ -85,7 +101,7 @@ vi.mock('../../compute/ComputeProvider', async (importOriginal) => {
 vi.mock('../../compute/hooks', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../compute/hooks')>()),
   useSandboxes: () => polled({ items: [run], next_cursor: null }),
-  useSecrets: () => polled([]),
+  useSecrets: () => polled(secretList),
   useEgressLog: () => polled({ items: [], next_cursor: null }),
   useNow: () => Date.UTC(2026, 10, 25, 10, 2),
 }));
@@ -122,6 +138,7 @@ let root: Root;
 let host: HTMLElement;
 beforeEach(() => {
   status = 'ready';
+  secretList = [];
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
@@ -190,10 +207,46 @@ describe('every Agents page says Experimental beside its title', () => {
 });
 
 describe('the Agents quickstart', () => {
-  it('signs the CLI in to this console’s gateway, not the CLI’s default', async () => {
+  it('signs the CLI in to this console’s cluster, not the CLI’s default', async () => {
     await open('/agents');
     expect(host.textContent).toContain(
-      `Install and sign in first: pip install cere and cere login --api-url ${gatewayUrl} (`,
+      'Install and sign in first: pip install cere and cere login --url test.dragon-2.xyz --profile dragon-2-testnet --default (',
     );
+  });
+
+  it('points the release’s examples at this cluster’s inference API, and offers no langgraph', async () => {
+    await open('/agents');
+    expect(host.textContent).toContain(
+      `perl -pi -e 's#"base_url": "[^"]*"#"base_url": "https://api.test.dragon-2.xyz/inference/anthropic"#' research.json sre.json`,
+    );
+    expect(host.textContent).toContain('cere secret set ddc-inference --from-login --host api.test.dragon-2.xyz');
+    expect(host.textContent).toContain('Runs research or sre from the release');
+    expect(host.textContent).not.toContain('langgraph');
+  });
+
+  it('says when the examples’ model key is bound to another host than their inference API', async () => {
+    const key = (hosts: string[]): SecretSummary => ({
+      name: 'ddc-inference',
+      type: 'header',
+      header: 'Authorization',
+      hosts,
+      created_at: '2026-11-25T10:00:00Z',
+      updated_at: '2026-11-25T10:00:00Z',
+    });
+    secretList = [key(['inference-gateway.test.dragon-2.xyz'])];
+    await open('/agents');
+    expect(host.textContent).toContain('The examples call api.test.dragon-2.xyz: replace it so that it is sent there.');
+    expect(host.textContent).toContain('Replace ddc-inference with this console’s token');
+    act(() => root.unmount());
+    root = createRoot(host);
+    secretList = [key(['api.test.dragon-2.xyz'])];
+    await open('/agents');
+    expect(host.textContent).toContain('sent only to api.test.dragon-2.xyz');
+    expect(host.textContent).not.toContain('The examples call');
+  });
+
+  it('shows no older host of the cluster’s services', async () => {
+    await open('/agents');
+    expect(host.textContent).not.toMatch(/inference-gateway|ddc-s3-gateway|agent-gateway|\/inference\/v1\b/);
   });
 });

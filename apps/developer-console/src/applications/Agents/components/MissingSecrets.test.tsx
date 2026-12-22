@@ -14,7 +14,7 @@ const def = {
   harness: 'claude-code',
   image: 'cerebellumnetwork/ddc-agent-runner:0.1.0',
   model: {
-    base_url: 'https://inference-gateway.compute.test.ddcdragon.com/anthropic',
+    base_url: 'https://api.compute.test.ddcdragon.com/inference/anthropic',
     model: 'glm-5.3',
     credential: 'ddc-inference',
   },
@@ -31,9 +31,9 @@ describe('MissingSecrets', () => {
       </MemoryRouter>,
     );
     expect(html).toContain('The run needs secrets this bucket doesn’t hold:');
-    // The model's key: an inference API key of the model gateway's network (testnet here, devnet console).
+    // The model's key: an inference API key of the model's cluster (testnet here, devnet console).
     expect(html).toContain('glm-5.3');
-    expect(html).toContain('inference-gateway.compute.test.ddcdragon.com');
+    expect(html).toContain('api.compute.test.ddcdragon.com');
     expect(html).toContain('href="https://developer.compute.test.ddcdragon.com"');
     expect(html).toContain('create a key under Inference › API keys');
     expect(html).toContain('its SSCP wallet is separate from this one');
@@ -48,10 +48,10 @@ describe('MissingSecrets', () => {
     expect(html).not.toContain('/sandboxes/secrets');
   });
 
-  it('offers this console’s token when the model is on this console’s own inference gateway', () => {
+  it('offers this console’s token when the model is on this console’s own inference API', () => {
     const devnet = {
       ...def,
-      model: { ...def.model, base_url: 'https://inference-gateway.compute.dev.ddcdragon.com/anthropic' },
+      model: { ...def.model, base_url: 'https://api.compute.dev.ddcdragon.com/inference/anthropic' },
     } as AgentDefinition;
     const expiresAt = Date.UTC(2026, 10, 26, 1, 16);
     const compute = {
@@ -69,7 +69,7 @@ describe('MissingSecrets', () => {
         </MemoryRouter>
       </ComputeContext.Provider>,
     );
-    expect(html).toContain('That gateway takes this console’s access token for your bucket as its key');
+    expect(html).toContain('This cluster’s inference API takes this console’s access token for your bucket as its key');
     expect(html).toContain('Store this console’s token as ddc-inference');
     expect(html).toContain('access to compute bucket 4116, good until');
     expect(html).toContain(fmtDateTime(expiresAt));

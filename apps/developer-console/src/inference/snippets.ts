@@ -4,7 +4,7 @@
  * gateway surfaces, the model id from the live catalogue, and the API key is
  * substituted once the developer has created one (a placeholder before that).
  */
-import { openAiBaseUrl, anthropicBaseUrl, speechHttpUrl } from './gateway';
+import { openAiBaseUrl, anthropicBaseUrl, transcriptionsUrl } from './gateway';
 
 export type SnippetTabId = 'curl' | 'python' | 'javascript' | 'anthropic' | 'claude-code' | 'tools' | 'speech';
 
@@ -173,21 +173,15 @@ export function snippetsFor(tab: SnippetTabId, input: SnippetInput = {}): Snippe
         },
       ];
     case 'speech':
-      // The gateway's /api/v1/inference takes a JSON body — `model.alias` (or
-      // `model.name`) and an `input.audio` that is a URL (recommended; ~1MB edge
-      // cap) or a base64 data-URI. Verified live against the test gateway
-      // (parakeet-tdt-0.6b-v2); a `-F model=/-F file=` multipart form is
-      // rejected with "model.name or model.alias is required".
+      // The OpenAI audio API, `/audio/transcriptions` under the OpenAI base URL:
+      // a multipart form with the model and the audio file (10 MiB at most),
+      // answered with `{"text": …}`.
       return run(
         [
-          '# input.audio: a public URL (recommended, ~1MB limit) or a base64 data-URI',
-          `curl "${speechHttpUrl()}" \\`,
+          `curl "${transcriptionsUrl()}" \\`,
           `  -H "Authorization: Bearer $${KEY_ENV}" \\`,
-          '  -H "Content-Type: application/json" \\',
-          "  -d '{",
-          `    "model": {"alias": "${speechOf(input)}"},`,
-          '    "input": {"audio": "https://example.com/clip.wav"}',
-          "  }'",
+          `  -F model="${speechOf(input)}" \\`,
+          '  -F file="@clip.wav"',
         ].join('\n'),
       );
   }

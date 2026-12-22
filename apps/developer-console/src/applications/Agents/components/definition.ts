@@ -1,3 +1,4 @@
+import { hostOf, inferenceDomainOf, serviceUrl } from '~/cluster/clusterDomain';
 import type { AgentDefinition } from '~/compute/agentDefinition';
 import { credentialsFor, ruleCredentials } from '~/compute/credentials';
 import type { SecretSummary } from '~/compute/types';
@@ -26,36 +27,27 @@ export const agentPath = (bucket: string, name: string) =>
   `${AGENTS_PATH}/${encodeURIComponent(bucket)}/${encodeURIComponent(name)}`;
 
 /**
- * The Developer Console of the network a DDC inference gateway serves, or null
- * for any other host. Both are deployed under one ingress host per network:
- * `inference-gateway.<host>` and `developer.<host>` (the cere CLI derives it
- * the same way, packages/cli/agent/secrets.go).
+ * The Developer Console of the cluster whose inference API a model's base URL is on, or null for any other URL. Every
+ * cluster has one domain: its inference API is `https://api.<domain>/inference` (the Anthropic-compatible base URL
+ * `…/inference/anthropic`) and its console
+ * `https://developer.<domain>` (src/cluster/clusterDomain.ts). A definition may still name the older
+ * `https://inference-gateway.<domain>/…`, which is the same cluster's.
  */
-export function consoleForGateway(host: string): string | null {
-  const prefix = 'inference-gateway.';
-  return host.startsWith(prefix) && host.length > prefix.length
-    ? `https://developer.${host.slice(prefix.length)}`
-    : null;
+export function consoleForModel(baseUrl: string): string | null {
+  return serviceUrl(inferenceDomainOf(baseUrl), 'developer') || null;
 }
 
-const hostOf = (url: string): string => {
-  try {
-    return new URL(url).hostname;
-  } catch {
-    return '';
-  }
-};
-
-/** The example definitions' model gateway (ddc-node examples/agents): devnet's inference gateway. */
-export const EXAMPLE_MODEL_URL = 'https://inference-gateway.compute.dev.ddcdragon.com/anthropic';
-
 /**
- * Whether a model at `baseUrl` is on this console's own inference gateway, which takes this console's COMPUTE token
- * for the bucket as its key (and bills the calls to the same bucket).
+ * Whether a model at `baseUrl` is on this console's own inference API (`inferenceApiUrl`, `https://api.<domain>/inference`),
+ * which takes this console's COMPUTE token for the bucket as its key (and bills the calls to the same bucket): a base
+ * URL on the same cluster domain, in the current form or the older one, or, for an inference API that names no
+ * cluster domain (a gateway on localhost), on the same host.
  */
-export function onConsoleGateway(baseUrl: string, inferenceGatewayUrl: string): boolean {
+export function onConsoleGateway(baseUrl: string, inferenceApiUrl: string): boolean {
+  const ours = inferenceDomainOf(inferenceApiUrl);
+  if (ours) return inferenceDomainOf(baseUrl) === ours;
   const host = hostOf(baseUrl);
-  return !!host && host === hostOf(inferenceGatewayUrl);
+  return !!host && host === hostOf(inferenceApiUrl);
 }
 
 /** What a secret a definition names is for, and where its value comes from when that can be told. */
@@ -66,9 +58,9 @@ export type SecretPurpose =
       model: string;
       baseUrl: string;
       host: string;
-      /** The model's gateway is this console's own inference gateway: it takes this console's token as the key. */
+      /** The model is on this console's own inference API: it takes this console's token as the key. */
       sameConsole: boolean;
-      /** The console of the gateway's network, when it is a DDC inference gateway of another network. */
+      /** The console of the model's cluster, when it is the inference API of another cluster. */
       console: string | null;
     }
   | {
@@ -89,10 +81,10 @@ export function credentialSource(hosts: string[]): { what: string; url: string }
   return null;
 }
 
-export function secretPurpose(def: AgentDefinition, name: string, inferenceGatewayUrl: string): SecretPurpose {
+export function secretPurpose(def: AgentDefinition, name: string, inferenceApiUrl: string): SecretPurpose {
   if (name === def.model.credential) {
     const host = hostOf(def.model.base_url);
-    const sameConsole = onConsoleGateway(def.model.base_url, inferenceGatewayUrl);
+    const sameConsole = onConsoleGateway(def.model.base_url, inferenceApiUrl);
     return {
       kind: 'model',
       name,
@@ -100,7 +92,7 @@ export function secretPurpose(def: AgentDefinition, name: string, inferenceGatew
       baseUrl: def.model.base_url,
       host,
       sameConsole,
-      console: sameConsole ? null : consoleForGateway(host),
+      console: sameConsole ? null : consoleForModel(def.model.base_url),
     };
   }
   const hosts = [...new Set((def.egress?.allow ?? []).filter((r) => r.credential === name).map((r) => r.host))];

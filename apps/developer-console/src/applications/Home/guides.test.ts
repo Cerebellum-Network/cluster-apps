@@ -5,25 +5,33 @@ import {
   AGENT_NAME,
   AGENT_OUTPUT,
   agentCommands,
+  cliSecret,
   guideParam,
   homeMode,
-  hostOf,
   isExampleAgent,
   newestExampleRun,
 } from './guides';
-import langgraph from '../Agents/examples/langgraph.json';
 
-const GW = 'https://inference-gateway.compute.dev.ddcdragon.com';
+/** The devnet console's inference API (inferenceConfig.apiUrl). */
+const GW = 'https://api.compute.dev.ddcdragon.com/inference';
 
 describe('agentCommands', () => {
-  it('runs the docs example against this gateway, with the stored model key', () => {
+  it('runs the docs example against this cluster’s inference API, with the stored model key', () => {
     const { cli, python } = agentCommands(GW, 'glm-5.3');
     expect(cli).toContain(`--image ${AGENT_IMAGE}`);
-    expect(cli).toContain('--allow inference-gateway.compute.dev.ddcdragon.com:POST:/anthropic/:ddc-inference');
-    expect(cli).toContain('--env ANTHROPIC_BASE_URL=https://inference-gateway.compute.dev.ddcdragon.com/anthropic');
+    expect(cli).toContain('--allow api.compute.dev.ddcdragon.com:GET,POST:/inference/:ddc-inference');
+    expect(cli).toContain('--env ANTHROPIC_BASE_URL=https://api.compute.dev.ddcdragon.com/inference/anthropic \\\n');
     expect(cli).toContain('--env DDC_MODEL=glm-5.3');
-    expect(python).toContain('GATEWAY = "inference-gateway.compute.dev.ddcdragon.com"');
-    expect(python).toContain('credential="ddc-inference"');
+    expect(python).toContain('API = "api.compute.dev.ddcdragon.com"');
+    expect(python).toContain('"ANTHROPIC_BASE_URL": "https://api.compute.dev.ddcdragon.com/inference/anthropic"');
+    expect(python).toContain('cere.Allow(API, ["GET", "POST"], path_prefix="/inference/", credential="ddc-inference")');
+    expect(`${cli}\n${python}`).not.toMatch(/inference-gateway|\/inference\/v1\b/);
+  });
+
+  it('stores the model key for the inference API’s host only', () => {
+    expect(cliSecret(GW)).toBe('cere secret set ddc-inference --from-login --host api.compute.dev.ddcdragon.com');
+    expect(cliSecret(`${GW}/`)).toBe(cliSecret(GW));
+    expect(cliSecret('http://localhost:8083')).toBe('cere secret set ddc-inference --from-login --host localhost');
   });
 
   it('runs the agent as the main command, so its events are the sandbox logs and it ends with the agent', () => {
@@ -40,7 +48,8 @@ describe('agentCommands', () => {
   });
 
   it('labels the run with the example’s own name, before the command the sandbox runs', () => {
-    expect(AGENT_NAME).toBe(langgraph.name);
+    // The name of the docs' example, ddc-node examples/agents/langgraph.json.
+    expect(AGENT_NAME).toBe('langgraph');
     const { cli, python } = agentCommands(GW);
     expect(cli.split('  -- ')[0]).toContain('  --label agent=langgraph \\\n');
     expect(python).toContain('    labels={"agent": "langgraph"},\n');
@@ -53,9 +62,24 @@ describe('agentCommands', () => {
     expect(python).toContain('"ANTHROPIC_API_KEY": "placeholder"');
   });
 
-  it('takes a gateway URL with a path or a trailing slash', () => {
-    expect(hostOf(`${GW}/`)).toBe('inference-gateway.compute.dev.ddcdragon.com');
-    expect(hostOf('not a url/x')).toBe('not a url');
+  it('lets the agent list the models and call one: GET and POST, the rule the CLI writes for a model', () => {
+    const { cli, python } = agentCommands(GW);
+    expect(cli).not.toMatch(/:POST:/);
+    expect(python).not.toContain('["POST"]');
+  });
+
+  it('takes an inference API URL with a trailing slash', () => {
+    expect(agentCommands(`${GW}/`).cli).toBe(agentCommands(GW).cli);
+    expect(agentCommands(`${GW}/`).python).toBe(agentCommands(GW).python);
+  });
+
+  it('names a local gateway by its hostname in rules, as the model key does, and calls it at its own URL', () => {
+    const { cli, python } = agentCommands('http://localhost:8083');
+    expect(cli).toContain('--allow localhost:GET,POST:/:ddc-inference \\\n');
+    expect(cli).toContain('--env ANTHROPIC_BASE_URL=http://localhost:8083/anthropic \\\n');
+    expect(python).toContain('API = "localhost"');
+    expect(python).toContain('"ANTHROPIC_BASE_URL": "http://localhost:8083/anthropic"');
+    expect(python).toContain('cere.Allow(API, ["GET", "POST"], path_prefix="/", credential="ddc-inference")');
   });
 });
 

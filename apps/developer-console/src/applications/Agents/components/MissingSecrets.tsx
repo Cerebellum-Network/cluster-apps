@@ -11,7 +11,7 @@ import { secretPurpose } from './definition';
 
 /** What one missing secret is for, and where its value comes from. */
 const Purpose = ({ def, name }: { def: AgentDefinition; name: string }) => {
-  const p = secretPurpose(def, name, inferenceConfig.gatewayUrl);
+  const p = secretPurpose(def, name, inferenceConfig.apiUrl);
   if (p.kind === 'rule') {
     return (
       <>
@@ -32,16 +32,16 @@ const Purpose = ({ def, name }: { def: AgentDefinition; name: string }) => {
   }
   return (
     <>
-      the key for the model <Mono>{p.model}</Mono> at <Mono>{p.host}</Mono>, an inference API key for that gateway.{' '}
+      the key for the model <Mono>{p.model}</Mono> at <Mono>{p.host}</Mono>, an inference API key for that host.{' '}
       {p.sameConsole ? (
         <>
-          That gateway takes this console’s access token for your bucket as its key, and bills the calls to the same
-          bucket: store it with the button below. For a key that lives longer, create one under{' '}
+          This cluster’s inference API takes this console’s access token for your bucket as its key, and bills the calls
+          to the same bucket: store it with the button below. For a key that lives longer, create one under{' '}
           <NavLink to="/inference/keys">Inference › API keys</NavLink> and add it here.
         </>
       ) : p.console ? (
         <>
-          That gateway serves another network than this console, so the key is one of that network: sign in to{' '}
+          That is another cluster’s inference API, so the key is one of that cluster: sign in to{' '}
           <a href={p.console} target="_blank" rel="noreferrer">
             {p.console.replace(/^https:\/\//, '')}
           </a>{' '}
@@ -59,8 +59,9 @@ const Purpose = ({ def, name }: { def: AgentDefinition; name: string }) => {
  * Why a run can't start yet: each secret the definition names that the bucket
  * lacks (the gateway refuses such a sandbox with 400 `unknown_credential`),
  * what it is for, where its value comes from, and a button that adds it. A
- * model on this console's own inference gateway also gets the button that
- * stores this console's token as its key; `onStored` reads the secrets again.
+ * model on this console's own inference API also gets the button that stores
+ * this console's token as its key, sent to the model's host; `onStored` reads
+ * the secrets again.
  */
 const MissingSecrets = ({
   def,
@@ -78,7 +79,7 @@ const MissingSecrets = ({
         The run needs {missing.length > 1 ? 'secrets' : 'a secret'} this bucket doesn’t hold:
       </Typography>
       {missing.map((name) => {
-        const p = secretPurpose(def, name, inferenceConfig.gatewayUrl);
+        const p = secretPurpose(def, name, inferenceConfig.apiUrl);
         return (
           <Stack key={name} gap="8px">
             <Stack direction="row" gap="12px" alignItems="flex-start" justifyContent="space-between">
@@ -107,7 +108,9 @@ const MissingSecrets = ({
                 {p.kind === 'model' && p.sameConsole ? 'Add another key' : `Add ${name}`}
               </Button>
             </Stack>
-            {p.kind === 'model' && p.sameConsole && <TokenSecretButton name={name} onStored={onStored} />}
+            {p.kind === 'model' && p.sameConsole && (
+              <TokenSecretButton name={name} hosts={[p.host]} onStored={onStored} />
+            )}
           </Stack>
         );
       })}

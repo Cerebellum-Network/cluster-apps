@@ -1,12 +1,12 @@
 import { Box, Typography, Stack, Button, LoadingButton, TextField, MenuItem, Alert, styled } from '@cluster-apps/ui';
 import { observer } from 'mobx-react-lite';
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import { NavLink } from 'react-router-dom';
 
 import { useAccount } from '~/hooks';
 import { useOwnerBuckets } from '~/inference/useInference';
 import { rememberKey } from '~/inference/sessionKey';
-import { openAiBaseUrl, anthropicBaseUrl, speechHttpUrl } from '~/inference/gateway';
+import { openAiBaseUrl, anthropicBaseUrl, transcriptionsUrl } from '~/inference/gateway';
 import { PageHeader, Section, ComingSoon } from '~/components';
 import '~/inference/inference.css';
 import { color, mono, text } from '~/theme/tokens';
@@ -54,8 +54,17 @@ function BaseUrl({ label, url }: { label: string; url: string }) {
           {copied ? 'Copied' : 'Copy'}
         </Button>
       </Stack>
-      <Typography sx={{ font: `12.5px/1.5 ${mono}`, color: color.textSecondary, wordBreak: 'break-all' }}>
-        {url}
+      <Typography sx={{ font: `12.5px/1.5 ${mono}`, color: color.textSecondary, overflowWrap: 'anywhere' }}>
+        {/* A long URL wraps after a slash of its path, not inside a word. */}
+        {url
+          .replace(/([^/]\/)(?=[^/])/g, '$1\n')
+          .split('\n')
+          .map((part, i) => (
+            <Fragment key={i}>
+              {i > 0 && <wbr />}
+              {part}
+            </Fragment>
+          ))}
       </Typography>
     </Box>
   );
@@ -187,7 +196,7 @@ const ApiKeys = () => {
           <Stack direction={{ xs: 'column', md: 'row' }} spacing={2}>
             <BaseUrl label="OpenAI SDK" url={openAiBaseUrl()} />
             <BaseUrl label="Anthropic SDK" url={anthropicBaseUrl()} />
-            <BaseUrl label="Speech models, plain HTTP" url={speechHttpUrl()} />
+            <BaseUrl label="Speech to text" url={transcriptionsUrl()} />
           </Stack>
           <Typography sx={{ ...text.secondary, marginTop: '12px' }}>
             The key goes where the SDK expects its API key.{' '}

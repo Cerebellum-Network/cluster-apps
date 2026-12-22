@@ -13,6 +13,7 @@ import { cliLogin } from '~/compute/cliLogin';
 import { useCompute } from '~/compute/ComputeProvider';
 import { useNow, useSandboxes, useSecrets } from '~/compute/hooks';
 import { bucketSecrets } from '~/compute/credentials';
+import { secretCoversRule } from '~/compute/egressCoverage';
 import { useCanSign } from '~/compute/walletSigning';
 import { fmtAgo } from '~/compute/format';
 import { isLive } from '~/compute/types';
@@ -22,7 +23,7 @@ import { CodeBlock } from '../../Sandboxes/components/bits';
 import ComputeGate from '../../Sandboxes/components/ComputeGate';
 import TokenSecretButton, { MODEL_KEY_SECRET } from '../../Sandboxes/components/TokenSecretButton';
 import { BucketChip, Mono, ReadError } from '../../Sandboxes/components/ui';
-import { EXAMPLES_RELEASE } from '../examples';
+import { AGENT_EXAMPLES, EXAMPLES_RELEASE } from '../examples';
 import ExampleRunDialog from '../components/ExampleRunDialog';
 import {
   AGENTS_QUICKSTART_PYTHON,
@@ -32,7 +33,8 @@ import {
 import { useCredentialDialogs } from '../../Sandboxes/components/credentials/CredentialDialogs';
 import QuickstartTabs from '../../Sandboxes/components/QuickstartTabs';
 import RunsTable, { liveRuns, runRows } from '../components/RunsTable';
-import { AGENTS_PATH, EXAMPLE_MODEL_URL, NEW_AGENT_PATH, onConsoleGateway } from '../components/definition';
+import { AGENTS_PATH, NEW_AGENT_PATH, onConsoleGateway } from '../components/definition';
+import { modelHost } from '../components/agentForm';
 import { StorageContinue } from '~/components/StorageContinue';
 
 const Subhead = ({ children }: { children: string }) => (
@@ -81,7 +83,11 @@ const RightNow = observer(() => {
   /** No number at all when the read failed: "…" would say it is still coming. */
   const runsValue = (n: number | string) => (runs.data ? n : runs.error ? '—' : '…');
   const modelKey = bucketSecrets(secrets.data)?.find((s) => s.name === MODEL_KEY_SECRET);
-  const examplesOnConsoleGateway = onConsoleGateway(EXAMPLE_MODEL_URL, inferenceConfig.gatewayUrl);
+  // The examples' model is on this console's inference API (examples/index.ts), unless the console has none.
+  const examplesOnConsoleGateway = onConsoleGateway(AGENT_EXAMPLES[0].def.model.base_url, inferenceConfig.apiUrl);
+  // A key stored for another host (an older address of the same API) is not sent to the examples' model.
+  const examplesHost = modelHost(AGENT_EXAMPLES[0].def.model.base_url);
+  const keyElsewhere = !!modelKey && !!examplesHost && !secretCoversRule(modelKey.hosts ?? [], examplesHost);
   const buckets = list.state === 'ok' || list.state === 'stale' ? list.names.length : 0;
 
   const definitions = !canSign ? (
@@ -152,6 +158,12 @@ const RightNow = observer(() => {
                 The examples’ model key <Mono>{MODEL_KEY_SECRET}</Mono> is in this bucket, sent only to{' '}
                 <Mono>{(modelKey.hosts ?? []).join(', ') || 'no host'}</Mono>, updated{' '}
                 <span title={modelKey.updated_at}>{fmtAgo(modelKey.updated_at, now)}</span>.
+                {keyElsewhere && (
+                  <>
+                    {' '}
+                    The examples call <Mono>{examplesHost}</Mono>: replace it so that it is sent there.
+                  </>
+                )}
               </>
             ) : (
               <>
@@ -164,8 +176,8 @@ const RightNow = observer(() => {
           <TokenSecretButton held={modelKey} onStored={secrets.reload} />
         ) : (
           <Typography sx={text.caption}>
-            This console’s inference gateway (<Mono>{inferenceConfig.gatewayUrl}</Mono>) is not the examples’ one, so
-            its token is not their key:{' '}
+            This console’s inference API (<Mono>{inferenceConfig.apiUrl}</Mono>) is not the examples’ one, so its token
+            is not their key:{' '}
             <Link
               component="button"
               type="button"
@@ -210,7 +222,7 @@ const PARTS: { name: string; body: ReactNode }[] = [
   },
   {
     name: 'Usage',
-    body: 'A run’s sandbox is billed to your compute bucket for the CPU and memory you reserve, while the sandbox runs (stops when it stops), like any sandbox. Model calls on this network’s inference gateway bill to the same bucket.',
+    body: 'A run’s sandbox is billed to your compute bucket for the CPU and memory you reserve, while the sandbox runs (stops when it stops), like any sandbox. Model calls on this cluster’s inference API bill to the same bucket.',
   },
 ];
 
@@ -288,8 +300,8 @@ const Overview = () => {
                   Run an example
                 </Button>
                 <Typography sx={{ ...text.secondary, flex: 1, minWidth: 240 }}>
-                  Runs research, langgraph or sre from the release in a sandbox on the cluster and streams what the
-                  agent does. Or <NavLink to={NEW_AGENT_PATH}>create your own</NavLink>.
+                  Runs {AGENT_EXAMPLES.map((e) => e.def.name).join(' or ')} from the release in a sandbox on the cluster
+                  and streams what the agent does. Or <NavLink to={NEW_AGENT_PATH}>create your own</NavLink>.
                 </Typography>
               </Stack>
             </Box>

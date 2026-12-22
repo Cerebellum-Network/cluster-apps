@@ -8,7 +8,7 @@ import { NavLink } from 'react-router-dom';
 import { usePrices } from '~/billing/useBilling';
 import { pricesPart, pricingByModel, useMeterKey, useMonthInference } from '~/billing/useMonthUsage';
 import { monthOf } from '~/billing/usage';
-import { Section } from '~/components';
+import { CliLoginNote, Section } from '~/components';
 import { useCompute } from '~/compute/ComputeProvider';
 import { shortId } from '~/compute/format';
 import { useBucketWatch, useSandboxes } from '~/compute/hooks';
@@ -23,7 +23,7 @@ import {
   AGENT_MODEL,
   AGENT_OUTPUT,
   CLI_INSTALL,
-  CLI_SECRET,
+  cliSecret,
   GUIDE_CARDS,
   agentCommands,
   newestExampleRun,
@@ -192,7 +192,7 @@ const AgentGuideBody = observer(({ onSwitch }: { onSwitch: (id: GuideId) => void
   const [tab, setTab] = useState<'cli' | 'python'>('cli');
   const { cards } = useModels();
   const model = chatModelChoices(cards)[0] ?? AGENT_MODEL;
-  const commands = agentCommands(inferenceConfig.gatewayUrl, model);
+  const commands = agentCommands(inferenceConfig.apiUrl, model);
   const docs = docsConfig.url;
   return (
     <Box>
@@ -203,13 +203,14 @@ const AgentGuideBody = observer(({ onSwitch }: { onSwitch: (id: GuideId) => void
           <Typography sx={{ ...text.secondary, marginTop: '8px' }}>
             cere login opens your browser to approve with your SSCP wallet, then keeps a token on this machine.
           </Typography>
+          <CliLoginNote />
         </Section>
         <Section>
           <StepTitle no={2} title="Store your model key" />
           <Typography sx={{ ...text.body, marginBottom: '10px' }}>
             Saved once in your bucket as a secret. Every sandbox you allow can use it without seeing it.
           </Typography>
-          <CodeBlock text={CLI_SECRET} />
+          <CodeBlock text={cliSecret(inferenceConfig.apiUrl)} />
         </Section>
         <Section>
           <StepTitle no={3} title="Run the example agent" />
@@ -238,10 +239,10 @@ const AgentGuideBody = observer(({ onSwitch }: { onSwitch: (id: GuideId) => void
           </Typography>
           {docs && (
             <Stack direction="row" spacing={2} marginTop="10px">
-              <Link href={`${docs.replace(/\/+$/, '')}/sandboxes/run-an-agent/`} target="_blank" rel="noopener">
+              <Link href={docsConfig.page('/sandboxes/run-an-agent/')} target="_blank" rel="noopener">
                 Run an agent in a sandbox
               </Link>
-              <Link href={`${docs.replace(/\/+$/, '')}/sandboxes/credentials/`} target="_blank" rel="noopener">
+              <Link href={docsConfig.page('/sandboxes/credentials/')} target="_blank" rel="noopener">
                 Credentials
               </Link>
             </Stack>
