@@ -53,23 +53,47 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, []);
 
   // A stored session is used only after the backend confirms it (and re-reads
-  // the roles from the blockchain).
+  // the roles from the blockchain). Only a 401 ends it: a backend that is down or
+  // restarting says nothing about the session, so it is kept for the next load.
+  const confirm = useCallback(async () => {
+    const token = tokenRef.current;
+    if (!token) return;
+    try {
+      const s = await api.get<SessionInfo>('/session');
+      if (tokenRef.current !== token) return;
+      setError(null);
+      setInfo(s);
+    } catch (e) {
+      if (tokenRef.current !== token) return;
+      if (e instanceof ApiError && e.isUnauthorized) drop();
+      else setError(describeError(e));
+    }
+  }, [api, drop]);
+
   useEffect(() => {
-    if (!tokenRef.current) return;
     let live = true;
-    api
-      .get<SessionInfo>('/session')
-      .then((s) => live && setInfo(s))
-      .catch((e) => {
-        if (!live) return;
-        drop();
-        if (!(e instanceof ApiError && e.isUnauthorized)) setError(describeError(e));
-      })
-      .finally(() => live && setRestoring(false));
+    void confirm().finally(() => live && setRestoring(false));
     return () => {
       live = false;
     };
-  }, [api, drop]);
+  }, [confirm]);
+
+  // The session is the browser's, not the tab's: follow a sign-in, a sign-out or
+  // another wallet from another tab. The store is read, not the event, which may be late.
+  useEffect(() => {
+    const onStorage = () => {
+      const token = loadStored()?.token ?? null;
+      if (token === tokenRef.current) return;
+      if (!token) {
+        drop();
+        return;
+      }
+      tokenRef.current = token;
+      void confirm();
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [confirm, drop]);
 
   // A 401 anywhere means the session ended: back to sign-in.
   useEffect(() => {
